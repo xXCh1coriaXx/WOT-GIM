@@ -36,6 +36,28 @@ class DeveloperModeTests(unittest.TestCase):
         self.addCleanup(host.stop)
         return host
 
+    def test_welcome_only_for_missing_config_and_only_once(self):
+        host = self.start()
+        self.assertFalse(host.request("GET", "/api/bootstrap")[1]["ui_state"]["first_launch"])
+        self.cfg.unlink()
+        self.assertTrue(host.request("GET", "/api/bootstrap")[1]["ui_state"]["first_launch"])
+        self.assertEqual(host.request("POST", "/api/ui-state", {"interface_mode": "bad"}, auth=True)[0], 400)
+        self.assertEqual(host.request("POST", "/api/ui-state", {"interface_mode": "simple", "welcome_done": True}, auth=True)[0], 200)
+        ui = host.request("GET", "/api/bootstrap")[1]["ui_state"]
+        self.assertFalse(ui["first_launch"])
+        self.assertEqual(ui["interface_mode"], "simple")
+        self.assertFalse(self.cfg.exists())
+
+    def test_palette_is_ui_only_and_survives_restart(self):
+        host = self.start()
+        self.assertEqual(host.request("POST", "/api/ui-state", {"palette": "unknown"}, auth=True)[0], 400)
+        for palette in ("olive", "steel", "gunmetal", "brass"):
+            self.assertEqual(host.request("POST", "/api/ui-state", {"palette": palette}, auth=True)[0], 200)
+            self.assertEqual(host.request("GET", "/api/ui-state")[1]["palette"], palette)
+        host.stop()
+        self.assertEqual(self.start().request("GET", "/api/bootstrap")[1]["ui_state"]["palette"], "brass")
+        self.assertEqual(json.loads(self.cfg.read_text()), self.original)
+
     def test_default_restart_disable_and_stale_state(self):
         host = self.start()
         self.assertEqual(host.request("POST", "/api/developer-mode", {"enabled": True}, auth=False)[0], 403)

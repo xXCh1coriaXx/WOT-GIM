@@ -17,7 +17,8 @@ constexpr uint64_t kWaterMergeInterface = 0x943b47afd8b53d02ull;
 constexpr uint64_t kHalfDepthPs = 0xfedaea8c4e218f90ull;
 constexpr uint64_t kFilterDownPs = 0x703171b17e30de87ull;
 constexpr uint64_t kFilterCopyPs = 0xbe885fca2f32b7cbull;
-constexpr uint64_t kFilterBlurPs = 0x20c989c799d41519ull;
+constexpr uint64_t kFilterBlurHPs = 0x20c989c799d41519ull;
+constexpr uint64_t kFilterBlurVPs = 0xf1c71748126e6438ull;
 constexpr uint64_t kWaterMergePs = 0x193b836ec32053cfull;
 
 constexpr ULONGLONG kReportMs = 30000;
@@ -106,8 +107,15 @@ struct DimsData {
 
 }  // namespace
 
+namespace {
+bool Wanted() {
+    const ProxyConfig& cfg = GetProxyConfig();
+    return cfg.ssrV34 && (cfg.ssrSurfaces || cfg.ssrWaterRec);
+}
+}  // namespace
+
 bool ShouldInjectFilterUav(const D3D11_TEXTURE2D_DESC* desc) {
-    if (!desc || !GetProxyConfig().enabled || !GetProxyConfig().ssrV34) return false;
+    if (!desc || !GetProxyConfig().enabled || !Wanted()) return false;
     if (desc->ArraySize != 1 || desc->SampleDesc.Count != 1 || desc->Usage != D3D11_USAGE_DEFAULT) return false;
     if (desc->MipLevels < 4 || desc->Width < 320 || desc->Height < 180) return false;
     if (desc->MiscFlags & D3D11_RESOURCE_MISC_TEXTURECUBE) return false;
@@ -155,13 +163,13 @@ Stage IdentifyShader(const void* bytecode, SIZE_T length) {
     if (fullHash == kHalfDepthPs) return Stage::HalfDepth;
     if (fullHash == kFilterDownPs) return Stage::FilterDown;
     if (fullHash == kFilterCopyPs) return Stage::FilterCopy;
-    if (fullHash == kFilterBlurPs) return Stage::FilterBlur;
+    if (fullHash == kFilterBlurHPs || fullHash == kFilterBlurVPs) return Stage::FilterBlur;
     return Stage::None;
 }
 
 void Pass::Disable(const char* reason) {
     m_failed = true;
-    ProxyLog(1, "SSR v3.4 off, falling back to stock SSR: %s", reason);
+    ProxyLog(1, "SSR v3.5 off, falling back to stock SSR: %s", reason);
 }
 
 void Pass::ReleaseTex(Tex2D& t) {
@@ -203,7 +211,14 @@ void Pass::ClearFrameRefs() {
     m_waterFilterDone = false;
 }
 
+// The game calls ClearState at the end of every frame. Its targets are given back here, but the history lives in
+// our own textures and stays valid for the next frame, unless this frame had no SSR (menu, loading screen).
 void Pass::ReleaseBorrowedTargets() {
+    if (!m_traceDone) {
+        m_depthWritten = false;
+        m_resetCam = true;
+        m_sawWaterThisFrame = false;
+    }
     ClearFrameRefs();
     SafeRelease(m_fullDepthSrv);
     ReleaseMipViews(m_ssrViews);
@@ -214,11 +229,6 @@ void Pass::ReleaseBorrowedTargets() {
     SafeRelease(m_savedMergeT11);
     SafeRelease(m_savedMergeCb7);
     m_swappedTrace = m_swappedResolve = m_swappedMerge = false;
-    m_historyValid = false;
-    m_depthWritten = false;
-    m_resetCam = true;
-    m_hadWaterLastFrame = false;
-    m_sawWaterThisFrame = false;
 }
 
 bool Pass::EnsurePipeline(ID3D11Device* device) {
@@ -270,10 +280,10 @@ bool Pass::EnsurePipeline(ID3D11Device* device) {
 
     if (!ok) {
         Release();
-        Disable("could not create SSR v3.4 shaders or buffers");
+        Disable("could not create SSR v3.5 shaders or buffers");
         return false;
     }
-    ProxyLog(1, "SSR v3.4 ready (water + ice + fused filters)");
+    ProxyLog(1, "SSR v3.5 ready (water + ice + fused filters)");
     return true;
 }
 
@@ -357,7 +367,7 @@ bool Pass::EnsureResources(
         ReleaseTex(m_kept[1]);
         ReleaseTex(m_prevDepth[0]);
         ReleaseTex(m_prevDepth[1]);
-        Disable("could not create SSR v3.4 dynamic targets");
+        Disable("could not create SSR v3.5 dynamic targets");
         return false;
     }
 
@@ -375,7 +385,7 @@ bool Pass::EnsureResources(
     m_tileH = tileH;
     m_coarseW = coarseW;
     m_coarseH = coarseH;
-    ProxyLog(1, "SSR v3.4 targets %ux%u (full %ux%u, tiles %ux%u)", halfW, halfH, fullW, fullH, tileW, tileH);
+    ProxyLog(1, "SSR v3.5 targets %ux%u (full %ux%u, tiles %ux%u)", halfW, halfH, fullW, fullH, tileW, tileH);
     return true;
 }
 
@@ -429,7 +439,8 @@ bool Pass::PackCamera(ID3D11DeviceContext* ctx, ID3D11Buffer* perFrame, ID3D11Bu
         {float(m_fullW), float(m_fullH), 1.0f / float(m_fullW), 1.0f / float(m_fullH)},
         {float(m_halfW), float(m_halfH), 1.0f / float(m_halfW), 1.0f / float(m_halfH)},
         {float(m_tileW), float(m_tileH), float(m_coarseW), float(m_coarseH)},
-        {m_resetCam ? 1u : 0u, 0u, 0u, 0u},
+        // Resets the receiver history, which is only one frame old if the last frame drew water too.
+        {m_resetCam || !m_historyValid || !m_hadWaterLastFrame ? 1u : 0u, 0u, 0u, 0u},
     };
     ctx->UpdateSubresource(m_dimsCb, 0, nullptr, &dims, 0, 0);
     m_resetCam = false;
@@ -489,10 +500,9 @@ void Pass::DispatchPacket(ID3D11DeviceContext* ctx) {
 
 void Pass::DispatchReceivers(ID3D11DeviceContext* ctx) {
     if (!m_packetDone || !m_ssrViews.srv[0] || !m_halfDepthSrv || !m_fullDepthSrv || !m_gb1Srv ||
-        !m_prevColorSrv || !m_directHitsSrv) {
+        !m_prevColorSrv || !m_directHitsSrv || !m_litSceneSrv) {
         return;
     }
-    ID3D11ShaderResourceView* litSrv = m_litSceneSrv ? m_litSceneSrv : m_prevColorSrv;
     CsStateGuard guard(ctx);
     ID3D11ShaderResourceView* srvs[11] = {
         m_ssrViews.srv[0],
@@ -502,7 +512,7 @@ void Pass::DispatchReceivers(ID3D11DeviceContext* ctx) {
         m_prevColorSrv,
         m_tiles.srv,
         m_crossings.srv,
-        litSrv,
+        m_litSceneSrv,
         m_kept[m_turn ^ 1].srv,
         m_directHitsSrv,
         m_historyValid ? m_prevDepth[m_depthTurn ^ 1].srv : nullptr,
@@ -513,6 +523,10 @@ void Pass::DispatchReceivers(ID3D11DeviceContext* ctx) {
     ctx->CSSetUnorderedAccessViews(0, 1, &m_kept[m_turn].uav0, nullptr);
     ctx->CSSetShader(m_csReceivers, nullptr, 0);
     ctx->Dispatch((m_halfW + 7) / 8, (m_halfH + 7) / 8, 1);
+    if (!m_receiversLogged) {
+        m_receiversLogged = true;
+        ProxyLog(2, "SSR v3.5 water recovery running");
+    }
 }
 
 void Pass::DispatchFusedFilter(ID3D11DeviceContext* ctx, MipViews& views, bool isSsr) {
@@ -553,7 +567,7 @@ void Pass::DispatchFusedFilter(ID3D11DeviceContext* ctx, MipViews& views, bool i
 }
 
 void Pass::ObserveLitTarget(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv) {
-    if (!m_resolveDone || m_litSceneSrv || !rtv || !GetProxyConfig().ssrV34 || m_failed) return;
+    if (!m_resolveDone || m_litSceneSrv || !rtv || !Wanted() || !GetProxyConfig().ssrWaterRec || m_failed) return;
     // Detect water_base draw (targets half-res R11G11B10_FLOAT and binds full-res lit scene at t0).
     D3D11_RENDER_TARGET_VIEW_DESC rd = {};
     rtv->GetDesc(&rd);
@@ -574,8 +588,9 @@ void Pass::ObserveLitTarget(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rt
 }
 
 bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stage) {
+    const bool surfaces = GetProxyConfig().ssrSurfaces;  // off: the game's trace, resolve and SSR filter run
     if (stage == Stage::HalfDepth) {
-        if (!GetProxyConfig().ssrV34 || m_failed) return false;
+        if (!Wanted() || m_failed) return false;
         ID3D11ShaderResourceView* fd = nullptr;
         ctx->PSGetShaderResources(0, 1, &fd);
         UINT fw = 0, fh = 0;
@@ -590,17 +605,15 @@ bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stag
 
     if (stage == Stage::Trace) {
         TimerBegin(device, ctx);
+        m_historyValid = m_depthWritten;
         if (m_depthWritten) {
             m_depthTurn ^= 1;
-            m_historyValid = true;
             m_depthWritten = false;
-        } else if (m_traceDone) {
-            m_historyValid = false;
         }
         m_hadWaterLastFrame = m_sawWaterThisFrame;
         m_sawWaterThisFrame = false;
         ClearFrameRefs();
-        if (!GetProxyConfig().ssrV34 || m_failed || !EnsurePipeline(device)) {
+        if (!Wanted() || m_failed || !EnsurePipeline(device)) {
             m_historyValid = false;
             return false;
         }
@@ -621,7 +634,7 @@ bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stag
         }
         if (!ok && !m_sizeWarned) {
             m_sizeWarned = true;
-            ProxyLog(1, "SSR v3.4 skipped: depth %ux%u, target %ux%u (needs equal sizes)", w, h, tw, th);
+            ProxyLog(1, "SSR v3.5 skipped: depth %ux%u, target %ux%u (needs equal sizes)", w, h, tw, th);
         }
         ok = ok && EnsureResources(device, ctx, fw, fh, w, h);
         if (!ok) {
@@ -639,16 +652,22 @@ bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stag
 
         ID3D11Buffer* cbs[3] = {};
         ctx->PSGetConstantBuffers(1, 3, cbs);
-        PackCamera(ctx, cbs[0], cbs[2]);
+        if (GetProxyConfig().ssrWaterRec) PackCamera(ctx, cbs[0], cbs[2]);
         for (auto*& b : cbs) SafeRelease(b);
 
         if (m_hadWaterLastFrame) {
             DispatchTileFine(ctx);
         }
+        if (m_historyLogged != (m_historyValid ? 1 : 0)) {
+            m_historyLogged = m_historyValid ? 1 : 0;
+            ProxyLog(2, "SSR v3.5 history: %s", m_historyValid ? "on" : "off");
+        }
 
-        ctx->PSGetShader(&m_savedPs, nullptr, nullptr);
-        ctx->PSSetShader(m_psTrace, nullptr, 0);
-        m_swappedTrace = true;
+        if (surfaces) {
+            ctx->PSGetShader(&m_savedPs, nullptr, nullptr);
+            ctx->PSSetShader(m_psTrace, nullptr, 0);
+            m_swappedTrace = true;
+        }
         m_traceDone = true;
         return false;
     }
@@ -664,7 +683,9 @@ bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stag
             target->GetResource(&m_ssrResource);
             SafeRelease(target);
         }
-        EnsureMipViews(device, m_ssrResource, m_ssrViews, DXGI_FORMAT_R16G16B16A16_FLOAT);
+        m_resolveDone = true;
+        EnsureMipViews(device, m_ssrResource, m_ssrViews, DXGI_FORMAT_R16G16B16A16_FLOAT);  // water recovery reads it too
+        if (!surfaces) return false;
 
         ctx->PSGetShader(&m_savedPs, nullptr, nullptr);
         ctx->PSGetShaderResources(3, 2, m_savedResolveSrvs);
@@ -675,15 +696,15 @@ bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stag
         ctx->PSSetShaderResources(3, 2, extra);
         ctx->PSSetShader(m_psResolve, nullptr, 0);
         m_swappedResolve = true;
-        m_resolveDone = true;
         return false;
     }
 
     if (stage == Stage::FilterDown || stage == Stage::FilterCopy || stage == Stage::FilterBlur) {
-        if (!GetProxyConfig().ssrV34 || m_failed || !m_resolveDone) return false;
+        if (!Wanted() || m_failed || !m_resolveDone) return false;
         ID3D11RenderTargetView* target = nullptr;
         ctx->OMGetRenderTargets(1, &target, nullptr);
         if (!target) return false;
+        if (stage == Stage::FilterCopy) ObserveLitTarget(ctx, target);  // water_base uses the same shader
         D3D11_RENDER_TARGET_VIEW_DESC rd = {};
         target->GetDesc(&rd);
         ID3D11Resource* res = nullptr;
@@ -695,7 +716,7 @@ bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stag
         const bool isSsrTarget =
             (res == m_ssrResource || res == m_hitsResource) &&
             rd.ViewDimension == D3D11_RTV_DIMENSION_TEXTURE2D && rd.Texture2D.MipSlice >= 1 && rd.Texture2D.MipSlice <= 3;
-        if (isSsrTarget && m_ssrViews.resource == m_ssrResource && m_ssrViews.uav[1]) {
+        if (surfaces && isSsrTarget && m_ssrViews.resource == m_ssrResource && m_ssrViews.uav[1]) {
             res->Release();
             if (!m_ssrFilterDone) {
                 m_ssrFilterDone = true;
@@ -737,7 +758,8 @@ bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stag
     }
 
     if (stage == Stage::WaterMerge) {
-        if (!GetProxyConfig().ssrV34 || m_failed || !m_resolveDone || !m_camPacked || !m_fullDepthSrv || !m_gb1Srv) {
+        if (!Wanted() || !GetProxyConfig().ssrWaterRec || m_failed || !m_resolveDone || !m_camPacked || !m_fullDepthSrv || !m_gb1Srv ||
+            !m_litSceneSrv) {
             return false;
         }
         ID3D11ShaderResourceView* ssrBound = nullptr;
@@ -796,13 +818,15 @@ void Pass::AfterDraw(ID3D11DeviceContext* ctx, Stage stage) {
         return;
     }
 
-    if (stage == Stage::Resolve && m_swappedResolve) {
-        ctx->PSSetShader(m_savedPs, nullptr, 0);
-        ctx->PSSetShaderResources(3, 2, m_savedResolveSrvs);
-        SafeRelease(m_savedResolveSrvs[0]);
-        SafeRelease(m_savedResolveSrvs[1]);
-        SafeRelease(m_savedPs);
-        m_swappedResolve = false;
+    if (stage == Stage::Resolve && m_resolveDone) {
+        if (m_swappedResolve) {
+            ctx->PSSetShader(m_savedPs, nullptr, 0);
+            ctx->PSSetShaderResources(3, 2, m_savedResolveSrvs);
+            SafeRelease(m_savedResolveSrvs[0]);
+            SafeRelease(m_savedResolveSrvs[1]);
+            SafeRelease(m_savedPs);
+            m_swappedResolve = false;
+        }
 
         // Snapshot half-res depth into the write slot so same-frame DispatchReceivers still reads
         // Frame N-1 from m_prevDepth[m_depthTurn ^ 1]; slots flip at next frame's BeforeDraw(Trace).
@@ -934,7 +958,7 @@ void Pass::TimerCollect(ID3D11DeviceContext* ctx) {
     }
     if (m_timeCount > 0 && now >= m_nextReportMs) {
         ProxyLog(1, "SSR GPU time (%s): %.3f ms avg (%u frames)",
-                 GetProxyConfig().ssrV34 && !m_failed ? "SSRv3.4" : "stock",
+                 !Wanted() || m_failed ? "stock" : m_historyValid ? "SSRv3.5" : "SSRv3.5, no history",
                  m_timeSum / m_timeCount, m_timeCount);
         m_timeSum = 0.0;
         m_timeCount = 0;

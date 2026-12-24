@@ -15,7 +15,7 @@ import {
   unavailableTextures, updateCamoControls,
 } from "./vehicles.js";
 import {
-  applyShadowDeps, applyStandardPreset, collectShadowsConfig, renderShadowFeatureChips, renderTierBadges,
+  applyShadowDeps, applyStandardPreset, collectShadowsConfig, enableReflectionParts, renderShadowFeatureChips, renderTierBadges,
 } from "./shadows.js";
 import { bindReplayEvents } from "./replays.js";
 import { bindInspectorEvents } from "./inspector.js";
@@ -212,8 +212,31 @@ import { openTextureComparison } from "../comparison.js";
       switchVehicleView("catalog");
     });
 
-    // Garage: a tank card is one button that opens the tank page.
+    $("myTanksGrid").addEventListener("change", ({ target }) => {
+      if (target.dataset.upscale) mutateDraftTank(target.dataset.upscale, t => TANK_EDITS.enabled(t, target.checked));
+    });
+    $("qualityChoices").addEventListener("click", (event) => {
+      const choice = event.target.closest("[data-scale]");
+      if (!choice) return;
+      const dialog = $("qualityDialog");
+      dialog.close();
+      mutateDraftTank(dialog.dataset.key, t => TANK_EDITS.quality(t, choice.dataset.scale), { refreshTextures: true });
+    });
     $("myTanksGrid").addEventListener("click", (e) => {
+      const gear = e.target.closest("[data-quality]");
+      if (gear) {
+        const tank = state.draft?.tanks?.find(t => t.key === gear.dataset.quality);
+        if (!tank) return;
+        const dialog = $("qualityDialog");
+        dialog.dataset.key = tank.key;
+        $("qualityTitle").textContent = tankInfo(tank, state.vehicleFacts).name;
+        $("qualityChoices").innerHTML = ["", "2", "4"].map(scale =>
+          `<button class="btn" data-scale="${scale}" aria-pressed="${scale === String(tank.am_scale ?? "")}">${scale ? "Custom " + scale : "Default " + defaultScales().tank_am_scale}×</button>`
+        ).join("");
+        dialog.showModal();
+        $("qualityChoices").querySelector('[aria-pressed="true"]')?.focus();
+        return;
+      }
       const card = e.target.closest("[data-tank-key]");
       if (!card || !state.draft) return;
       state.catalogReturnTo = "tanks";
@@ -358,6 +381,7 @@ import { openTextureComparison } from "../comparison.js";
     // Shadows, Visuals & Proxy
     const onShadowsEdit = (e) => {
       if (e.target.matches("input, select") && state.draft) {
+        if (e.target.id === "shSSR" && e.target.checked) enableReflectionParts();
         applyShadowDeps(true);
         state.draft.shadows = collectShadowsConfig();
         renderShadowFeatureChips();

@@ -11,7 +11,7 @@ from contextlib import ExitStack
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING
 from zipfile import BadZipFile, ZIP_STORED, ZipFile
 
 if TYPE_CHECKING:
@@ -90,8 +90,8 @@ def _read_candidate(candidate, exact, size, mode):
 
 
 def upscaled_top(packages, package, entry, work, tag, wrap, compute_mode="auto", scale=2, *, upscale_mode="ai",
-                 e_cores_only=True, model=MODEL, cache_dir=None, cancel_event: Optional[threading.Event] = None,
-                 eff_scale_override: Optional[int] = None, gpu_id: int = 0):
+                 e_cores_only=True, model=MODEL, cache_dir=None, cancel_event: threading.Event | None = None,
+                 eff_scale_override: int | None = None, gpu_id: int = 0):
     """Upscale an albedo texture; returns (source, info, encoded top mips, encoded info)."""
     from PIL import Image
 
@@ -169,8 +169,8 @@ def _with_source_blue(target: Image.Image, source: Image.Image) -> Image.Image:
 
 
 def upscaled_companion(packages, package, entry, work, tag, compute_mode="auto", scale=2, *, upscale_mode="ai",
-                       e_cores_only=True, cache_dir=None, cancel_event: Optional[threading.Event] = None,
-                       eff_scale_override: Optional[int] = None, gpu_id: int = 0):
+                       e_cores_only=True, cache_dir=None, cancel_event: threading.Event | None = None,
+                       eff_scale_override: int | None = None, gpu_id: int = 0):
     """Upscale a DXT5nm normal with the tank ANM model (Lanczos when it is not installed)."""
     _check_cancel(cancel_event)
     source = packages[package].read(entry)

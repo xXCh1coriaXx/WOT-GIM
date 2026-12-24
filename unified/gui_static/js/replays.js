@@ -121,6 +121,36 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
     </button>`;
   }
 
+  let selectedReplay = "";
+  function selectReplay(replay, version) {
+    const panel = $("battleDetails");
+    if (!panel) return;
+    selectedReplay = replay?.path || "";
+    panel.hidden = !replay;
+    if (!replay) return;
+    for (const row of $("replayClientList").querySelectorAll("[data-open-replay]")) {
+      row.setAttribute("aria-pressed", String(row.dataset.openReplay === selectedReplay));
+    }
+    const result = resultInfo(replay);
+    const warning = versionNote(replay, version);
+    const recorded = shortVersion(replay.replay_version);
+    const date = replayDate(replay);
+    const stats = [result?.outcomeText, result?.damage != null ? formatThousands(result.damage) + " damage" : "",
+      result?.kills != null ? result.kills + " kills" : "", result?.mastery].filter(Boolean).join(" · ");
+    const map = replay.map_display_name || replay.map_name;
+    panel.innerHTML = `
+      ${replay.map_name ? `<img class="battle-map" alt="" src="/api/map-icon?map=${encodeURIComponent(replay.map_name)}&size=screen">` : ""}
+      <div class="garage-kicker">Battle details</div>
+      <h3>${escapeHtml(map || replay.filename)}</h3>
+      <strong>${escapeHtml(replayTank(replay, state.vehicleFacts).name)}</strong>
+      <p class="muted">${escapeHtml([date?.toLocaleString(), modeNote(replay), replay.size ? formatBytes(replay.size) : ""].filter(Boolean).join(" · "))}</p>
+      ${stats ? `<p>${escapeHtml(stats)}</p>` : ""}
+      <p class="${warning ? "replay-warn" : "muted"}">${escapeHtml(warning || (recorded && shortVersion(version) ? "Matching version · " + recorded : "Version unknown"))}</p>
+      <button class="btn btn-go" data-play-selected ${state.replayOpening ? "disabled" : ""}>▶ Play replay</button>
+      <p class="muted">Press F4 in a replay to open Camera Studio once installed.</p>`;
+    panel.querySelector("img")?.addEventListener("error", e => e.target.hidden = true);
+  }
+
   export function renderReplayList() {
     const lab = state.replayLab;
     const replays = lab?.client_replays || [];
@@ -176,6 +206,7 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
     const focusedPath = document.activeElement?.dataset?.openReplay;
     const scrollY = window.scrollY;
     const gameVersion = lab?.client_version;
+    if (!shown.length) selectReplay(null);
     if (!replays.length) {
       listEl.innerHTML = "";
       if (!state.replayLoading) {
@@ -195,6 +226,7 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
       ${g.label ? `<h3 class="day-heading">${escapeHtml(g.label)}</h3>` : ""}
       <div class="replay-rows">${g.items.map((r) => replayRowHtml(r, gameVersion)).join("")}</div>
     </section>`).join("");
+    selectReplay(shown.find(r => r.path === selectedReplay) || shown[0], gameVersion);
     // A second load or a new filter redraws the rows: keep the focused one and the scroll position.
     if (focusedPath) {
       [...listEl.querySelectorAll("[data-open-replay]")].find((el) => el.dataset.openReplay === focusedPath)?.focus({ preventScroll: true });
@@ -374,13 +406,17 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
     filtersChanged();
   }
 
-  // Opening a replay starts the game, so it takes a click on a row, and only one start at a time.
+  // Every launch gesture goes through the same version warning and running-game guard.
   async function openReplay(path) {
     if (!path || state.replayOpening || state.modeSaving) return;
     if (state.gameRunning === true) {
       setReplayStatus("World of Tanks is already running. Close it to open a replay.");
       return;
     }
+    const replay = state.replayLab?.client_replays?.find(r => r.path === path);
+    const warning = replay && versionNote(replay, state.replayLab.client_version);
+    if (warning && !await confirmDialog({ title: "Different game version", text: warning, action: "Play anyway" })) return;
+    if (state.replayOpening || state.gameRunning === true || state.modeSaving) return;
     if (state.developerMode && state.engineering && state.replayFsr) return startFsrReplay(path);
     if (state.developerMode && state.replayF10 && state.f10Info?.renderdoc === true) return startF10Capture(path);
     state.replayOpening = path;
@@ -472,7 +508,18 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
     $("replayClientList").addEventListener("click", (e) => {
       if (e.target.closest("[data-clear-replay-filters]")) return clearReplayFilters();
       const row = e.target.closest("[data-open-replay]");
-      if (row) openReplay(row.dataset.openReplay);
+      if (!row) return;
+      selectReplay(state.replayLab?.client_replays?.find(r => r.path === row.dataset.openReplay), state.replayLab?.client_version);
+    });
+    $("battleDetails").addEventListener("click", e => {
+      if (e.target.closest("[data-play-selected]")) openReplay(selectedReplay);
+    });
+    for (const type of ["dblclick", "keydown"]) $("replayClientList").addEventListener(type, e => {
+      if (type === "keydown" && (e.key !== "Enter" || e.repeat)) return;
+      const row = e.target.closest("[data-open-replay]");
+      if (!row) return;
+      e.preventDefault();
+      openReplay(row.dataset.openReplay);
     });
   }
 

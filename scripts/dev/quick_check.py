@@ -189,7 +189,7 @@ def _acquire_lock(lock_path: Path, run_id: str, timeout: float = 30.0) -> None:
             except Exception:
                 pass
             if time.monotonic() >= deadline:
-                raise TimeoutError(f"Timed out waiting for fixture lock: {lock_path}")
+                raise TimeoutError(f"Timed out waiting for fixture lock: {lock_path}") from None
             time.sleep(0.05)
 
 

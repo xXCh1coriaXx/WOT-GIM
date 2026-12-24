@@ -8,7 +8,7 @@ import os
 import re
 import zipfile
 from datetime import datetime
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from textures.scripts import app_paths
 from unified.core.config import ensure_unified_config
@@ -63,7 +63,7 @@ def sanitize_config(value: Any, clean: Any) -> Any:
     return value
 
 
-def _read_tail(path: str) -> Optional[str]:
+def _read_tail(path: str) -> str | None:
     try:
         with open(path, "rb") as fh:
             size = fh.seek(0, os.SEEK_END)
@@ -75,7 +75,7 @@ def _read_tail(path: str) -> Optional[str]:
     return ("[truncated to the last 1 MiB]\n" + text) if size > MAX_LOG_BYTES else text
 
 
-def _log_sources(game_dir: str) -> List[Tuple[str, str]]:
+def _log_sources(game_dir: str) -> list[tuple[str, str]]:
     from unified.replay_lab.store import replay_lab_dir  # noqa: PLC0415
 
     return [
@@ -85,7 +85,7 @@ def _log_sources(game_dir: str) -> List[Tuple[str, str]]:
     ]
 
 
-def _verify_summary(cfg: Dict[str, Any], out_dir: str) -> str:
+def _verify_summary(cfg: dict[str, Any], out_dir: str) -> str:
     try:
         from unified.verify_unified import run_unified_verification  # noqa: PLC0415
 
@@ -97,7 +97,7 @@ def _verify_summary(cfg: Dict[str, Any], out_dir: str) -> str:
         return f"Verification could not run: {type(err).__name__}: {err}\n"
 
 
-def export_diagnostics(config_path: str) -> Dict[str, Any]:
+def export_diagnostics(config_path: str) -> dict[str, Any]:
     """Create a sanitized diagnostics zip archive under DATA_ROOT/diagnostics and return metadata."""
     clean = sanitizer()
     try:
@@ -108,8 +108,8 @@ def export_diagnostics(config_path: str) -> Dict[str, Any]:
         cfg, paths = {}, {"out_dir": ""}
         config_text = clean(f"Config could not be read: {err}")
 
-    members: List[Tuple[str, str]] = []
-    missing: List[str] = []
+    members: list[tuple[str, str]] = []
+    missing: list[str] = []
     for name, path in _log_sources(cfg.get("game_dir", "")):
         text = _read_tail(path) if path else None
         if text is None:

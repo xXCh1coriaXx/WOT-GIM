@@ -30,7 +30,7 @@ class GuiIdTests(unittest.TestCase):
     def test_tabs_and_panels_are_wired(self):
         page = (STATIC / "index.html").read_text(encoding="utf-8")
         tabs = re.findall(r'<button[^>]*role="tab"[^>]*data-tab="(\w+)"', page)
-        self.assertEqual(tabs, ["tanks", "shadows", "replays", "settings"])
+        self.assertEqual(tabs, ["tanks", "shadows", "replays", "settings", "development"])
         for tab in tabs:
             self.assertIn(f'id="tab-{tab}"', page)
             self.assertIn(f'id="panel-{tab}"', page)

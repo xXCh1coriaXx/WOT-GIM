@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any
 
 
 class ErrorCode:
@@ -31,9 +31,9 @@ class GimError(Exception):
         self,
         message: str,
         *,
-        code: Optional[str] = None,
-        http_status: Optional[int] = None,
-        details: Optional[Dict[str, Any]] = None,
+        code: str | None = None,
+        http_status: int | None = None,
+        details: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(message)
         self.message = message
@@ -43,8 +43,8 @@ class GimError(Exception):
             self.http_status = http_status
         self.details = details
 
-    def to_dict(self) -> Dict[str, Any]:
-        payload: Dict[str, Any] = {
+    def to_dict(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {
             "error": self.message,
             "code": self.code,
         }

@@ -50,6 +50,7 @@ enum UserEvent {
     TrayClick,
     ReleaseHidden(u64),
     MenuAction(MenuId),
+    Notify(String, String),
     WebViewFailed,
 }
 
@@ -119,6 +120,12 @@ impl HostCallbacks for DesktopCallbacks {
 
     fn browse_replay(&self, initial_dir: &str) -> String {
         native_browse_replay(initial_dir)
+    }
+
+    fn notify(&self, title: &str, message: &str) {
+        let _ = self
+            .proxy
+            .send_event(UserEvent::Notify(title.to_string(), message.to_string()));
     }
 }
 
@@ -660,6 +667,13 @@ fn main() {
                     active_window = None;
                 }
             }
+            Event::UserEvent(UserEvent::Notify(title, message)) => {
+                if let Some(ref tray) = _tray {
+                    let tip = format!("{APP_TITLE} — {title}: {message}");
+                    let truncated: String = tip.chars().take(120).collect();
+                    let _ = tray.set_tooltip(Some(truncated));
+                }
+            }
             Event::UserEvent(UserEvent::RequestQuit) => {
                 placement_dirty = false;
                 try_quit(&mut active_window, control_flow);
@@ -716,25 +730,37 @@ fn main() {
             } => {
                 placement_dirty = false;
                 let (min_tray, remember) = read_ui_prefs(&config_path);
-                if tray_enabled && min_tray {
+                let job_active = server_state.job_mgr.is_running();
+                if tray_enabled && (min_tray || job_active) {
+                    if let Some(ref tray) = _tray {
+                        let tip = server_state
+                            .job_mgr
+                            .tray_summary()
+                            .map(|s| format!("{APP_TITLE} — {s}"))
+                            .unwrap_or_else(|| APP_TITLE.to_string());
+                        let truncated: String = tip.chars().take(120).collect();
+                        let _ = tray.set_tooltip(Some(truncated));
+                    }
                     if let Some(a) = &active_window {
                         if remember {
                             capture_and_save_placement(&a.window);
                         }
-                        // Hide first so no edit can race the acknowledgement. On a missing
-                        // response keep the draft alive. Reopening invalidates old replies.
+                        // Hide first so no edit can race the acknowledgement. Active jobs keep
+                        // running in the tray; only release the hidden view when idle & clean.
                         a.window.set_visible(false);
                         visibility_epoch += 1;
                         let epoch = visibility_epoch;
                         let sender = proxy.clone();
-                        let _ = a.webview.evaluate_script_with_callback(
-                            "!document.dispatchEvent(new Event('gim-can-release',{cancelable:true}))",
-                            move |result| {
-                                if result == "true" {
-                                    let _ = sender.send_event(UserEvent::ReleaseHidden(epoch));
-                                }
-                            },
-                        );
+                        if !job_active {
+                            let _ = a.webview.evaluate_script_with_callback(
+                                "!document.dispatchEvent(new Event('gim-can-release',{cancelable:true}))",
+                                move |result| {
+                                    if result == "true" {
+                                        let _ = sender.send_event(UserEvent::ReleaseHidden(epoch));
+                                    }
+                                },
+                            );
+                        }
                     }
                 } else {
                     try_quit(&mut active_window, control_flow);

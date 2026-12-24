@@ -155,7 +155,7 @@ test("renderReplayList renders rows as a real ES module when class icons and ver
   const make = (id) => ({
     id, value: "", textContent: "", innerHTML: "", hidden: false, options: [],
     classList: { toggle() {}, contains: () => false },
-    setAttribute() {},
+    setAttribute() {}, querySelectorAll: () => [], querySelector: () => null,
   });
   const get = (id) => { if (!elements.has(id)) elements.set(id, make(id)); return elements.get(id); };
   const prevDoc = globalThis.document;
@@ -173,6 +173,8 @@ test("renderReplayList renders rows as a real ES module when class icons and ver
     };
     renderReplayList();
     const html = get("replayClientList").innerHTML;
+    assert.match(get("battleDetails").innerHTML, /data-play-selected/);
+    assert.match(get("battleDetails").innerHTML, /may not play correctly/);
     assert.match(html, /class="replay-row"/);
     assert.match(html, /\/api\/game-art\?kind=class&amp;name=mediumTank/);
     assert.match(html, /Recorded in 2\.4\.1/);

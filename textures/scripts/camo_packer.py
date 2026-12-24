@@ -10,7 +10,7 @@ import threading
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Any
+from typing import TYPE_CHECKING, Callable, Any
 
 if TYPE_CHECKING:
     from PIL import Image
@@ -79,21 +79,21 @@ def get_camo_rgba(
     tex_type: str,
     cache_dir: str,
     game_dir: str,
-    pkg_zips: Dict[str, Any],
+    pkg_zips: dict[str, Any],
     texconv_path: str,
     rebuild_cache: bool,
     work_dir: str,
     am_model: str = DEFAULT_AM_MODEL,
     gpu_id: int = 0,
-    src_textures_dir: Optional[str] = DEFAULT_SRC_TEXTURES_DIR,
+    src_textures_dir: str | None = DEFAULT_SRC_TEXTURES_DIR,
     e_cores_only: bool = True,
     upscale_mode: str = "ai",
     compute_mode: str = "auto",
-    work_tag: Optional[str] = None,
-    pkg_lock: Optional[threading.Lock] = None,
-    source_entry: Optional[str] = None,
-    cache_key: Optional[str] = None,
-    cancel_event: Optional[threading.Event] = None,
+    work_tag: str | None = None,
+    pkg_lock: threading.Lock | None = None,
+    source_entry: str | None = None,
+    cache_key: str | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> Image.Image:
     """Retrieves custom override, cached 4K/2K PNG, or extracts and seamlessly wrap-upscales a vanilla camouflage DDS."""
     from PIL import Image, UnidentifiedImageError
@@ -183,10 +183,10 @@ def build_camos_wotmod(
     rebuild_cache: bool = False,
     am_model: str = DEFAULT_AM_MODEL,
     gpu_id: int = 0,
-    src_textures_dir: Optional[str] = DEFAULT_SRC_TEXTURES_DIR,
-    camo_specs: Optional[List[CamoTexture]] = None,
-    progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
-    cancel_event: Optional[threading.Event] = None,
+    src_textures_dir: str | None = DEFAULT_SRC_TEXTURES_DIR,
+    camo_specs: list[CamoTexture] | None = None,
+    progress_cb: Callable[[dict[str, Any]], None] | None = None,
+    cancel_event: threading.Event | None = None,
     e_cores_only: bool = True,
     upscale_mode: str = "ai",
     compute_mode: str = "auto",
@@ -212,7 +212,7 @@ def build_camos_wotmod(
     os.makedirs(cache_dir, exist_ok=True)
     os.makedirs(out_dir, exist_ok=True)
 
-    pkg_zips: Dict[str, zipfile.ZipFile] = {}
+    pkg_zips: dict[str, zipfile.ZipFile] = {}
     pkg_lock = threading.Lock()
     progress_lock = threading.Lock()
     from textures.scripts.dds_pipeline import TextureProgress
@@ -280,7 +280,7 @@ def build_camos_wotmod(
         ).bit_length() - 1
         if mark_badges and extra_mips > 0 and total_mips > extra_mips:
             ext = b""
-            badged_payloads: List[bytes] = []
+            badged_payloads: list[bytes] = []
             for level in range(extra_mips):
                 lw, lh = max(1, target_w >> level), max(1, target_h >> level)
                 lvl_im = im if level == 0 else _resize_rgba_unpremultiplied(im, (lw, lh))

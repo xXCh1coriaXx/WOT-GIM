@@ -606,7 +606,10 @@ import { openTextureComparison } from "../comparison.js";
     const query = $("catalogSearch").value;
     const searching = normalizeSearch(query) !== "";
     const garageVehicles = state.garage?.available ? (state.garage.vehicles || {}) : null;
-    const garageDirs = garageVehicles ? new Set(Object.keys(garageVehicles)) : null;
+    const knownOwnedDirs = state.accounts?.ownership_state === "known"
+      ? new Set(state.accounts.active_owned_dirs || [])
+      : null;
+    const garageDirs = knownOwnedDirs || (garageVehicles ? new Set(Object.keys(garageVehicles)) : null);
     const filters = state.catalogFilters;
 
     const nations = [...new Set(all.map((d) => d.entry.nation).filter(Boolean))]
@@ -645,6 +648,7 @@ import { openTextureComparison } from "../comparison.js";
     $("catalogGrid").innerHTML = shown.length ? shown.map(({ entry: v, info }) => {
       const existingTank = configuredByDir.get(`${v.nation}:${v.vehicle_dir}`);
       const gVeh = garageVehicles ? garageVehicles[v.vehicle_dir] : null;
+      const isOwned = knownOwnedDirs ? knownOwnedDirs.has(v.vehicle_dir) : Boolean(gVeh);
       const equipped3d = (gVeh?.styles || []).filter((s) => s.is_3d);
       const label = [info.name, info.roman ? `tier ${info.roman}` : "", info.classLabel.toLowerCase()].filter(Boolean).join(", ");
       return `
@@ -657,7 +661,7 @@ import { openTextureComparison } from "../comparison.js";
           <img class="tank-art" alt="" loading="lazy" decoding="async" src="/api/vehicle-icon?vehicle=${encodeURIComponent(v.vehicle_dir)}">
           <span class="tank-card-name">${escapeHtml(info.name)}</span>
           <span class="tank-card-status">
-            ${gVeh ? '<span class="pill-badge pill-green">In your garage</span>' : "<span></span>"}
+            ${isOwned ? '<span class="pill-badge pill-green">In your garage</span>' : "<span></span>"}
             ${equipped3d.length ? `<em title="Equipped 3D style: ${escapeHtml(equipped3d.map((s) => s.name).join(", "))}">3D style</em>` : ""}
           </span>
           ${existingTank

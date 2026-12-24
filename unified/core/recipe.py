@@ -9,7 +9,7 @@ import zipfile
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable
 
 from textures.scripts.wot_common import (
     CORE_META_ID,
@@ -27,6 +27,7 @@ from textures.scripts.build_mod import (
     replace_owned_package,
     resolve_active_tank_specs,
 )
+from shadows.foam_textures import FOAM_MEMBERS, make_foam_textures
 from shadows.patch_xml_optimizations import (
     _patch_terrain2_bytes,
 )
@@ -66,30 +67,32 @@ def client_matches_manifest(game_dir: str) -> bool:
         return False
 
 
-def effective_core_shadows(game_dir: str, shadows: Dict[str, Any]) -> tuple[Dict[str, Any], List[str]]:
+def effective_core_shadows(game_dir: str, shadows: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """Return (settings the core is built with, enabled options paused because the client changed).
 
     On a client the app wasn't verified against, the client-specific options are left out of the core so
     textures, engine and streaming settings keep working. The saved settings are never changed."""
     if client_matches_manifest(game_dir):
         return shadows, []
-    paused = [key for key in CLIENT_SPECIFIC_KEYS if shadows.get(key)]
-    return {**shadows, **dict.fromkeys(CLIENT_SPECIFIC_KEYS, False)}, paused
+    # The foam textures go with the proxy's water shader, which is paused with the rest of the proxy.
+    keys = (*CLIENT_SPECIFIC_KEYS, "ssr_water_shader")
+    paused = [key for key in keys if shadows.get(key)]
+    return {**shadows, **dict.fromkeys(keys, False)}, paused
 
 
 def build_unified_core_wotmod(
     game_dir: str,
-    config: Dict[str, Any],
+    config: dict[str, Any],
     out_dir: str = DEFAULT_OUT_DIR,
-    progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
-    cancel_event: Optional[threading.Event] = None,
-) -> Dict[str, Any]:
+    progress_cb: Callable[[dict[str, Any]], None] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> dict[str, Any]:
     """Build ONE ZIP_STORED archive zzz_wotgim_core.wotmod combining shadows, water, terrain, TDL, and streaming."""
     shadows, paused = effective_core_shadows(game_dir, normalize_shadows(config.get("shadows")))
 
     client_path = Path(game_dir)
-    entries: Dict[str, bytes] = {}
-    warnings: List[str] = []
+    entries: dict[str, bytes] = {}
+    warnings: list[str] = []
     if paused:
         warnings.append("Paused until WOT G.I.M supports this game version: " + ", ".join(paused))
         print(f"[WARN] {warnings[-1]}")
@@ -132,6 +135,13 @@ def build_unified_core_wotmod(
                 entries[TRACKSLIP_WOTMOD_MEMBER] = zf_w.read(TRACKSLIP_WOTMOD_MEMBER)
         except (ValueError, FileNotFoundError, RuntimeError) as err:
             raise RuntimeError(f"Cannot build enabled water effects: {err}") from err
+
+    # 2b. Sharper shore foam for the water surface shader
+    if shadows.get("ssr_water_shader"):
+        try:
+            entries.update(make_foam_textures(client_path))
+        except (KeyError, ValueError, OSError, RuntimeError) as err:
+            raise RuntimeError(f"Cannot build the enabled water foam textures: {err}") from err
 
     # 3. Terrain visuals (terrain2.xml) & base texture_detail_levels.xml from misc.pkg
     misc_pkg = os.path.join(game_dir, "res", "packages", "misc.pkg")
@@ -239,7 +249,7 @@ def _core_source(path: str, members: tuple[str, ...] = ()) -> Any:
         return None
 
 
-def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
+def _core_config_signature(game_dir: str, config: dict[str, Any]) -> str:
     # Same as before on a verified client; on a changed one the paused options are simply off.
     shadows, _ = effective_core_shadows(game_dir, normalize_shadows(config.get("shadows")))
     # Include both the builder recipe and current client inputs, not just settings.
@@ -250,6 +260,7 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
                      "shadows/asm_kernel.py", "shadows/asm_soft.hlsl", "shadows/build.py", "shadows/effect.py",
                      "shadows/particle_kernel.py", "shadows/shadow_kernel.py", "shadows/shadow_resolve.hlsl",
                      "shadows/taa_resolve.hlsl", "shadows/taa_post.hlsl",
+                     "shadows/foam_textures.py",
                      "shadows/patch_water_effects.py", "shadows/patch_xml_optimizations.py",
                      "textures/scripts/wot_common.py", "textures/scripts/packed_xml.py"):
         path = os.path.join(REPO_ROOT, relative)
@@ -275,6 +286,8 @@ def _core_config_signature(game_dir: str, config: Dict[str, Any]) -> str:
         packages["shaders.pkg"] = tuple(shader_members)
     if shadows.get("water_effects"):
         packages["scripts.pkg"] = ("scripts/item_defs/vehicles/common/trackSlip_effects.xml",)
+    if shadows.get("ssr_water_shader"):
+        packages.update(FOAM_MEMBERS)
     for name, members in packages.items():
         path = os.path.join(game_dir, "res", "packages", name)
         sources[name] = _core_source(path, members)

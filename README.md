@@ -54,7 +54,7 @@ Sharper tank textures, deeper shadows, cleaner reflections, smoother frame times
     </td>
     <td width="50%" valign="top">
       <strong>🌊 Reflections, Water &amp; Terrain</strong><br />
-      Cleaner, faster screen-space reflections (<strong>SSR v3.4</strong> for water and glossy ice), multi-tank water wakes, and smoother RU-client terrain blending.
+      Cleaner, faster screen-space reflections (<strong>SSR v3.5</strong> for water and glossy ice), multi-tank water wakes, and smoother RU-client terrain blending.
     </td>
   </tr>
   <tr>
@@ -119,10 +119,13 @@ Get your first sharpened tank in game in three steps:
 
    *Automatic hardware mode tries **DirectML** (GPU) first and falls back to **CPU** if unavailable.*
 
+   - New installations offer a skippable setup guide. Choose **Simple**, **Advanced** or **Developer** in Settings. Switching views preserves edits.
+
 3. **Add Your First Tank & Apply**
    - **Close World of Tanks.**
    - In the **Garage**, click **+ Add tank**, search by name (accents ignored) or filter by nation flag, tier, and class, then click **Add**.
-   - Click **Apply to game** at the top (the first build takes a little while; updates are much faster).
+   - Use **Upscale** on a tank card to stage a change. The gear lets you choose a custom texture scale or return to **Default**.
+   - Choose **Review changes** in the bottom bar to check pending work across all pages, then click **Apply to game**. The first build can take a while.
    - Launch World of Tanks and set **Texture Quality** to **Maximum**.
 
 > [!TIP]
@@ -166,7 +169,7 @@ Click **Standard (.wotmod only)** on the Graphics page to disable all Game progr
 | <!--opt:exe_shadow_patch-->**Longer shadow distance** | Tank and dynamic shadows reach **600 m** with stable cascade fit. | Small FPS cost at long distances. |
 | <!--opt:extend_shadow_detail-->**Sharper distant shadows** | Keeps shadows crisp further away. | Requires *Longer shadow distance*. |
 | <!--opt:sniper_shadow_focus-->**Adaptive sniper shadows** | Shifts shadow focus smoothly as you aim; cleans up dead-tank shadows while zoomed. | Requires *High-resolution shadows*. |
-| <!--opt:screen_space_reflections-->**Better reflections (SSR v3.4)** | Replaces water & glossy-ice SSR with receiver-assisted tracing, fused pyramid filtering, and edge-to-edge coverage at lower GPU cost than stock SSR. | Requires *High-resolution shadows*. |
+| <!--opt:screen_space_reflections-->**Better reflections (SSR v3.5)** | Three parts you can switch separately: ice & glossy surfaces, water with shoreline recovery, and (off by default) a new water surface with finer waves, real foam detail, and clearer shallows. | Requires *High-resolution shadows*. |
 | <!--opt:cpu_opt-->**CPU & frame-time optimizer** | `win64\version.dll` (V18): P-core pinning, `TbbThreads=4`, async Wwise sound banks, `O(N)` GFx playlist rebuild, Py2.7 caching, and UI spike pacing. | On by default for new profiles; off in Safe Mode (`-safe`). |
 
 ### Experimental Options (Off by Default)
@@ -200,7 +203,7 @@ Click **Standard (.wotmod only)** on the Graphics page to disable all Game progr
 - **After a World of Tanks update:** Close WoT, open **WOT G.I.M**, and click **Apply to game**. A banner under the header tells you if the game version changed; unsupported **Game program** and client-specific shader/water options pause automatically while tank textures, ground blending, and Camera Studio keep working.
 - **Crash-safe installs:** All changes apply transactionally — if your PC loses power or Apply is cancelled mid-run, the next **Apply to game** or **Remove everything** restores the previous files first.
 - **Clean uninstall:** Close WoT and quit **WOT G.I.M** (including the system tray icon), then uninstall from **Windows Settings → Apps**. The uninstaller restores the game folder to stock and leaves your data folder (settings, saved frames, and texture cache) intact.
-- **Camera Studio & Frame Inspector:** Toggle **Camera Studio** on **Replays**, apply, then press **F3** (free cam) / **F4** (film window) in any replay. For graphics debugging, enable **Settings → Advanced → Developer mode** (off by default, saved immediately). **Replays → Save frames with F10** offers a separate RenderDoc download if needed. Enable capture after setup, then choose a replay. **F10** saves one frame and **F11** saves eight. Open **Frame Inspector** under **Replays**. Turning Developer mode off clears capture choices and keeps saved frames. **Diagnostics** always offers support reports. Its optional logging switch uses the usual Apply workflow.
+- **Camera Studio & Frame Inspector:** Toggle **Camera Studio** on **Replays**, apply, then press **F3** (free cam) / **F4** (film window) in any replay. For graphics debugging, enable **Settings → Advanced → Developer mode** (off by default, saved immediately). **Replays → Save frames with F10** offers a separate RenderDoc download if needed. Enable capture after setup, then select a battle and choose **Play replay**. **F10** saves one frame and **F11** saves eight. Open **Frame Inspector** under **Replays**. Turning Developer mode off clears capture choices and keeps saved frames. **Diagnostics** always offers support reports. Its optional logging switch uses the usual Apply workflow.
 
 ---
 

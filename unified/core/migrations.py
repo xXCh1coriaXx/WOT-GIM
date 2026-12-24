@@ -6,7 +6,7 @@ import copy
 import json
 import os
 import tempfile
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable
 
 from textures.scripts import app_paths, wot_common
 from unified.core.errors import ConfigVersionError, ValidationError
@@ -21,29 +21,25 @@ from unified.core.schema import (
     NATIVE_FEATURE_KEYS,
     SCALE_CHOICES,
     UPSCALE_MODES,
+    normalize_reflections,
     repair_shadows,
 )
 
 
-def _normalize_shadows_dict(raw: Any) -> Dict[str, Any]:
+def _normalize_shadows_dict(raw: Any) -> dict[str, Any]:
     shadows = dict(DEFAULT_SHADOWS_CONFIG)
     if isinstance(raw, dict):
         shadows.update(repair_shadows(raw))
         # Old proxy INIs implicitly enabled focus whenever the atlas was installed.
         if "sniper_shadow_focus" not in raw:
             shadows["sniper_shadow_focus"] = bool(shadows["universal_atlas"])
-        # Legacy SSR v2.7 / v3.1 keys migrate to the single proxy SSR v3.4 switch (requires universal_atlas).
-        if raw.get("ssr_v2") is True or raw.get("ssr_v3") is True:
-            shadows["screen_space_reflections"] = True
-        shadows["screen_space_reflections"] = bool(
-            shadows["screen_space_reflections"] and shadows["universal_atlas"]
-        )
+        normalize_reflections(raw, shadows)
         if raw.get("profile") == "stock":
             shadows.update(dict.fromkeys(NATIVE_FEATURE_KEYS, False))
     return shadows
 
 
-def _normalize_defaults_dict(raw: Any, upscale_mode: str = "ai") -> Dict[str, int]:
+def _normalize_defaults_dict(raw: Any, upscale_mode: str = "ai") -> dict[str, int]:
     out = dict(DEFAULT_SCALES)
     if upscale_mode == "fast":
         out.update(FAST_MODE_DEFAULTS)
@@ -56,7 +52,7 @@ def _normalize_defaults_dict(raw: Any, upscale_mode: str = "ai") -> Dict[str, in
     return out
 
 
-def _normalize_upscaling_dict(cfg: Dict[str, Any]) -> None:
+def _normalize_upscaling_dict(cfg: dict[str, Any]) -> None:
     cfg.pop("use_npu", None)
     raw_cm = cfg.get("compute_mode")
     if raw_cm in LEGACY_CPU_COMPUTE_MODES:
@@ -69,7 +65,7 @@ def _normalize_upscaling_dict(cfg: Dict[str, Any]) -> None:
         cfg["upscale_mode"] = "ai"
 
 
-def _migrate_v0_to_v1(cfg: Dict[str, Any]) -> Dict[str, Any]:
+def _migrate_v0_to_v1(cfg: dict[str, Any]) -> dict[str, Any]:
     out = copy.deepcopy(cfg)
     out.pop("mark_badges", None)
     _normalize_upscaling_dict(out)
@@ -115,12 +111,12 @@ def _migrate_v0_to_v1(cfg: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-MIGRATIONS: Dict[int, Callable[[Dict[str, Any]], Dict[str, Any]]] = {
+MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
     0: _migrate_v0_to_v1,
 }
 
 
-def migrate_config_dict(raw: Any) -> Tuple[Dict[str, Any], bool, int]:
+def migrate_config_dict(raw: Any) -> tuple[dict[str, Any], bool, int]:
     """Migrate a raw config dict to CURRENT_SCHEMA_VERSION.
 
     Returns (migrated_dict, did_migrate, from_version).
@@ -157,7 +153,7 @@ def migrate_config_dict(raw: Any) -> Tuple[Dict[str, Any], bool, int]:
     return cur, did_migrate, raw_ver
 
 
-def _atomic_write_json(path: str, data: Dict[str, Any]) -> None:
+def _atomic_write_json(path: str, data: dict[str, Any]) -> None:
     abs_path = os.path.abspath(path)
     parent = os.path.dirname(abs_path)
     os.makedirs(parent, exist_ok=True)
@@ -178,7 +174,7 @@ def _atomic_write_json(path: str, data: Dict[str, Any]) -> None:
         raise
 
 
-def backup_config_file(config_path: str, from_version: int) -> Optional[str]:
+def backup_config_file(config_path: str, from_version: int) -> str | None:
     """Write a one-time sibling backup `<stem>.v<N>.bak.json` if it does not already exist."""
     abs_path = os.path.abspath(config_path)
     if not os.path.isfile(abs_path):
@@ -207,7 +203,7 @@ def backup_config_file(config_path: str, from_version: int) -> Optional[str]:
     return bak_path
 
 
-def load_and_migrate_config(config_path: str, *, persist_migration: bool = True) -> Dict[str, Any]:
+def load_and_migrate_config(config_path: str, *, persist_migration: bool = True) -> dict[str, Any]:
     """Load config.json, creating first-run defaults if missing, or migrating older schemas."""
     from textures.scripts.wot_discovery import CONFIG_IO_LOCK, first_run_config, save_config
 

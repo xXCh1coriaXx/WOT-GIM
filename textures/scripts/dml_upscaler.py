@@ -18,7 +18,7 @@ import os
 import threading
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     import numpy as np
@@ -54,8 +54,8 @@ _DEVICE_LOST_TOKENS = ("887a0005", "887a0006", "887a0007", "887a0020", "device r
 
 _LOCK = threading.RLock()
 _GPU_LOCK = threading.Lock()  # one batch on the GPU at a time; texture workers interleave per batch
-_SESSIONS: Dict[Tuple[str, int, int], Any] = {}
-_CPU_SESSIONS: Dict[tuple, Any] = {}
+_SESSIONS: dict[tuple[str, int, int], Any] = {}
+_CPU_SESSIONS: dict[tuple, Any] = {}
 _VERDICTS = {}
 _WARM_SHAPES = set()
 _TILE_CAP = {}
@@ -112,7 +112,7 @@ def _check_cache_path() -> Path:
     return Path(DATA_ROOT) / "directml_check.json"
 
 
-def _load_check_cache() -> Dict[str, Any]:
+def _load_check_cache() -> dict[str, Any]:
     try:
         data = json.loads(_check_cache_path().read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
@@ -120,7 +120,7 @@ def _load_check_cache() -> Dict[str, Any]:
         return {}
 
 
-def _cached_verdict(model_name: str, models_dir: str, gpu_id=None) -> Optional[Dict[str, Any]]:
+def _cached_verdict(model_name: str, models_dir: str, gpu_id=None) -> dict[str, Any] | None:
     try:
         key = _verdict_key(model_name, models_dir, gpu_id)
     except Exception:
@@ -144,7 +144,7 @@ def _check_input() -> "np.ndarray":
     return np.clip(base + noise, 0, 255).astype(np.uint8)[None]
 
 
-def verify(model_name: str, models_dir: str = ONNX_MODELS_DIR, gpu_id=None) -> Dict[str, Any]:
+def verify(model_name: str, models_dir: str = ONNX_MODELS_DIR, gpu_id=None) -> dict[str, Any]:
     """Runs the model once on DirectML and on the CPU; {"ok", "max_diff", "ms"} is cached per card+driver."""
     import numpy as np
 
@@ -183,7 +183,7 @@ def verify(model_name: str, models_dir: str = ONNX_MODELS_DIR, gpu_id=None) -> D
         return verdict
 
 
-def status(upscale_mode="ai") -> Dict[str, Any]:
+def status(upscale_mode="ai") -> dict[str, Any]:
     """{"ready", "gpu", "reason"} for the Settings compute badges; ready = all shipped models run on DirectML."""
     from textures.scripts.setup_models import BLENDED_NORMAL_MODEL, SPAN_MODEL_NAME, SRVGG_MODEL_NAME
 
@@ -223,7 +223,7 @@ def fit_tile(tile: int, batch: int, check_ms: float, pad: int = TILE_PAD) -> int
     return tile if t == (tile or 1024) else t
 
 
-def plan_tiling(model_name: str, width: int, height: int, vram_bytes: int) -> Tuple[int, int]:
+def plan_tiling(model_name: str, width: int, height: int, vram_bytes: int) -> tuple[int, int]:
     """(tile_size, batch_size) for the adapter's VRAM; tile 0 = whole image in one pass."""
     heavy = model_name.startswith(HEAVY_PREFIXES)
     if heavy:
@@ -322,7 +322,7 @@ def _is_flat_output(out: "np.ndarray", inp: "np.ndarray") -> bool:
     return bool(np.any(inp != inp.reshape(-1, 3)[0])) and bool(np.all(out == first))
 
 
-def _infer(sess: Any, inp: "np.ndarray", cpu_fallback: Any) -> Tuple["np.ndarray", Optional[float]]:
+def _infer(sess: Any, inp: "np.ndarray", cpu_fallback: Any) -> tuple["np.ndarray", float | None]:
     """(output, seconds); seconds is None on the first run of a shape, which includes shader compilation."""
     shape = (id(sess), inp.shape)
     with _GPU_LOCK:
@@ -344,12 +344,12 @@ def _run_tiles(
     sess: Any,
     padded: "np.ndarray",
     out_arr: "np.ndarray",
-    tasks: List[Tuple[int, int, int, int]],
-    tile_hw: Tuple[int, int],
+    tasks: list[tuple[int, int, int, int]],
+    tile_hw: tuple[int, int],
     pad: int,
     batch: int,
     cpu_fallback: Any,
-    cancel_event: Optional[threading.Event],
+    cancel_event: threading.Event | None,
 ) -> float:
     """Fills out_arr; returns the slowest warm batch in seconds (0 when every shape was new)."""
     import numpy as np
@@ -413,12 +413,12 @@ def upscale_rgb_dml(
     model_name: str,
     *,
     gpu_id=None,
-    tile_size: Optional[int] = None,
-    batch_size: Optional[int] = None,
+    tile_size: int | None = None,
+    batch_size: int | None = None,
     pad: int = TILE_PAD,
     wrap: bool = False,
     models_dir: str = ONNX_MODELS_DIR,
-    cancel_event: Optional[threading.Event] = None,
+    cancel_event: threading.Event | None = None,
 ) -> Image.Image:
     """Upscales an RGB image 4x on DirectML. tile_size/batch_size None (or 0 batch) = VRAM plan.
 

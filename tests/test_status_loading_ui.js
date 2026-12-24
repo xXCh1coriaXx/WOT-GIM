@@ -164,3 +164,27 @@ test("Garage: before the game's facts arrive the cards use config names", () => 
   assert.match(element("myTanksGrid").innerHTML, /class="tank-card-name">Alpha</);
   assert.match(element("myTanksGrid").innerHTML, /class="tank-tier">VIII</);
 });
+
+test("Garage controls reflect live inheritance and keep a staged update visible in filters", () => {
+  const { ui, element } = load();
+  const tank = { key: "t", vehicle_dir: "test", nation: "usa", enabled: true };
+  ui.state.savedConfig = { tanks: [{ ...tank }] };
+  ui.state.config = ui.state.draft = { tanks: [tank], defaults: { tank_am_scale: 2 } };
+  ui.state.vehicleFacts = { test: { name: "Test", tier: 8, class: "mediumTank" } };
+  ui.state.status = { tanks: [{ key: "t", built: true, synced: true }] };
+  const cards = () => element("myTanksGrid").innerHTML;
+  ui.renderMyTanks();
+  assert.match(cards(), /data-upscale="t"[^>]+checked/);
+  assert.match(cards(), /Default 2×/);
+  element("garageClass").value = "Medium tank";
+  element("garageNation").value = "USA";
+  element("garageTier").value = "VIII";
+  element("garagePending").checked = true;
+  tank.am_scale = 4;
+  ui.renderMyTanks();
+  assert.match(cards(), /Custom 4×/);
+  assert.match(cards(), /Unsaved/);
+  delete tank.am_scale;
+  ui.renderMyTanks();
+  assert.match(cards(), /No tanks match/);
+});

@@ -40,6 +40,9 @@ pub const SUPERSEDED_WOTMODS: &[&str] = &[
 
 pub const NATIVE_FEATURE_KEYS: &[&str] = &[
     "screen_space_reflections",
+    "ssr_surface_reflections",
+    "ssr_water_reflections",
+    "ssr_water_shader",
     "exe_shadow_patch",
     "extend_shadow_detail",
     "universal_atlas",
@@ -77,12 +80,23 @@ pub fn normalize_shadows(raw: Option<&Value>) -> Map<String, Value> {
             let atlas = shadows.get("universal_atlas").and_then(Value::as_bool).unwrap_or(false);
             shadows.insert("sniper_shadow_focus".into(), Value::Bool(atlas));
         }
-        // Legacy SSR v2.7 / v3.1 keys migrate to the single proxy SSR v3.4 switch (requires universal_atlas).
+        // As normalize_reflections in unified/core/schema.py: Better reflections needs the shadow proxy, its parts
+        // need Better reflections, and profiles from before the parts had both kinds and the game's water surface.
         let flag = |key: &str| shadows.get(key).and_then(Value::as_bool).unwrap_or(false);
         let legacy_ssr = obj.get("ssr_v2") == Some(&Value::Bool(true))
             || obj.get("ssr_v3") == Some(&Value::Bool(true));
         let reflections = (flag("screen_space_reflections") || legacy_ssr) && flag("universal_atlas");
-        shadows.insert("screen_space_reflections".into(), Value::Bool(reflections));
+        let surfaces = reflections && (flag("ssr_surface_reflections") || !obj.contains_key("ssr_surface_reflections"));
+        let water = reflections && (flag("ssr_water_reflections") || !obj.contains_key("ssr_water_reflections"));
+        let water_shader = reflections && flag("ssr_water_shader");
+        for (key, on) in [
+            ("screen_space_reflections", reflections),
+            ("ssr_surface_reflections", surfaces),
+            ("ssr_water_reflections", water),
+            ("ssr_water_shader", water_shader),
+        ] {
+            shadows.insert(key.into(), Value::Bool(on));
+        }
         if obj.get("profile").and_then(|v| v.as_str()) == Some("stock") {
             for k in native_feature_keys() {
                 shadows.insert((*k).to_string(), Value::Bool(false));
@@ -646,6 +660,32 @@ pub fn validate_and_normalize_config(cfg_data: &mut Value, current: &Value) -> R
         );
     }
 
+    if let Some(auto_val) = obj.get("automation") {
+        let Some(a_obj) = auto_val.as_object() else {
+            return Err("Automation preferences must be an object".into());
+        };
+        if let Some(m) = a_obj.get("mode") {
+            if !matches!(m.as_str(), Some("manual" | "prepare" | "auto")) {
+                return Err("Automation mode must be manual, prepare, or auto".into());
+            }
+        }
+        if let Some(p) = a_obj.get("new_vehicle_policy") {
+            if !matches!(p.as_str(), Some("ask" | "enable" | "skip")) {
+                return Err("New vehicle policy must be ask, enable, or skip".into());
+            }
+        }
+        if let Some(n) = a_obj.get("notifications") {
+            if !n.is_boolean() {
+                return Err("Invalid configuration setting: automation.notifications".into());
+            }
+        }
+        let norm = crate::accounts::normalize_automation_prefs(Some(auto_val));
+        obj.insert("automation".into(), Value::Object(norm));
+    } else if let Some(cur_a) = current.get("automation") {
+        let norm = crate::accounts::normalize_automation_prefs(Some(cur_a));
+        obj.insert("automation".into(), Value::Object(norm));
+    }
+
     if let Some(camo_arr) = obj.get("camo_textures") {
         let arr = camo_arr
             .as_array()
@@ -684,7 +724,7 @@ const PATCH_SCALAR_KEYS: &[&str] = &[
     "camo_scale",
     "attachment_ids",
 ];
-const PATCH_DICT_KEYS: &[&str] = &["shadows", "defaults", "paths", "ui"];
+const PATCH_DICT_KEYS: &[&str] = &["shadows", "defaults", "paths", "ui", "automation"];
 
 fn patch_label(path: &str) -> String {
     match path {

@@ -208,26 +208,27 @@ test("Texture Quality warning is hidden for graphics-only installs and shown whe
     sync_plan: { valid: true },
   };
   ui.renderApplyArea();
-  assert.doesNotMatch(element("applyHero").innerHTML, /Texture Quality isn't on Maximum/);
+  const visibleApply = () => element(element("applyBar").hidden ? "applyHero" : "applyBar").innerHTML;
+  assert.doesNotMatch(visibleApply(), /Texture Quality isn't on Maximum/);
 
   // Adding an attachment shows the warning
   ui.state.draft.attachment_ids = [10];
   ui.renderApplyArea();
-  assert.match(element("applyHero").innerHTML, /Texture Quality isn't on Maximum/);
+  assert.match(visibleApply(), /Texture Quality isn't on Maximum/);
 
   // Removing attachment and enabling camos with selected textures shows the warning
   ui.state.draft.attachment_ids = [];
   ui.state.draft.include_camos = true;
   ui.state.draft.camo_textures = ["camo/a.dds"];
   ui.renderApplyArea();
-  assert.match(element("applyHero").innerHTML, /Texture Quality isn't on Maximum/);
+  assert.match(visibleApply(), /Texture Quality isn't on Maximum/);
 
   // Clearing camos and adding an enabled tank shows the warning
   ui.state.draft.include_camos = false;
   ui.state.draft.camo_textures = [];
   ui.state.draft.tanks = [{ key: "t1", display_name: "Tiger", enabled: true }];
   ui.renderApplyArea();
-  assert.match(element("applyHero").innerHTML, /Texture Quality isn't on Maximum/);
+  assert.match(visibleApply(), /Texture Quality isn't on Maximum/);
 });
 
 test("Verify keeps a stale pack actionable through refresh and game exit until repaired", () => {
@@ -271,4 +272,17 @@ test("verified repair reaches the worker despite a zero-action fast plan", async
   await ui.applyToGame();
   assert.equal(log[0].url, "/api/actions/apply-core");
   assert.equal(JSON.parse(log[0].body).force, true);
+});
+
+test("cancelling removal exits before save or Apply and names the affected tank", async () => {
+  const { ui, context } = load();
+  ui.state.status = { client: { valid: true }, config_revision: "rev-1", tanks: [{ key: "t1" }],
+    sync_plan: { valid: true, tanks_remove: ["t1"] } };
+  context.confirmAnswer = false;
+  const log = calls(ui, () => ({}));
+  await ui.applyToGame();
+  assert.equal(context.confirms[0].danger, true);
+  assert.match(context.confirms[0].text, /Tiger/);
+  assert.deepEqual(log, []);
+  assert.equal(ui.state.applying, false);
 });

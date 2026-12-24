@@ -14,19 +14,19 @@ import json
 import os
 import shutil
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any
 
 APP_ROOT = str(Path(__file__).resolve().parents[2])
 INSTALL_MARKER = os.path.join(APP_ROOT, "install.json")
 DATA_DIR_ENV = "WOT_GIM_DATA_DIR"
 
-DEFAULT_PATHS: Dict[str, Any] = {
+DEFAULT_PATHS: dict[str, Any] = {
     "storage_root": "",
     "custom_folders": False,
     "cache_dir": "",
     "out_dir": "",
 }
-DEFAULT_UI_PREFS: Dict[str, Any] = {
+DEFAULT_UI_PREFS: dict[str, Any] = {
     "minimize_to_tray": False,
     "remember_window": True,
     "startup_tab": "tanks",
@@ -72,7 +72,7 @@ OUT_DIR = os.path.join(DATA_ROOT, "MOD")
 CACHE_DIR = os.path.join(DATA_ROOT, "cache_upscaled")
 
 
-def normalize_paths(raw: Any) -> Dict[str, Any]:
+def normalize_paths(raw: Any) -> dict[str, Any]:
     """Normalize storage paths configuration section over DEFAULT_PATHS."""
     out = dict(DEFAULT_PATHS)
     if not isinstance(raw, dict):
@@ -84,7 +84,7 @@ def normalize_paths(raw: Any) -> Dict[str, Any]:
     return out
 
 
-def normalize_ui_prefs(raw: Any) -> Dict[str, Any]:
+def normalize_ui_prefs(raw: Any) -> dict[str, Any]:
     """Normalize UI preferences configuration section over DEFAULT_UI_PREFS."""
     out = dict(DEFAULT_UI_PREFS)
     if not isinstance(raw, dict):
@@ -99,7 +99,7 @@ def normalize_ui_prefs(raw: Any) -> Dict[str, Any]:
     return out
 
 
-def is_developer_mode(cfg: Optional[Dict[str, Any]] = None) -> bool:
+def is_developer_mode(cfg: dict[str, Any] | None = None) -> bool:
     """Only an explicit saved boolean enables developer operations."""
     ui = cfg.get("ui") if isinstance(cfg, dict) else None
     return bool(isinstance(ui, dict) and ui.get("developer_mode") is True)
@@ -114,11 +114,11 @@ def _expand_abspath(path: str) -> str:
 
 
 def resolve_storage_paths(
-    cfg: Optional[Dict[str, Any]],
+    cfg: dict[str, Any] | None,
     *,
     default_out_dir: str = OUT_DIR,
     default_cache_dir: str = CACHE_DIR,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Resolve effective cache and mod output folders from config."""
     raw_paths = cfg.get("paths") if isinstance(cfg, dict) else None
     paths = normalize_paths(raw_paths)
@@ -148,7 +148,7 @@ def resolve_storage_paths(
     }
 
 
-def runtime_paths(cfg: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+def runtime_paths(cfg: dict[str, Any] | None) -> dict[str, Any]:
     """Resolve storage paths for worker/runtime execution."""
     return resolve_storage_paths(cfg, default_out_dir=OUT_DIR, default_cache_dir=CACHE_DIR)
 
@@ -186,7 +186,7 @@ def long_path(path: str) -> str:
     return buf.value if ctypes.windll.kernel32.GetLongPathNameW(path, buf, len(buf)) else path
 
 
-def dir_size_and_free(path: str) -> Dict[str, Any]:
+def dir_size_and_free(path: str) -> dict[str, Any]:
     """Inspect a directory's size, file count, link status, and drive free space."""
     if not path or not isinstance(path, str) or not path.strip():
         return {
@@ -212,7 +212,7 @@ def dir_size_and_free(path: str) -> Dict[str, Any]:
             probe = ""
             break
         probe = parent
-    free_bytes: Optional[int] = None
+    free_bytes: int | None = None
     if probe:
         try:
             free_bytes = int(shutil.disk_usage(probe).free)

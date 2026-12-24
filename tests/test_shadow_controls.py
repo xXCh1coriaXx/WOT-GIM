@@ -1,5 +1,6 @@
 """Shadow/native control semantics: config migration, core toggles, native settings, proxy ini ownership."""
 
+import itertools
 import json
 import os
 import sys
@@ -76,6 +77,20 @@ class NormalizeShadowsTests(unittest.TestCase):
                                 self.assertNotIn("ssr_v2", got)
                                 self.assertNotIn("ssr_v3", got)
                                 self.assertEqual(normalize(got), got)
+
+    def test_reflection_parts_follow_their_parent_and_old_profiles_keep_both_kinds(self):
+        from unified.core.migrations import _normalize_shadows_dict
+
+        parts = ("ssr_surface_reflections", "ssr_water_reflections", "ssr_water_shader")
+        for normalize in (core.normalize_shadows, _normalize_shadows_dict):
+            old = normalize({"screen_space_reflections": True, "universal_atlas": True})
+            self.assertEqual([old[part] for part in parts], [True, True, False])
+            for parent in (False, True):
+                for values in itertools.product((False, True), repeat=3):
+                    with self.subTest(normalize=normalize.__name__, parent=parent, values=values):
+                        got = normalize({"screen_space_reflections": parent, "universal_atlas": True, **dict(zip(parts, values))})
+                        self.assertEqual(tuple(got[part] for part in parts), values if parent else (False,) * 3)
+                        self.assertEqual(normalize(got), got)
 
     def test_removed_settings_are_dropped(self):
         old = {"profile": "universal", "cpu_io_tuning": True, "frame_pacing": True, "p_cores_only": True,
@@ -213,19 +228,30 @@ class CoreBuildToggleTests(unittest.TestCase):
         self.assertIn(TRACKSLIP, names)
         self.assertIn(TERRAIN, names)
 
+    def test_water_surface_adds_foam_textures_only_with_its_parent(self):
+        foam = {f"res/{member}" for members in core_recipe.FOAM_MEMBERS.values() for member in members}
+        with mock.patch.object(core_recipe, "make_foam_textures", return_value=dict.fromkeys(foam, b"foam")) as make:
+            on = {"universal_atlas": True, "screen_space_reflections": True, "ssr_water_shader": True}
+            self.assertLessEqual(foam, self._build(**on)[0])
+            for off in ({**on, "ssr_water_shader": False}, {**on, "screen_space_reflections": False}, {**on, "universal_atlas": False}):
+                self.assertFalse(foam & self._build(**off)[0])
+            self.assertEqual(make.call_count, 1)
+
     def test_patch_day_build_leaves_out_only_client_specific_parts(self):
         def fail(client):
             raise ValueError("Expected client")
 
         self.fake_build.check_client = fail
         cfg = {"game_dir": str(self.game), "profile": "enthusiast", "tanks": [], "shadows": {
-            "dynamic_shadows": True, "water_effects": True, "soft_scenery_shadows": True, "terrain_visuals": False}}
+            "dynamic_shadows": True, "water_effects": True, "soft_scenery_shadows": True, "terrain_visuals": False,
+            "universal_atlas": True, "screen_space_reflections": True, "ssr_water_shader": True}}
         res = core.build_unified_core_wotmod(str(self.game), cfg, str(self.out))
         names = set(res["entries"])
         self.assertFalse([n for n in names if n.startswith("res/shaders/")])
         self.assertNotIn(TRACKSLIP, names)
         self.assertIn("res/engine_config.xml", names)
         self.assertIn("res/system/data/texture_detail_levels.xml", names)
+        self.assertFalse([n for n in names if "/foam_" in n])
         self.assertIn("water_effects", res["warnings"][0])
         self.assertTrue(cfg["shadows"]["dynamic_shadows"], "the saved setting must stay on")
 
@@ -544,7 +570,7 @@ class ConfigEndpointTests(unittest.TestCase):
 
     def test_sniper_focus_round_trip(self):
         for enabled in (True, False):
-            with self._post(lambda s: s.update(universal_atlas=True, sniper_shadow_focus=enabled)) as response:
+            with self._post(lambda s, enabled=enabled: s.update(universal_atlas=True, sniper_shadow_focus=enabled)) as response:
                 self.assertEqual(json.load(response)["config"]["shadows"]["sniper_shadow_focus"], enabled)
 
     def test_removed_settings_are_dropped_on_save(self):

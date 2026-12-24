@@ -16,7 +16,7 @@ import uuid
 import zipfile
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from textures.scripts import app_paths
 
@@ -27,11 +27,11 @@ REPLAY_CGF_ROOT = CGF_ROOT + "wotgim_replay/"
 GROUNDWAVE_FOLDER = CGF_ROOT + "Vehicle/gun_effects/groundwaves/"
 FLORA_SOURCE = "content/EffectPrefabs/regular/shot/simple_shot.prefab"
 # Caliber in mm that each standalone flora blast stands for. The replay script picks the size.
-FLORA_SIZES: Dict[str, float] = {"small": 45.0, "medium": 105.0, "large": 170.0}
+FLORA_SIZES: dict[str, float] = {"small": 45.0, "medium": 105.0, "large": 170.0}
 FLORA_LIFETIME = 4.0  # seconds before the blast removes itself
 FLORA_NODES = ("Impulses_Vector_Field_Forward", "CPU_Force_Fields")
 FLORA_TURNS = (0.0, 90.0, 180.0, 270.0)  # a muzzle pushes forward; a blast pushes every way
-SHOT_PREFAB_TARGETS: Tuple[Tuple[str, str], ...] = (
+SHOT_PREFAB_TARGETS: tuple[tuple[str, str], ...] = (
     ("particles-part*.pkg", "content/EffectPrefabs/regular/shot/simple_shot.prefab"),
     ("particles-part*.pkg", "content/EffectPrefabs/simple_shot.prefab"),
     ("shared_content_sandbox-part*.pkg", "content/EffectPrefabs/dualgun/shot/simple_shot_dualgun.prefab"),
@@ -45,7 +45,7 @@ SHOT_PREFAB_TARGETS: Tuple[Tuple[str, str], ...] = (
 )
 
 # A broad leading pulse with a shorter tail so vegetation can settle between shots.
-NODE_SCALES: Dict[str, Dict[str, float]] = {
+NODE_SCALES: dict[str, dict[str, float]] = {
     "Impulses_Vector_Field_Forward": {
         "particleSize": 5.2,
         "emissionSize": 3.1,
@@ -67,7 +67,7 @@ NODE_SCALES: Dict[str, Dict[str, float]] = {
 
 
 # Dust rings of the groundwave prefabs: faster and denser rings, a little larger puffs.
-GROUNDWAVE_SCALES: Dict[str, float] = {
+GROUNDWAVE_SCALES: dict[str, float] = {
     "_particle_startSpeed": 1.45,
     "_particle_emissionRate": 1.35,
     "particleSize": 1.2,
@@ -123,12 +123,12 @@ def _scale_vec2_or_num(val: Any, factor: float) -> Any:
     return val
 
 
-def _is_groundwave(obj: Dict[str, Any]) -> bool:
+def _is_groundwave(obj: dict[str, Any]) -> bool:
     particle = obj.get("components", {}).get("BW::Particle")
     return isinstance(particle, dict) and "/groundwave" in str(particle.get("effect", "")).lower()
 
 
-def _amplify_node(obj: Dict[str, Any]) -> None:
+def _amplify_node(obj: dict[str, Any]) -> None:
     name = obj.get("name", "")
     scales = NODE_SCALES.get(name) or (GROUNDWAVE_SCALES if _is_groundwave(obj) else None)
     if scales:
@@ -157,7 +157,7 @@ def _amplify_node(obj: Dict[str, Any]) -> None:
 _COMPARE = {"<": lambda a, b: a < b, "<=": lambda a, b: a <= b}
 
 
-def evaluate(expr: Any, variables: Dict[str, Any]) -> Any:
+def evaluate(expr: Any, variables: dict[str, Any]) -> Any:
     """Value of a BW::variables expression, as the game computes it for these variables."""
     kind = expr["__ctype__"].rsplit("::", 1)[-1]
     value = expr.get("__cvalue__", {})
@@ -188,9 +188,9 @@ def evaluate(expr: Any, variables: Dict[str, Any]) -> Any:
     raise ValueError(f"Unknown prefab expression {kind}")
 
 
-def _shot_variables(root: Dict[str, Any], caliber: float) -> Dict[str, Any]:
+def _shot_variables(root: dict[str, Any], caliber: float) -> dict[str, Any]:
     """The variables a shot of this caliber gets: what the prefab derives from a 5 m gun at maximum quality."""
-    variables: Dict[str, Any] = {"vehicle/gun/caliber": caliber, "vehicle/gun/gunLength": 5.0,
+    variables: dict[str, Any] = {"vehicle/gun/caliber": caliber, "vehicle/gun/gunLength": 5.0,
                                  "vehicle/gun/muzzleBrake": ("muzzleBrakeType", "none"),
                                  "system/particleQuality": ("particleQuality", "maximum")}
     for calc in root["components"]["BW::EffectInitContextCalcComponent"]["calcs"]:
@@ -198,7 +198,7 @@ def _shot_variables(root: Dict[str, Any], caliber: float) -> Dict[str, Any]:
     return variables
 
 
-def _fixed_node(node: Dict[str, Any], variables: Dict[str, Any], turn: float, caliber: float) -> Dict[str, Any]:
+def _fixed_node(node: dict[str, Any], variables: dict[str, Any], turn: float, caliber: float) -> dict[str, Any]:
     """A copy of a vector-field node with its calculated properties written in, turned about the vertical."""
     node = json.loads(json.dumps(node))
     components = node["components"]
@@ -277,13 +277,13 @@ def _should_persist_cache(norm_pkgs_dir: str) -> bool:
     return not (norm_pkgs_dir == tmp or norm_pkgs_dir.startswith(tmp + os.sep))
 
 
-def _scan_pkg_for_sources(pkg_path: str, pkg_name: str) -> Tuple[List[str], List[str]]:
+def _scan_pkg_for_sources(pkg_path: str, pkg_name: str) -> tuple[list[str], list[str]]:
     wanted_shots = [
         member for pkg_pattern, member in SHOT_PREFAB_TARGETS
         if fnmatch.fnmatchcase(pkg_name.lower(), pkg_pattern.lower())
     ]
-    found_shots: List[str] = []
-    groundwaves: List[str] = []
+    found_shots: list[str] = []
+    groundwaves: list[str] = []
     try:
         with zipfile.ZipFile(pkg_path, "r") as zf:
             names = zf.namelist()
@@ -299,7 +299,7 @@ def _scan_pkg_for_sources(pkg_path: str, pkg_name: str) -> Tuple[List[str], List
     return found_shots, groundwaves
 
 
-def _load_source_disk_cache(cache_file: Path) -> Dict[str, Any]:
+def _load_source_disk_cache(cache_file: Path) -> dict[str, Any]:
     if not cache_file.is_file():
         return {"version": 1, "dirs": {}}
     try:
@@ -311,7 +311,7 @@ def _load_source_disk_cache(cache_file: Path) -> Dict[str, Any]:
     return {"version": 1, "dirs": {}}
 
 
-def _save_source_disk_cache(cache_file: Path, payload: Dict[str, Any]) -> None:
+def _save_source_disk_cache(cache_file: Path, payload: dict[str, Any]) -> None:
     try:
         cache_file.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp_path = tempfile.mkstemp(prefix=".bw_src_", suffix=".tmp", dir=str(cache_file.parent))
@@ -332,12 +332,12 @@ def _save_source_disk_cache(cache_file: Path, payload: Dict[str, Any]) -> None:
 @lru_cache(maxsize=8)
 def _locate_sources_cached(
     norm_pkgs_dir: str,
-    pkg_stamps: Tuple[Tuple[str, int, int], ...],
-) -> Tuple[Tuple[str, int, int, str], ...]:
+    pkg_stamps: tuple[tuple[str, int, int], ...],
+) -> tuple[tuple[str, int, int, str], ...]:
     use_disk = _should_persist_cache(norm_pkgs_dir)
     cache_file = _source_cache_path()
-    disk_data: Dict[str, Any] = {"version": 1, "dirs": {}}
-    cached_pkgs: Dict[str, Any] = {}
+    disk_data: dict[str, Any] = {"version": 1, "dirs": {}}
+    cached_pkgs: dict[str, Any] = {}
     if use_disk:
         with _SOURCE_CACHE_LOCK:
             disk_data = _load_source_disk_cache(cache_file)
@@ -345,8 +345,8 @@ def _locate_sources_cached(
             if isinstance(dir_rec, dict) and isinstance(dir_rec.get("pkgs"), dict):
                 cached_pkgs = dir_rec["pkgs"]
 
-    per_pkg: Dict[str, Tuple[str, int, int, List[str], List[str]]] = {}
-    new_pkgs_json: Dict[str, Any] = {}
+    per_pkg: dict[str, tuple[str, int, int, list[str], list[str]]] = {}
+    new_pkgs_json: dict[str, Any] = {}
     dirty = False
 
     for pkg_name, size, mtime_ns in pkg_stamps:
@@ -384,7 +384,7 @@ def _locate_sources_cached(
                     del latest["dirs"][old_key]
             _save_source_disk_cache(cache_file, latest)
 
-    found: List[Tuple[str, int, int, str]] = []
+    found: list[tuple[str, int, int, str]] = []
     for pkg_pattern, member in SHOT_PREFAB_TARGETS:
         pat_low = pkg_pattern.lower()
         for pkg_name, (pkg_path, size, mtime_ns, shots, _gws) in per_pkg.items():
@@ -411,13 +411,13 @@ def clear_source_cache() -> None:
         pass
 
 
-def _locate_sources(game_dir: Optional[str]) -> List[Tuple[str, int, int, str]]:
+def _locate_sources(game_dir: str | None) -> list[tuple[str, int, int, str]]:
     """Return (pkg_path, size, mtime_ns, member) for the available stock prefabs."""
     if not game_dir:
         return []
     pkgs_dir = os.path.join(game_dir, "res", "packages")
     norm_pkgs_dir = os.path.normcase(os.path.abspath(pkgs_dir))
-    stamps: List[Tuple[str, int, int]] = []
+    stamps: list[tuple[str, int, int]] = []
     try:
         with os.scandir(norm_pkgs_dir) as entries:
             for entry in entries:
@@ -434,12 +434,12 @@ def _locate_sources(game_dir: Optional[str]) -> List[Tuple[str, int, int, str]]:
     return list(_locate_sources_cached(norm_pkgs_dir, tuple(stamps)))
 
 
-def source_fingerprint(game_dir: Optional[str]) -> List[Tuple[str, int, int]]:
+def source_fingerprint(game_dir: str | None) -> list[tuple[str, int, int]]:
     """Fast stat-cached fingerprint of blast-wave source packages for signature checks."""
     return [(member, size, mtime_ns) for _, size, mtime_ns, member in _locate_sources(game_dir)]
 
 
-def entries(game_dir: Optional[str]) -> Dict[str, bytes]:
+def entries(game_dir: str | None) -> dict[str, bytes]:
     """Build independent replay prefabs with no files on the stock resource paths."""
     variants = {}
     for pkg_path, _, _, member in _locate_sources(game_dir):

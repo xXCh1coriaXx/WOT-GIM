@@ -15,7 +15,7 @@ import os
 import subprocess
 import sys
 import threading
-from typing import Any, Dict, List, Optional, Sequence, Union
+from typing import Any, Sequence, Union
 
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
 THREAD_PRIORITY_BELOW_NORMAL = -1
@@ -62,7 +62,7 @@ def get_kernel32() -> Any:
         return _KERNEL32_MOD
 
 
-def _fallback_topology() -> Dict[str, Any]:
+def _fallback_topology() -> dict[str, Any]:
     total = os.cpu_count() or 4
     cores = list(range(total))
     mask = (1 << total) - 1
@@ -77,7 +77,7 @@ def _fallback_topology() -> Dict[str, Any]:
 
 
 @functools.lru_cache(maxsize=1)
-def detect_cpu_topology() -> Dict[str, Any]:
+def detect_cpu_topology() -> dict[str, Any]:
     """Detects hybrid CPU P-core / E-core topology on Windows via GetLogicalProcessorInformationEx."""
     if sys.platform != "win32":
         return _fallback_topology()
@@ -98,7 +98,7 @@ def detect_cpu_topology() -> Dict[str, Any]:
             return _fallback_topology()
 
         raw = bytes(buf[: buf_len.value])
-        core_entries: List[tuple[int, List[int]]] = []
+        core_entries: list[tuple[int, list[int]]] = []
         offset = 0
         ptr_size = ctypes.sizeof(ctypes.c_size_t)
         group_affinity_size = ptr_size + 8  # KAFFINITY + WORD Group + WORD Reserved[3]
@@ -113,7 +113,7 @@ def detect_cpu_topology() -> Dict[str, Any]:
                 proc_off = offset + 8
                 eff_class = raw[proc_off + 1]
                 group_count = int.from_bytes(raw[proc_off + 22 : proc_off + 24], "little")
-                lp_indices: List[int] = []
+                lp_indices: list[int] = []
                 for g_idx in range(group_count):
                     ga_off = proc_off + 24 + g_idx * group_affinity_size
                     if ga_off + group_affinity_size > offset + size:
@@ -200,7 +200,7 @@ def _set_process_affinity(handle: int, mask: int) -> None:
 def run_subprocess_ecore(
     cmd: Union[Sequence[str], str],
     *,
-    cwd: Optional[str] = None,
+    cwd: str | None = None,
     e_cores_only: bool = True,
     check: bool = False,
     text: bool = True,
@@ -234,7 +234,7 @@ _GPU_VENDORS = {0x10DE: "NVIDIA", 0x1002: "AMD", 0x1022: "AMD", 0x8086: "Intel"}
 
 
 @functools.lru_cache(maxsize=1)
-def list_gpu_adapters() -> List[Dict[str, Any]]:
+def list_gpu_adapters() -> list[dict[str, Any]]:
     """Hardware DXGI adapters: [{"index", "name", "vendor", "vendor_id", "vram_bytes", "driver"}]; [] when unknown.
 
     DedicatedVideoMemory is used instead of the registry because integrated GPUs report shared
@@ -270,7 +270,7 @@ def list_gpu_adapters() -> List[Dict[str, Any]]:
             return []
     except Exception:
         return []
-    adapters: List[Dict[str, Any]] = []
+    adapters: list[dict[str, Any]] = []
     try:
         # vtable slots: IUnknown 0-2, IDXGIObject 3-6, IDXGIFactory 7-11, EnumAdapters1 12;
         # IDXGIAdapter 7-9, GetDesc1 10.
@@ -314,20 +314,20 @@ def list_gpu_adapters() -> List[Dict[str, Any]]:
     return adapters
 
 
-def detect_dedicated_vram_bytes() -> Optional[int]:
+def detect_dedicated_vram_bytes() -> int | None:
     """Largest dedicated VRAM of any hardware graphics adapter, or None when it can't be read."""
     sizes = [adapter["vram_bytes"] for adapter in list_gpu_adapters()]
     return max(sizes) if sizes else None
 
 
-def detect_compute_devices(upscale_mode="ai") -> Dict[str, Any]:
+def detect_compute_devices(upscale_mode="ai") -> dict[str, Any]:
     info = dict(detect_cpu_topology())
     info["gpus"] = list_gpu_adapters()
     info["directml"] = directml_status(upscale_mode)
     return info
 
 
-def directml_status(upscale_mode="ai") -> Dict[str, Any]:
+def directml_status(upscale_mode="ai") -> dict[str, Any]:
     """DirectML readiness, never cached: installing the wheel or models must show without a restart."""
     try:
         from textures.scripts import dml_upscaler

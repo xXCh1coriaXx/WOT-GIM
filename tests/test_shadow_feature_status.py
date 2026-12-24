@@ -1,3 +1,4 @@
+import itertools
 import tempfile
 import unittest
 import zipfile
@@ -22,7 +23,8 @@ def exe(**kw):
 
 
 def ini(**kw):
-    base = dict(enabled=False, atlas_scale=3, fast_taa=False, taa_sharpness=0, ssr_v34=False)
+    base = dict(enabled=False, atlas_scale=3, fast_taa=False, taa_sharpness=0, ssr_v34=False,
+                ssr_surfaces=True, ssr_water_rec=True, water_surface=False)
     base.update(kw)
     return SimpleNamespace(**base)
 
@@ -93,7 +95,7 @@ class VfsFeatureTests(NativeFixture):
         self.assertEqual(list(feats), [
             "dynamic_shadows", "soft_scenery_shadows",
             "water_effects", "terrain_visuals", "particle_optimization",
-            "screen_space_reflections",
+            "screen_space_reflections", "ssr_surface_reflections", "ssr_water_reflections", "ssr_water_shader",
             "exe_shadow_patch", "extend_shadow_detail", "universal_atlas",
             "sharp_scenery_shadows", "sniper_shadow_focus", "own_tank_sss", "fast_taa", "foliage_cull", "cpu_opt"])
 
@@ -209,6 +211,23 @@ class NativeFeatureTests(NativeFixture):
                     state = ("applied" if installed else "pending") if wanted else ("pending" if installed else "off")
                     self.assertEqual(feats["screen_space_reflections"]["state"], state)
                     self.assertEqual(native["needs_apply"], installed != wanted)
+
+    def test_every_reflection_part_needs_its_own_proxy_setting(self):
+        caster = exe(state="CASTER_ONLY", caster_bias_scale=0.2, caster_fixed_cancel=0.0001)
+        fields = {"ssr_surface_reflections": "ssr_surfaces", "ssr_water_reflections": "ssr_water_rec",
+                  "ssr_water_shader": "water_surface"}
+        for want in itertools.product((False, True), repeat=3):
+            for have in itertools.product((False, True), repeat=3):
+                with self.subTest(want=want, have=have):
+                    shadows = cfg(universal_atlas=True, screen_space_reflections=True, cpu_opt=False,
+                                  **dict(zip(fields, want)))
+                    feats, native = self.features(
+                        shadows, exe_info=caster, proxy=(True, True),
+                        ini_cfg=ini(enabled=True, ssr_v34=True, **dict(zip(fields.values(), have))))
+                    self.assertEqual(native["needs_apply"], want != have)
+                    for key, wanted, installed in zip(fields, want, have):
+                        state = ("applied" if installed else "pending") if wanted else ("pending" if installed else "off")
+                        self.assertEqual(feats[key]["state"], state)
 
     def test_sniper_shadow_focus_needs_the_matching_proxy_setting(self):
         caster = exe(state="CASTER_ONLY", caster_bias_scale=0.2, caster_fixed_cancel=0.0001)

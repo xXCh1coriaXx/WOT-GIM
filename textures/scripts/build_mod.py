@@ -5,7 +5,7 @@ import shutil
 import argparse
 import tempfile
 import threading
-from typing import Callable, Dict, List, Optional, Tuple, Any
+from typing import Callable, Any
 
 
 from textures.scripts.wot_common import (
@@ -107,10 +107,10 @@ def build_streaming_wotmod(
     game_dir: str = DEFAULT_GAME_DIR,
     out_path: str = os.path.join(DEFAULT_OUT_DIR, STREAMING_WOTMOD),
     profile: str = "enthusiast",
-    mods_dir: Optional[str] = None,
-    tank_specs: Optional[Dict[str, Dict[str, Any]]] = None,
-    progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
-    cancel_event: Optional[threading.Event] = None,
+    mods_dir: str | None = None,
+    tank_specs: dict[str, dict[str, Any]] | None = None,
+    progress_cb: Callable[[dict[str, Any]], None] | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> str:
     """Builds zzz_wotgim_streaming.wotmod with PackedSection binary XMLs for active tanks.
 
@@ -172,7 +172,7 @@ def build_streaming_wotmod(
     # 3. texture_detail_levels.xml (auto-merge from installed mods or fallback to misc.pkg)
     _check_cancel(cancel_event)
     _emit_progress(progress_cb, {"phase": "streaming", "current": 2, "total": 4, "message": "Merging texture_detail_levels.xml"})
-    tdl_node: Optional[BWNode] = None
+    tdl_node: BWNode | None = None
     if mods_dir and os.path.isdir(mods_dir):
         own_packages = {
             STREAMING_WOTMOD,
@@ -181,7 +181,7 @@ def build_streaming_wotmod(
             *(spec["wotmod"] for spec in TANK_SPECS.values()),
             *(spec["wotmod"] for spec in active_specs.values()),
         }
-        tdl_candidates: List[Tuple[str, bytes]] = []
+        tdl_candidates: list[tuple[str, bytes]] = []
         for fname in sorted(os.listdir(mods_dir)):
             if not fname.lower().endswith(".wotmod") or fname in own_packages:
                 continue
@@ -210,7 +210,7 @@ def build_streaming_wotmod(
         with zipfile.ZipFile(misc_pkg, "r") as zf_misc:
             tdl_node = decode_packed_xml(zf_misc.read("system/data/texture_detail_levels.xml"))
 
-    def make_rule(pattern: str, allow_split: bool, lod_mode: int, category: Optional[str] = None, priority: Optional[int] = None) -> BWNode:
+    def make_rule(pattern: str, allow_split: bool, lod_mode: int, category: str | None = None, priority: int | None = None) -> BWNode:
         rule = BWNode("rule", TYPE_SECTION)
         rule.children.append(BWNode("allowSplit", TYPE_BOOL, allow_split))
         if category is not None:
@@ -288,8 +288,8 @@ def _ensure_game_closed() -> None:
     profile_apply.ensure_game_closed()
 
 
-def atomic_copy(src: str, dst: str, *, cancel_event: Optional[threading.Event] = None,
-                publish: Optional[Callable[[str, str], None]] = None) -> None:
+def atomic_copy(src: str, dst: str, *, cancel_event: threading.Event | None = None,
+                publish: Callable[[str, str], None] | None = None) -> None:
     """Copy src over dst through a flushed temp file in dst's folder, creating that folder if needed."""
     dst_dir = os.path.dirname(os.path.abspath(dst))
     os.makedirs(dst_dir, exist_ok=True)
@@ -311,7 +311,7 @@ def atomic_copy(src: str, dst: str, *, cancel_event: Optional[threading.Event] =
                 pass
 
 
-def remove_owned_package(directory: str, name: str, meta_id: Optional[str] = None) -> bool:
+def remove_owned_package(directory: str, name: str, meta_id: str | None = None) -> bool:
     """Delete directory/name only if its meta.xml id is `meta_id` (or any WOT G.I.M id when None)."""
     path = os.path.join(directory, validate_wotmod_name(name))
     if os.path.islink(path) or not os.path.isfile(path):
@@ -326,9 +326,9 @@ def remove_owned_package(directory: str, name: str, meta_id: Optional[str] = Non
     return True
 
 
-def clean_legacy_wotmods(target_dir: str) -> List[str]:
+def clean_legacy_wotmods(target_dir: str) -> list[str]:
     """Removes legacy 8K .wotmod files that carry a WOT G.I.M package id."""
-    removed: List[str] = []
+    removed: list[str] = []
     if not os.path.isdir(target_dir):
         return removed
     for legacy_name in LEGACY_WOTMODS:
@@ -346,7 +346,7 @@ def _sync_wotmod(
     out_dir: str,
     no_sync: bool,
     mods_dir: str,
-    cancel_event: Optional[threading.Event] = None,
+    cancel_event: threading.Event | None = None,
     *,
     meta_id: str,
     prune_legacy: bool = True,
@@ -378,11 +378,11 @@ def _sync_wotmod(
 
 def patch_sync(
     game_dir: str,
-    config: Dict[str, Any],
+    config: dict[str, Any],
     out_dir: str = DEFAULT_OUT_DIR,
-    progress_cb: Optional[Callable[[Dict[str, Any]], None]] = None,
-    cancel_event: Optional[threading.Event] = None,
-) -> Dict[str, Any]:
+    progress_cb: Callable[[dict[str, Any]], None] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> dict[str, Any]:
     """Detects active WoT patch via paths.xml, rebuilds streaming wotmod, builds only missing enabled wotmods,
     syncs all enabled wotmods to mods/<ver>/, and removes legacy & disabled managed wotmods."""
     _check_cancel(cancel_event)
@@ -412,9 +412,9 @@ def patch_sync(
     os.makedirs(out_dir, exist_ok=True)
     os.makedirs(mods_dir, exist_ok=True)
 
-    built: List[str] = []
-    synced: List[str] = []
-    removed: List[str] = []
+    built: list[str] = []
+    synced: list[str] = []
+    removed: list[str] = []
 
     print(f"\n[PATCH SYNC] Target WoT v{version} ({mods_dir})")
     _emit_progress(progress_cb, {"phase": "patch_sync", "current": 0, "total": 4, "message": f"Syncing for WoT v{version}"})
@@ -489,7 +489,7 @@ def patch_sync(
     _ensure_game_closed()
     clean_legacy_wotmods(out_dir)
     package_names = tank_package_names(config.get("tanks", []))
-    retired: Dict[str, Optional[str]] = dict.fromkeys(LEGACY_WOTMODS)
+    retired: dict[str, str | None] = dict.fromkeys(LEGACY_WOTMODS)
     for entry in config.get("tanks", []):
         if not entry.get("enabled", True) and entry.get("key") in package_names:
             retired[package_names[entry["key"]]] = tank_meta_id(entry["key"])

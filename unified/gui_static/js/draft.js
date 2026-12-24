@@ -49,9 +49,19 @@ let lastReportedDirty = false;
 
   // A tab gets a dot only for edits made on that tab. Settings also gets one when setup needs something.
   function renderTabDots() {
-    const dots = tabDotStates(computeConfigDiff(state.savedConfig, state.draft), state.setup);
+    const diff = computeConfigDiff(state.savedConfig, state.draft);
+    const dots = tabDotStates(diff, state.setup);
     for (const [name, id] of [["tanks", "tabDotTanks"], ["shadows", "tabDotShadows"], ["replays", "tabDotReplays"], ["settings", "tabDotSettings"]]) {
       if ($(id)) $(id).hidden = !dots[name];
+    }
+    const settingsDot = $("tabDotSettings");
+    if (settingsDot) {
+      const failure = Boolean(state.setupError || state.status?.client?.valid === false);
+      const setupWarn = (state.setup?.items || []).some((i) => i.state === "action" || i.state === "warning");
+      const dirtySettings = Boolean(diff?.dirtyTabs?.settings);
+      const kind = failure ? "error" : setupWarn ? "warning" : "edit";
+      settingsDot.dataset.kind = kind;
+      settingsDot.textContent = kind !== "edit" ? "!" : "";
     }
     renderSettingsSectionDots();
   }

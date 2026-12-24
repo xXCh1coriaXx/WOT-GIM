@@ -7,7 +7,10 @@ Generated from `schema/graphics_settings.json` by `python scripts/dev/graphics_s
 |---|---|---|---|---|---|
 | Improved shadow filtering (PCF) | `dynamic_shadows` | Mod package | On | On or off | - |
 | Realistic soft shadows | `soft_scenery_shadows` | Mod package | On | On or off | - |
-| Better reflections (SSR v3.4) | `screen_space_reflections` | Game program | Off | On or off | High-resolution shadows (D32) |
+| Better reflections (SSR v3.5) | `screen_space_reflections` | Game program | Off | On or off | High-resolution shadows (D32) |
+| Ice & glossy surface reflections | `ssr_surface_reflections` | Game program | Off | On or off | Better reflections (SSR v3.5) |
+| Water reflections & shoreline recovery | `ssr_water_reflections` | Game program | Off | On or off | Better reflections (SSR v3.5) |
+| Enhanced water surface, waves & foam | `ssr_water_shader` | Game program | Off | On or off | Better reflections (SSR v3.5) |
 | Water trails for every tank | `water_effects` | Mod package | On | On or off | - |
 | Smoother ground blending | `terrain_visuals` | Mod package | On | On or off | - |
 | Particle optimization V3 | `particle_optimization` | Mod package | Off | On or off | - |

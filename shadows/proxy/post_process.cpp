@@ -1,6 +1,7 @@
 #include "proxy_d3d11.h"
 #include "config.h"
 #include "proxy_shared.h"
+#include "water_surface.h"
 
 #include <math.h>
 #include <string.h>
@@ -143,6 +144,9 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreatePixelShader(
         }
         ReleaseSRWLockExclusive(&m_frontCullLock);
         ProxyLog(1, "Depth pyramid PS registered (%ld)", static_cast<long>(n + 1));
+        return hr;
+    }
+    if (GetProxyConfig().ssrV34 && GetProxyConfig().waterSurface && water_surface::Replace(m_real, hash, ppPixelShader)) {
         return hr;
     }
     if (!cinema::IsGradingShader(hash)) {

@@ -14,7 +14,6 @@ import argparse
 import os
 import tempfile
 import zipfile
-from typing import Dict, List, Tuple
 
 from textures.scripts.wot_common import (  # noqa: E402
     CORE_WOTMOD, TYPE_INT, TYPE_NAMES, TYPE_STRING, decode_packed_xml, encode_packed_xml, write_wotmod_stored,
@@ -23,14 +22,14 @@ from textures.scripts.wot_common import (  # noqa: E402
 STREAMING, ENGINE, PRECACHE = "res/streaming_config.xml", "res/engine_config.xml", "renderer/StreamedTexturePrecache/Mode"
 
 
-def make_variant(core: str, stock_engine: str, out: str, loadrate: int, precache: str) -> Tuple[str, Dict[str, object]]:
+def make_variant(core: str, stock_engine: str, out: str, loadrate: int, precache: str) -> tuple[str, dict[str, object]]:
     """Writes the variant and returns (path, the two settings as read back from it)."""
     if loadrate < 1:
         raise ValueError("loadrate must be positive")
     if precache not in ("OFF", "STOCK"):
         raise ValueError("precache is OFF or STOCK")
     with zipfile.ZipFile(core) as archive:
-        entries: List[Tuple[str, bytes]] = [(i.filename, archive.read(i)) for i in archive.infolist()]
+        entries: list[tuple[str, bytes]] = [(i.filename, archive.read(i)) for i in archive.infolist()]
     names = [name for name, _ in entries]
     if len(set(names)) != len(names):
         raise ValueError("duplicate core archive entries")
@@ -66,8 +65,8 @@ def make_variant(core: str, stock_engine: str, out: str, loadrate: int, precache
     return path, read_back
 
 
-def _validate_variant(path: str, entries: List[Tuple[str, bytes]], loadrate: int,
-                      expected_mode: Tuple[int, object]) -> Dict[str, object]:
+def _validate_variant(path: str, entries: list[tuple[str, bytes]], loadrate: int,
+                      expected_mode: tuple[int, object]) -> dict[str, object]:
     with zipfile.ZipFile(path) as archive:
         names = [name for name, _ in entries]
         if [i.filename for i in archive.infolist()] != names or any(
@@ -85,7 +84,7 @@ def _validate_variant(path: str, entries: List[Tuple[str, bytes]], loadrate: int
         return {"loadrate": rate.value, "precache": mode.value}
 
 
-def inspect_variant(baseline: str, variant: str) -> Dict[str, object]:
+def inspect_variant(baseline: str, variant: str) -> dict[str, object]:
     """What a variant holds against the baseline core mod: changed entries and both settings from the packed XML."""
     with zipfile.ZipFile(baseline) as base, zipfile.ZipFile(variant) as var:
         names = [i.filename for i in var.infolist()]

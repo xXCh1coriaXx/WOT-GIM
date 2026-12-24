@@ -2,7 +2,7 @@
 import os
 from unified.types import ShadowsConfig
 from unified.types import Config
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable
 
 from textures.scripts.wot_discovery import (
     DEFAULT_CONFIG_PATH,
@@ -16,6 +16,7 @@ from unified.core.schema import (
     NATIVE_FEATURE_KEYS as NATIVE_FEATURE_KEYS,
     SCENERY_SHADOW_MEMBERS as SCENERY_SHADOW_MEMBERS,
     SHADER_MEMBERS as SHADER_MEMBERS,
+    normalize_reflections,
     repair_shadows,
 )
 
@@ -32,12 +33,7 @@ def normalize_shadows(raw: Any) -> ShadowsConfig:
         # Old proxy INIs implicitly enabled focus whenever the atlas was installed.
         if "sniper_shadow_focus" not in raw:
             shadows["sniper_shadow_focus"] = bool(shadows["universal_atlas"])
-        # Legacy SSR v2.7 / v3.1 keys migrate to the single proxy SSR v3.4 switch (requires universal_atlas).
-        if raw.get("ssr_v2") is True or raw.get("ssr_v3") is True:
-            shadows["screen_space_reflections"] = True
-        shadows["screen_space_reflections"] = bool(
-            shadows["screen_space_reflections"] and shadows["universal_atlas"]
-        )
+        normalize_reflections(raw, shadows)
         if raw.get("profile") == "stock":  # removed setting: it meant "no native features"
             shadows.update(dict.fromkeys(NATIVE_FEATURE_KEYS, False))
     return shadows
@@ -59,6 +55,6 @@ def ensure_unified_config(config_path: str = DEFAULT_CONFIG_PATH) -> Config:
     return cfg
 
 
-def _emit(progress_cb: Optional[Callable[[Dict[str, Any]], None]], phase: str, current: int, total: int, message: str) -> None:
+def _emit(progress_cb: Callable[[dict[str, Any]], None] | None, phase: str, current: int, total: int, message: str) -> None:
     if progress_cb is not None:
         progress_cb({"phase": phase, "current": current, "total": total, "message": message})

@@ -18,7 +18,7 @@ import uuid
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from unified.replay_lab import fsr_mods, rtss_watch
 from unified.replay_lab.store import parse_wotreplay_metadata
@@ -121,7 +121,7 @@ def problem(game_dir: str, *, cached: bool = True, capture: bool = False) -> str
     return ""
 
 
-def status(game_dir: str) -> Dict[str, Any]:
+def status(game_dir: str) -> dict[str, Any]:
     reason = problem(game_dir)
     capture = "" if reason else problem(game_dir, capture=True)
     return {"installed": LAB.is_dir() and CLIENT.is_dir(), "available": not reason, "reason": reason,
@@ -150,7 +150,7 @@ def proxy_restored() -> bool:
                              cached=False)
 
 
-def check_replay(replay_path: str) -> Dict[str, Any]:
+def check_replay(replay_path: str) -> dict[str, Any]:
     """The replay's metadata when the replay copy of the game can play it, else ValueError with the reason."""
     source = Path(replay_path) if replay_path else None
     if source is None or not source.is_absolute() or source.suffix.casefold() != ".wotreplay":
@@ -189,7 +189,7 @@ def _stage_replay(source: Path) -> tuple[Path, str, bool]:
     return target, expected, True
 
 
-def run(game_dir: str, replay_path: str, mods: bool = True, frames: str = "") -> Dict[str, Any]:
+def run(game_dir: str, replay_path: str, mods: bool = True, frames: str = "") -> dict[str, Any]:
     """Play one replay with FSR 4.1.2, with or without the player's mods. Blocks until the game exits.
 
     With a frames folder (from the app's settings, never from the browser), RenderDoc loads too and F10 saves
@@ -232,8 +232,8 @@ class FrameWatch(threading.Thread):
         self.started = time.time()
         self.stopped = threading.Event()
         self.ready = False
-        self.saved: List[Path] = []
-        self.sizes: Dict[Path, int] = {}
+        self.saved: list[Path] = []
+        self.sizes: dict[Path, int] = {}
 
     def _loaded(self) -> bool:
         try:
@@ -263,14 +263,14 @@ class FrameWatch(threading.Thread):
         while not self.stopped.wait(self.period):
             self.sample()
 
-    def stop(self) -> List[Path]:
+    def stop(self) -> list[Path]:
         self.stopped.set()
         self.join(timeout=self.period + 1)
         self.sample()
         return sorted((path for path, size in self.sizes.items() if size), key=lambda path: path.stat().st_mtime)
 
 
-def _proxy_settings() -> Dict[str, str]:
+def _proxy_settings() -> dict[str, str]:
     try:
         text = (CLIENT / "win64" / "eu_shadow_proxy.ini").read_text(encoding="utf-8-sig", errors="replace")
     except OSError:
@@ -279,8 +279,8 @@ def _proxy_settings() -> Dict[str, str]:
     return {key.strip(): value.strip() for key, _, value in pairs}
 
 
-def _run_session(game_dir: str, replay: Path, digest: str, metadata: Dict[str, Any],
-                 frames: Optional[Path] = None, mods: bool = True) -> Dict[str, Any]:
+def _run_session(game_dir: str, replay: Path, digest: str, metadata: dict[str, Any],
+                 frames: Path | None = None, mods: bool = True) -> dict[str, Any]:
     log = _log_path()
     log.parent.mkdir(parents=True, exist_ok=True)
     env = {key: value for key, value in os.environ.items()

@@ -8,7 +8,6 @@ from __future__ import annotations
 import glob
 import os
 import sys
-from typing import List
 
 # Wargaming Game Center's default install folder; used only when nothing is found.
 FALLBACK_GAME_DIR = r"C:\Games\World_of_Tanks_EU"
@@ -23,13 +22,13 @@ def is_game_dir(path: str) -> bool:
     return all(os.path.isfile(os.path.join(path, name)) for name in ("WorldOfTanks.exe", "version.xml", "paths.xml"))
 
 
-def _registry_install_locations() -> List[str]:
+def _registry_install_locations() -> list[str]:
     """InstallLocation of every "World of Tanks ..." uninstall entry (Game Center and Steam)."""
     if sys.platform != "win32":
         return []
     import winreg  # noqa: PLC0415
 
-    found: List[str] = []
+    found: list[str] = []
     views = (
         (winreg.HKEY_CURRENT_USER, 0),
         (winreg.HKEY_LOCAL_MACHINE, winreg.KEY_WOW64_64KEY),
@@ -62,12 +61,12 @@ def _registry_install_locations() -> List[str]:
     return found
 
 
-def find_game_dirs() -> List[str]:
+def find_game_dirs() -> list[str]:
     """Every valid client root found, registry entries first, without duplicates."""
     candidates = _registry_install_locations()
     if sys.platform == "win32":
         candidates += sorted(glob.glob(_COMMON_GLOB))
-    result: List[str] = []
+    result: list[str] = []
     seen = set()
     for candidate in candidates:
         path = os.path.normpath(candidate.strip().strip('"'))
