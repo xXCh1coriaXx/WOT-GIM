@@ -63,7 +63,6 @@
 #welcome { --art:url("/api/game-art?kind=scene&name=09"); width:min(820px,94vw); padding:clamp(22px,4vw,60px); padding-top:clamp(100px,24vh,240px); background-image:linear-gradient(0deg,#101416 12%,#101416d9 48%,transparent),var(--art); color:var(--text-main); }
 #welcome[open] { animation:arrive .65s ease-out; }
 #welcome::backdrop { background:#090c0ee8; }
-#welcome .select { width:auto; margin-left:12px; }
 #welcome .action-row { margin-top:24px; }
 @keyframes arrive { from { opacity:0; transform:translateY(14px); } }
 @media(prefers-reduced-motion:reduce) { #welcome[open] { animation:none; } }

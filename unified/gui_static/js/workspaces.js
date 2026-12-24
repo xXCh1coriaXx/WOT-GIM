@@ -4,6 +4,7 @@ import { getGraphicsSchema, programOptionKeys, shadowInt } from "./graphics_sche
 import { setDeveloperMode } from "./developer.js";
 import { showPage } from "./shell.js";
 import { showSettingsSection } from "./settings.js";
+import { pendingSetupSteps } from "./apply.js";
 
 const previews = {
   screen_space_reflections: ["ssr/CliffWater-Stock", "ssr/CliffWater-New", "Better reflections", "compareSsr"],
@@ -105,7 +106,6 @@ export function bindWorkspaces(ui) {
   bindFeatures();
   const mode = $("interfaceMode");
   let standard = ui.interface_mode || (ui.first_launch ? "simple" : "advanced");
-  let syncGuideForMode = () => {};
   const sync = () => {
     mode.value = state.developerMode ? "developer" : standard;
     document.documentElement.dataset.mode = mode.value;
@@ -114,7 +114,6 @@ export function bindWorkspaces(ui) {
       || Object.values(cfg?.paths || {}).some(Boolean);
     $("hiddenSettings").textContent = (custom ? "Custom hardware or folder settings are active. " : "") +
       "Choose Advanced above to edit processing and folder overrides.";
-    syncGuideForMode();
   };
   sync();
   mode.addEventListener("mode-synced", sync);
@@ -135,51 +134,39 @@ export function bindWorkspaces(ui) {
   $("tab-settings").addEventListener("click", sync);
   if (!ui.first_launch) return;
   const welcome = $("welcome");
-  const allSteps = [
-    ["game", "Check the EU game folder and version."],
-    ["advanced", "Review hardware and processing options."],
-    ["graphics", "Choose effects and compare captures."],
-    ["quality", "Choose texture detail and memory use."],
-    ["storage", "Check storage space and cache location."],
-    ["app", "Choose your palette and startup preferences."],
+  // Three steps to a first result. The guide only moves between pages; it never changes or applies anything.
+  const steps = [
+    ["Your game", () => { showPage("settings"); showSettingsSection("game"); },
+      () => {
+        const missing = pendingSetupSteps(state.setup).map((item) => item.title);
+        return missing.length
+          ? `Check the game folder, then press Install what's missing: ${missing.join(", ")}.`
+          : "Check the game folder below.";
+      }],
+    ["Pick tanks", () => $("btnGoAddVehicle").click(), () => (state.garage?.available
+      ? "Press Add on the tanks you play most."
+      : "Open World of Tanks once and your tanks appear here, or search for one.")],
+    ["Apply", () => showPage("tanks"), () => {
+      if (pendingSetupSteps(state.setup).length) return "Press Install what's missing first, then Apply to game.";
+      return state.draft?.tanks?.length
+        ? "Close World of Tanks, then press Apply to game."
+        : "No tank added yet. Go Back to add one, or Apply the graphics on their own.";
+    }],
   ];
   let step = -1;
-  let currentStepId = "";
-  const activeSteps = () => (standard === "simple" && !state.developerMode
-    ? allSteps.filter(([id]) => id !== "advanced")
-    : allSteps);
   const finish = () => { $("setupTrack").hidden = true; };
-  const renderStep = ({ navigate = true } = {}) => {
-    const steps = activeSteps();
-    if (step >= steps.length) { finish(); if (navigate) showPage("tanks"); return; }
-    if (step < 0) step = 0;
-    const [section, hint] = steps[step];
-    currentStepId = section;
+  const renderStep = () => {
+    if (step >= steps.length) { finish(); return; }
+    const [title, open, hint] = steps[step];
+    open();
     $("setupTrack").hidden = false;
-    $("setupStep").textContent = (step + 1) + " / " + steps.length + "   " + hint;
-    if ($("prevSetup")) $("prevSetup").hidden = step === 0;
-    $("nextSetup").textContent = step === steps.length - 1 ? "Go to Garage" : "Next";
-    if (navigate) {
-      showPage(section === "graphics" ? "shadows" : "settings");
-      if (section !== "graphics") showSettingsSection(section);
-      window.scrollTo(0, 0);
-    }
-  };
-  syncGuideForMode = () => {
-    const track = $("setupTrack");
-    if (!track || track.hidden || step < 0) return;
-    const steps = activeSteps();
-    const kept = currentStepId ? steps.findIndex(([id]) => id === currentStepId) : -1;
-    if (kept >= 0) {
-      step = kept;
-      renderStep({ navigate: false });
-    } else {
-      step = Math.min(step, steps.length - 1);
-      renderStep({ navigate: true });
-    }
+    $("setupStep").textContent = `${step + 1} / ${steps.length}  ${title}: ${hint()}`;
+    $("prevSetup").hidden = step === 0;
+    $("nextSetup").textContent = step === steps.length - 1 ? "Done" : "Next";
+    window.scrollTo(0, 0);
   };
   const advance = () => { step += 1; renderStep(); };
-  if ($("prevSetup")) $("prevSetup").onclick = () => { if (step > 0) { step -= 1; renderStep(); } };
+  $("prevSetup").onclick = () => { if (step > 0) { step -= 1; renderStep(); } };
   $("nextSetup").onclick = advance;
   $("stopSetup").onclick = finish;
   const client = state.status?.client;
@@ -189,7 +176,7 @@ export function bindWorkspaces(ui) {
     if (target) welcome.close(target);
   });
   welcome.addEventListener("close", async () => {
-    await changeMode($("welcomeMode").value);
+    await changeMode(standard); // Simple on a first launch; Settings has the switch.
     await saveView({ welcome_done: true });
     if (welcome.returnValue === "guide") advance();
     else showPage(welcome.returnValue || "tanks");

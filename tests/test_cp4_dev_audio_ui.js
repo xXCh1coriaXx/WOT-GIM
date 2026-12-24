@@ -67,11 +67,13 @@ test("developer.js contains zero board mutation operations and wires roving tab 
   }
 });
 
-test("CP4 polish: welcome mode excludes developer, setupTrack has Back, drawer advertises Activity & log, review drops DOM visibility wording", () => {
+test("CP4 polish: welcome asks nothing up front, setupTrack has three steps and Back, drawer advertises Activity & log, review drops DOM visibility wording", () => {
   const html = fs.readFileSync(path.join(import.meta.dirname, "..", "unified", "gui_static", "index.html"), "utf8");
-  const welcomeMatch = html.match(/<select[^>]*id="welcomeMode"[^>]*>([\s\S]*?)<\/select>/);
-  assert.ok(welcomeMatch, "welcomeMode select missing");
-  assert.equal(welcomeMatch[1].includes('value="developer"'), false);
+  const welcome = html.slice(html.indexOf('<dialog id="welcome"'), html.indexOf("</dialog>", html.indexOf('<dialog id="welcome"')));
+  assert.equal(welcome.includes("<select"), false, "a first-time player is not asked to choose a mode");
+  const guide = fs.readFileSync(path.join(import.meta.dirname, "..", "unified", "gui_static", "js", "workspaces.js"), "utf8");
+  for (const title of ["Your game", "Pick tanks", "Apply"]) assert.ok(guide.includes(`["${title}",`), title);
+  assert.equal(/apply-core|triggerAction/.test(guide), false, "the guide never applies");
   assert.equal(html.includes('id="prevSetup"'), true);
   assert.equal(html.includes('id="devSnapshotTime"'), true);
   assert.match(html, /id="btnToggleDrawer"[^>]*>Activity &amp; log<\/button>/);
