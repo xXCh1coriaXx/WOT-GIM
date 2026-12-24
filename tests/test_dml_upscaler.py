@@ -291,6 +291,7 @@ class TestPlanning(unittest.TestCase):
             (("4x-Normal-RG0-DXT5nm", 1024, 1024, 16 * g), (512, 1)),
             (("4x-Normal-RG0-DXT5nm", 1024, 1024, 10 * g), (256, 1)),
             (("4x-PBRify_UpscalerSPANV4", 1024, 1024, 10 * g), (512, 2)),
+            (("4x-PBRify_UpscalerSPANV4", 1024, 1024, int(7.8 * g)), (512, 2)),
             (("4x-PBRify_UpscalerSPANV4", 1024, 1024, 4 * g), (256, 1)),
         ]
         for args, expected in cases:

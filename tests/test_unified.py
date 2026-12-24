@@ -46,7 +46,7 @@ class TestUnifiedCore(unittest.TestCase):
     @unittest.skipUnless(os.path.isfile(os.path.join(GAME_DIR, "res", "packages", "misc.pkg")), "Requires client misc.pkg")
     def test_build_unified_core_wotmod(self):
         cfg = unified_core.ensure_unified_config()
-        cfg = {**cfg, "shadows": dict(unified_core.DEFAULT_SHADOWS_CONFIG)}
+        cfg = {**cfg, "profile": "enthusiast", "shadows": dict(unified_core.DEFAULT_SHADOWS_CONFIG)}
         with tempfile.TemporaryDirectory() as tmp:
             res = unified_core.build_unified_core_wotmod(GAME_DIR, cfg, out_dir=tmp)
             wotmod_path = res["path"]
