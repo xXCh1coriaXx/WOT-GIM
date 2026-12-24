@@ -553,7 +553,8 @@ int SssRed(uint32_t texel) { return static_cast<int>((texel >> 16) & 0xffu); }
 // sentinel) although the game maps a constant buffer before #1, the game's history stays untouched, and the offset table
 // (a copy in this EXE) goes through 16 positions and back. 2 = FastTAA=1 with a copy just before #1: #9 must be drawn
 // after all. 3 and 4 = as 1, but V8's textures or shaders cannot be made: V5.5.2 runs and counts samples in the game's history.
-// In modes 1, 3 and 4 the screen size changes after 8 frames (new textures, history starts over) and the camera cuts from
+// 5 = as 1, on a card that says it is NVIDIA's: the other resolve shader runs.
+// In modes 1, 3, 4 and 5 the screen size changes after 8 frames (new textures, history starts over) and the camera cuts from
 // a near to a far, 10 % brighter scene after 12 (the kept depth must drop the history).
 // V8 then sees the light fade by 30 % and stand still: the whole picture, its border too, must end up at the scene's colour
 // (8-bit history without a changing dither stops short, by a different amount in each pixel).
@@ -573,8 +574,27 @@ HRESULT STDMETHODCALLTYPE FailUavTexture(ID3D11Device* device, const D3D11_TEXTU
     return desc->BindFlags & D3D11_BIND_UNORDERED_ACCESS ? E_OUTOFMEMORY : g_createTexture2D(device, desc, data, texture);
 }
 
-// Swaps one method of the system's device, which the proxy's device calls. All its devices share the table.
-bool ReplaceDeviceMethod(int slot, void* replacement, void** original) {
+using GetAdapterDescFn = HRESULT(STDMETHODCALLTYPE*)(IDXGIAdapter*, DXGI_ADAPTER_DESC*);
+GetAdapterDescFn g_getAdapterDesc = nullptr;
+
+HRESULT STDMETHODCALLTYPE NvidiaAdapterDesc(IDXGIAdapter* adapter, DXGI_ADAPTER_DESC* desc) {
+    const HRESULT hr = g_getAdapterDesc(adapter, desc);
+    if (SUCCEEDED(hr)) desc->VendorId = 0x10de;
+    return hr;
+}
+
+bool ReplaceMethod(IUnknown* object, int slot, void* replacement, void** original) {
+    void** entry = *reinterpret_cast<void***>(object) + slot;
+    DWORD old = 0;
+    if (!VirtualProtect(entry, sizeof(*entry), PAGE_READWRITE, &old)) return false;
+    if (original) *original = *entry;
+    *entry = replacement;
+    VirtualProtect(entry, sizeof(*entry), old, &old);
+    return true;
+}
+
+// Swaps one method of the system's device (or of its adapter), which the proxy's device calls. All its devices share the table.
+bool ReplaceDeviceMethod(int slot, void* replacement, void** original, bool ofAdapter = false) {
     wchar_t path[MAX_PATH];
     const UINT n = GetSystemDirectoryW(path, MAX_PATH);
     if (!n || n + 12 > MAX_PATH) return false;
@@ -585,21 +605,20 @@ bool ReplaceDeviceMethod(int slot, void* replacement, void** original) {
     if (!create || FAILED(create(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, nullptr))) {
         return false;
     }
-    void** entry = *reinterpret_cast<void***>(device) + slot;
-    DWORD old = 0;
-    const bool ok = VirtualProtect(entry, sizeof(*entry), PAGE_READWRITE, &old) != 0;
-    if (ok) {
-        if (original) *original = *entry;
-        *entry = replacement;
-        VirtualProtect(entry, sizeof(*entry), old, &old);
-    }
+    IDXGIDevice* dxgi = nullptr;
+    IDXGIAdapter* adapter = nullptr;
+    const bool ok = !ofAdapter ? ReplaceMethod(device, slot, replacement, original)
+        : SUCCEEDED(device->QueryInterface(kIID_IDXGIDevice, reinterpret_cast<void**>(&dxgi))) &&
+              SUCCEEDED(dxgi->GetAdapter(&adapter)) && ReplaceMethod(adapter, slot, replacement, original);
+    SafeRelease(adapter);
+    SafeRelease(dxgi);
     device->Release();
     return ok;
 }
 
 int CheckFastTaa(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile, const wchar_t* folder, int mode) {
     const bool fast = mode != 0 && mode != 2;
-    const bool points = mode == 1;
+    const bool points = mode == 1 || mode == 5;
     float jitterBefore[8];
     for (int i = 0; i < 8; ++i) jitterBefore[i] = g_jitterTable[i];
     uint32_t positions = 0;  // one bit per 1/16 pixel in x
@@ -608,6 +627,9 @@ int CheckFastTaa(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile
               "Could not make V8's textures fail");
     } else if (mode == 4) {
         CHECK(ReplaceDeviceMethod(18, reinterpret_cast<void*>(FailComputeShader), nullptr), "Could not make V8's shaders fail");
+    } else if (mode == 5) {  // 8 = IDXGIAdapter::GetDesc
+        CHECK(ReplaceDeviceMethod(8, reinterpret_cast<void*>(NvidiaAdapterDesc), reinterpret_cast<void**>(&g_getAdapterDesc), true),
+              "Could not pose as an NVIDIA card");
     }
     const wchar_t* names[4] = {L"pre.dxbc", L"resolve.dxbc", L"output.dxbc", L"particles.dxbc"};
     const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
@@ -1323,7 +1345,8 @@ int CheckWaterSurface(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder
 
 // Foliage cull: the game's leaf pre-pass VS (wg_spt_leaves #4) and depth pyramid PS (hierarchical_z #8),
 // real bytecode from the client, through the proxy. A leaf draw before any pyramid draws stock; after a
-// pyramid draw it gets the culling GS, and the game's GS state comes back unchanged. The log carries the rest
+// pyramid draw it gets the culling GS, and the game's GS state comes back unchanged. The second pyramid draw has no
+// leaves before it, as in the game's frames, and must keep the result. The log carries the rest
 // (build_proxy.py checks it). FoliageOcclusionCull=0: never touched.
 int CheckFoliageCull(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder, bool enabled) {
     const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
@@ -1413,9 +1436,11 @@ int CheckFoliageCull(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder,
     ctx->OMSetRenderTargets(1, &pyramidMip1, nullptr);
     D3D11_VIEWPORT half{0, 0, W / 2.0f, H / 2.0f, 0, 1};
     ctx->RSSetViewports(1, &half);
-    ctx->PSSetShader(pyramidPs, nullptr, 0);
-    ctx->Draw(3, 0);
-    ctx->PSSetShader(nullptr, nullptr, 0);
+    for (int build = 0; build < 2; ++build) {
+        ctx->PSSetShader(pyramidPs, nullptr, 0);
+        ctx->Draw(3, 0);
+        ctx->PSSetShader(nullptr, nullptr, 0);
+    }
     CHECK(leafDraw(), "Culled leaf draw did not restore the game's GS state");
     ctx->Flush();
     std::printf("Foliage cull WARP check passed (FoliageOcclusionCull=%d)\n", enabled ? 1 : 0);

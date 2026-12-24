@@ -1,6 +1,6 @@
 // Compare the captured vehicle-shadow order with fill-first pairs.
 #define NOMINMAX
-#include <windows.h>
+#include "../bench_adapter.h"
 #include <cmath>
 #include <deque>
 #include <d3d11.h>
@@ -164,7 +164,7 @@ int main(int n, char **v) {
     printf("Vertex bindings: %s (%u slots)\n", legacy_slots ? "legacy reproduction" : "captured", vertex_slots);
     dir = v[1];
     D3D_FEATURE_LEVEL fl;
-    CHECK(D3D11CreateDevice(0, D3D_DRIVER_TYPE_HARDWARE, 0, 0, 0, 0, D3D11_SDK_VERSION, &d, &fl, &c));
+    CHECK(D3D11CreateDevice(PickBenchAdapter(), D3D_DRIVER_TYPE_UNKNOWN, 0, 0, 0, 0, D3D11_SDK_VERSION, &d, &fl, &c));
     std::ifstream m(dir + "/cast.txt");
     S line, kind, stage;
     std::vector<Draw> ds;

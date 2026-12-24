@@ -122,7 +122,7 @@ Get your first sharpened tank in game in three steps:
    | **Light AI** | 1 small model | Original / basic | Great quality with lighter setup |
    | **Fast (No AI)** | None | Local resize + sharpen | Instant setup, no AI downloads |
 
-   *Automatic hardware mode tries **DirectML** (GPU) first and falls back to **CPU** if unavailable.*
+   *Automatic hardware mode tries **DirectML** (GPU) first and falls back to **CPU** if unavailable. See [Hardware](#hardware).*
 
    - **Next beta:** new installations offer a skippable setup guide. Choose **Simple**, **Advanced** or **Developer** in Settings. Switching views preserves edits.
 
@@ -139,11 +139,11 @@ Get your first sharpened tank in game in three steps:
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/images/graphics.jpg" alt="Graphics tab showing grouped Dynamic Shadows (CSM), switches and presets" width="100%" /><br />
+      <img src="docs/images/graphics.jpg" alt="Graphics tab showing the Moving shadows options, presets and a feature preview" width="100%" /><br />
       <sub><strong>Graphics</strong> — Grouped switches, tier badges &amp; one-click presets</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/images/replays.jpg" alt="Replays tab grouped by day with tank art, map backgrounds, results, and Camera Studio controls" width="100%" /><br />
+      <img src="docs/images/replays.jpg" alt="Replays tab grouped by day with tank art, map backgrounds and battle details" width="100%" /><br />
       <sub><strong>Replays &amp; Camera Studio</strong> — Filter by wins, mastery &amp; your tanks</sub>
     </td>
   </tr>
@@ -197,6 +197,15 @@ Every option on the **Graphics** tab is clearly tagged **Mod package** (`.wotmod
 | **Tools → Check texture cache** | Finds damaged/incomplete upscales and sets them aside (never deletes them) to rebuild cleanly. |
 | **Tools → Rebuild everything** | Rebuilds all packages from scratch if anything looks off. |
 | **Graphics → Remove everything** | Deletes all WOT G.I.M files from the game and restores stock files (keeps your settings & cache). |
+
+### Hardware
+
+| Part | What the App Does |
+|---|---|
+| **Graphics card** (next beta) | **Settings → Advanced → Graphics card** is **Automatic (fastest card)**: the dedicated card with the most video memory, not the integrated chip. A card you picked yourself is kept. |
+| **Video memory** | **Settings → Quality** has a texture budget for **16 GB or more** and one for **8 to 12 GB**, and marks the one that fits your card. |
+| **Processor** | **Use only the efficient CPU cores** keeps texture work off the fast cores on Intel CPUs that have both kinds. In the next beta, other CPUs run that work at a lower priority instead. |
+| **NVIDIA cards** (next beta) | **TAA V8** picks its own faster shader on NVIDIA. The picture is the same. |
 
 ---
 
@@ -267,48 +276,18 @@ Right-click the **WOT G.I.M** icon in the Windows system tray and choose **Quit*
 
 ## For Developers
 
-<details>
-<summary><strong>Build from source, run tests &amp; package installer</strong></summary>
-
-Requires **Windows 10/11**, **Python 3.12**, **Rust (stable)**, and a World of Tanks EU client for fixture/proxy tests. Running from source keeps settings, cache, and built packages inside the repository.
-
-```powershell
-pip install -r requirements.txt                  # numpy, pillow
-pip install -e .                                 # points at this checkout only; in another worktree set PYTHONPATH to it
-cargo build --manifest-path rust/Cargo.toml --release
-.\rust\target\release\wot-gim.exe                # launch Rust WebView2/tray host (or .\launch_unified.bat)
-
-python scripts/dev/quick_check.py --fast         # smoke tests, JS, syntax, DOM IDs, settings schema, ruff, doc budgets
-python scripts/dev/quick_check.py                # full Python + Rust test suite
-cargo test --manifest-path rust/Cargo.toml       # Rust unit tests
-python installer/build_installer.py              # stage from installer/dist_manifest.json and build installer (Inno Setup 6; --stage-only skips ISCC)
-```
-
-**CLI shortcuts:** `python -m unified.unified_core --apply` (same as **Apply to game**) · `--stock` (same as **Remove everything**).
-
-<details>
-<summary>FSR 4.1 Replay Lab (external dev workspace only)</summary>
-
-Only with Developer mode and an authorized local Engineering connection to a workspace containing the lab, **Replays** reveals an **Open replays with FSR 4.1** switch (always off at startup; never used by normal play or shipped in installers).
-
-- Runs EU `2.4.2` replays inside the isolated `FSR41-Replay-C1` copy with AMD FSR 4.1.2 Native AA (`1440p`, TSSAA Maximum, AMD sharpening `0.15`, stock fallback on unverified maps).
-- Copies the replay and `mods\2.4.2.2` + `res_mods\2.4.2.2` (~1.7 GB) after hash/link verification and cleans up on exit.
-- Combine with **Save frames with F10** (requires `fsr41-lab/gate-c/build_capture.py`) to inspect FSR frames; logs restoration and RTSS overlay/FPS to `fsr_replay.log`.
-
-</details>
-
-**Documentation Map**
+[CONTRIBUTING.md](CONTRIBUTING.md) covers building from source, checks and pull requests.
 
 | Topic | Guide |
 |---|---|
+| How the app, packages and DLLs fit together | [docs/HOW_IT_WORKS.md](docs/HOW_IT_WORKS.md) |
+| Measured results | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) |
 | Camera Studio keybinds & tabs | [docs/CAMERA_STUDIO.md](docs/CAMERA_STUDIO.md) |
 | Updating for a new WoT client patch | [docs/CLIENT_UPDATE.md](docs/CLIENT_UPDATE.md) |
 | Texture pipeline & engine notes | [textures/README.md](textures/README.md) · [ENGINE_NOTES.md](textures/docs/ENGINE_NOTES.md) · [src_textures/README.md](src_textures/README.md) |
 | Shadows, water, proxy & findings | [shadows/README.md](shadows/README.md) · [FINDINGS.md](shadows/docs/FINDINGS.md) |
 | RenderDoc Frame Inspector guide | [frame_inspector/AGENT_GUIDE.md](frame_inspector/AGENT_GUIDE.md) |
 | Architecture & repo rules | [AGENTS.md](AGENTS.md) |
-
-</details>
 
 ---
 

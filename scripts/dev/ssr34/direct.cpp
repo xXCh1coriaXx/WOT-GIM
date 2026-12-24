@@ -23,11 +23,6 @@ int main(int argc,char** argv){
     bool mixed=shader.filename()=="mixed.hlsl";
     bool tiles=mixed || planes || shader.filename()=="tiles.hlsl";
     Gpu g;g.Init();auto c=g.ctx.get();
-    Ptr<IDXGIDevice> dx;Check(g.dev->QueryInterface(__uuidof(IDXGIDevice),(void**)dx.put()),"dxgi");
-    Ptr<IDXGIAdapter> adapter;Check(dx->GetAdapter(adapter.put()),"adapter");
-    DXGI_ADAPTER_DESC desc;adapter->GetDesc(&desc);
-    std::fwprintf(stderr,L"Adapter %ls\n",desc.Description);
-    if(!wcsstr(desc.Description,L"9070 XT"))return 3;
     auto validate=g.LoadCs(shader,"validate"),classify=g.LoadCs(shader,"classify");
     auto expand=g.LoadCs(shader,"expandTiles"),args=g.LoadCs(shader,"dispatchArgs");
     auto project=g.LoadCs(shader,"projectHistory"),finish=g.LoadCs(shader,"resolveHistory");

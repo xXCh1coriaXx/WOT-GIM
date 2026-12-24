@@ -249,12 +249,19 @@ void cs_constants()
 }
 
 StructuredBuffer<float4> constants : register(t9);
+#ifdef NVIDIA  // cs_resolve reads a copy in a constant buffer: 6% faster on an RTX 2070, same picture. Not timed on AMD.
+cbuffer FrameConstants : register(b1) { float4 frame[5]; };
+#else
+#define frame constants
+#endif
 RWTexture2D<unorm float4> colorOut : register(u0);
 RWTexture2D<uint> depthOut : register(u1);
 RWTexture2D<unorm float4> pointsOut : register(u2);
-static const uint GROUP = 16, SPAN = GROUP + 2;  // as in DispatchResolve()
+// 8x8 groups and luma converted once: 16% faster on an RTX 2070 than 16x16 with packed luma, the same on an RX 9070 XT.
+static const uint GROUP = 8, SPAN = GROUP + 2;  // as in DispatchResolve()
 groupshared uint tile[SPAN * SPAN];  // half floats: depth over luma, whose sign says smoke
-float light(uint i) { return abs(f16tof32(tile[i])); }
+groupshared float lights[SPAN * SPAN];  // the luma of tile, without the sign
+float light(uint i) { return lights[i]; }
 
 // Two by two pixels of the group and its border, from the block's upper left one.
 void fillBlock(uint2 p, int2 corner, float3 toLuma)
@@ -267,6 +274,8 @@ void fillBlock(uint2 p, int2 corner, float3 toLuma)
     uint4 v = f32tof16(l) | f32tof16(depths) << 16;
     uint i = p.y * SPAN + p.x;
     tile[i] = v.w; tile[i + 1] = v.z; tile[i + SPAN] = v.x; tile[i + SPAN + 1] = v.y;
+    l = abs(f16tof32(v));  // from the half floats, so that rounding stays the same
+    lights[i] = l.w; lights[i + 1] = l.z; lights[i + SPAN] = l.x; lights[i + SPAN + 1] = l.y;
 }
 
 // One axis of the 4x4 old points. f = place of this pixel's first point between two old ones, odd = the old one is the second of
@@ -294,7 +303,7 @@ uint surface(uint depth, float2 motion)  // depth: a half float in the upper 16 
 [numthreads(GROUP, GROUP, 1)]
 void cs_resolve(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, uint index : SV_GroupIndex)
 {
-    float4 left = constants[0], right = constants[1], upper = constants[2], lower = constants[3];
+    float4 left = frame[0], right = frame[1], upper = frame[2], lower = frame[3];
     float2 jitter = float2(left.w, right.w);
     int2 pixel = int2(id.xy), corner = pixel - int2(local.xy) - 1;
     float3 toLuma = LUMA * upper.w;
@@ -385,7 +394,7 @@ void cs_resolve(uint3 id : SV_DispatchThreadID, uint3 local : SV_GroupThreadID, 
     // The splat: each point gets the 2x2 taps on its own side of the pixel.
     float2 s0 = float2(dot(r0.xy, left.xy), dot(r0.yz, right.yz)), s1 = float2(dot(r1.xy, left.xy), dot(r1.yz, right.yz)), s2 = float2(dot(r2.xy, left.xy), dot(r2.yz, right.yz));
     float4 sum = float4(s0 * upper.x + s1 * upper.y, s1 * lower.y + s2 * lower.z);
-    float4 total = constants[4];
+    float4 total = frame[4];
     float spread = sqrt(max(square - mean * mean, 0));
 
     // Did the light change here?

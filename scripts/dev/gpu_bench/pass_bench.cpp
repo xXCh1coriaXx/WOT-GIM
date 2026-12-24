@@ -1,7 +1,8 @@
 // pass_bench <frame dir> <pass> <baseline.dxbc> <variant.dxbc>...   GPU time and output difference of a
-// fullscreen pass.
+// fullscreen pass. A variant "<vs.dxbc>+<ps.dxbc>+<vertices>" also replaces the vertex shader and draws a strip
+// without vertex buffers; its vertex shader gets the pixel shader's constant buffers.
 #define NOMINMAX
-#include <windows.h>
+#include "../bench_adapter.h"
 #include <cmath>
 #include <deque>
 #include <d3d11.h>
@@ -116,7 +117,7 @@ int main(int n, char **v) {
     }
     std::string dir = v[1], pass = v[2], base = dir + "/" + pass;
     D3D_FEATURE_LEVEL fl;
-    CHECK(D3D11CreateDevice(0, D3D_DRIVER_TYPE_HARDWARE, 0, 0, 0, 0, D3D11_SDK_VERSION, &d, &fl, &c));
+    CHECK(D3D11CreateDevice(PickBenchAdapter(), D3D_DRIVER_TYPE_UNKNOWN, 0, 0, 0, 0, D3D11_SDK_VERSION, &d, &fl, &c));
     const char *src = "Texture2D<float>t:register(t0);float4 vs(uint i:SV_VertexID):SV_Position{return "
                       "float4(float2((i<<1)&2,i&2)*float2(2,-2)+float2(-1,1),0,1);}float ps(float4 "
                       "p:SV_Position):SV_Depth{return t.Load(int3(p.xy,0));}";
@@ -145,7 +146,7 @@ int main(int n, char **v) {
     std::string line, kind, stage;
     std::vector<D3D11_INPUT_ELEMENT_DESC> at;
     std::deque<std::string> names;
-    UINT stride = 32, w = 0, h = 0;
+    UINT stride = 32, w = 0, h = 0, plain = 0;
     ID3D11Buffer *cb[2][14]{};
     ID3D11SamplerState *sm[2][16]{};
     ID3D11ShaderResourceView *sv[2][32]{};
@@ -297,6 +298,11 @@ int main(int n, char **v) {
             if (!s || step != 2 || idx || bv || num != 6) {
                 return 4;
             }
+        } else if (kind == "draw") {
+            s >> plain;
+            if (!s || !plain) {
+                return 4;
+            }
         } else if (kind == "out") {
             std::string format;
             s >> w >> h >> format;
@@ -305,17 +311,20 @@ int main(int n, char **v) {
             }
         }
     }
-    if (!w || !h || at.empty()) {
+    if (!w || !h || (at.empty() && !plain)) {
         puts("Missing or incomplete fullscreen manifest");
         return 4;
     }
     auto vsb = load(base + ".vs.dxbc");
     ID3D11VertexShader *vs;
     CHECK(d->CreateVertexShader(vsb.data(), vsb.size(), 0, &vs));
-    ID3D11InputLayout *il;
-    CHECK(d->CreateInputLayout(at.data(), at.size(), vsb.data(), vsb.size(), &il));
-    ID3D11Buffer *vb = buf(base + ".vb0", D3D11_BIND_VERTEX_BUFFER),
-                 *ib = buf(base + ".ib", D3D11_BIND_INDEX_BUFFER);
+    ID3D11InputLayout *il = nullptr;
+    ID3D11Buffer *vb = nullptr, *ib = nullptr;
+    if (!plain) {
+        CHECK(d->CreateInputLayout(at.data(), at.size(), vsb.data(), vsb.size(), &il));
+        vb = buf(base + ".vb0", D3D11_BIND_VERTEX_BUFFER);
+        ib = buf(base + ".ib", D3D11_BIND_INDEX_BUFFER);
+    }
     D3D11_TEXTURE2D_DESC t{};
     t.Width = w;
     t.Height = h;
@@ -331,12 +340,25 @@ int main(int n, char **v) {
     t.Usage = D3D11_USAGE_STAGING;
     t.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     CHECK(d->CreateTexture2D(&t, 0, &st));
-    std::vector<ID3D11PixelShader *> ps;
+    struct Variant {
+        ID3D11VertexShader *vs;
+        ID3D11PixelShader *ps;
+        UINT strip;  // vertices, 0 = the captured draw
+    };
+    std::vector<Variant> ps;
     for (int i = 3; i < n; ++i) {
-        auto x = load(v[i]);
-        ID3D11PixelShader *p;
-        CHECK(d->CreatePixelShader(x.data(), x.size(), 0, &p));
-        ps.push_back(p);
+        std::string name = v[i];
+        Variant a{vs, nullptr, 0};
+        size_t first = name.find(".dxbc+"), last = name.rfind('+');
+        if (first != std::string::npos && last > first + 5) {
+            auto x = load(name.substr(0, first + 5));
+            CHECK(d->CreateVertexShader(x.data(), x.size(), 0, &a.vs));
+            a.strip = atoi(name.c_str() + last + 1);
+            name = name.substr(first + 6, last - first - 6);
+        }
+        auto x = load(name);
+        CHECK(d->CreatePixelShader(x.data(), x.size(), 0, &a.ps));
+        ps.push_back(a);
     }
     D3D11_VIEWPORT vp{0, 0, (float)w, (float)h, 0, 1};
     UINT zero = 0;
@@ -354,14 +376,29 @@ int main(int n, char **v) {
     c->VSSetShaderResources(0, 32, sv[0]);
     c->PSSetSamplers(0, 16, sm[1]);
     c->PSSetShaderResources(0, 32, sv[1]);
+    auto bind = [&](const Variant &a) {
+        c->IASetInputLayout(a.strip ? nullptr : il);
+        c->IASetPrimitiveTopology(a.strip ? D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP
+                                          : D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        c->VSSetShader(a.vs, 0, 0);
+        c->VSSetConstantBuffers(0, 14, cb[a.strip ? 1 : 0]);
+        c->PSSetShader(a.ps, 0, 0);
+    };
+    auto draw = [&](const Variant &a) {
+        if (a.strip || plain) {
+            c->Draw(a.strip ? a.strip : plain, 0);
+        } else {
+            c->DrawIndexed(6, 0, 0);
+        }
+    };
     std::vector<std::vector<unsigned char>> img;
     float black[4]{};
 
     // Read back once per shader, outside the timestamp queries.
-    for (auto p : ps) {
+    for (auto &p : ps) {
         c->ClearRenderTargetView(rv, black);
-        c->PSSetShader(p, 0, 0);
-        c->DrawIndexed(6, 0, 0);
+        bind(p);
+        draw(p);
         c->CopyResource(st, rt);
         D3D11_MAPPED_SUBRESOURCE q;
         CHECK(c->Map(st, 0, D3D11_MAP_READ, 0, &q));
@@ -381,11 +418,11 @@ int main(int n, char **v) {
             ID3D11Query *dj = query(D3D11_QUERY_TIMESTAMP_DISJOINT), *a = query(D3D11_QUERY_TIMESTAMP),
                         *z = query(D3D11_QUERY_TIMESTAMP);
             c->Begin(dj);
-            c->PSSetShader(ps[i], 0, 0);
-            c->DrawIndexed(6, 0, 0);
+            bind(ps[i]);
+            draw(ps[i]);
             c->End(a);
             for (int r = 0; r < 8; ++r) {
-                c->DrawIndexed(6, 0, 0);
+                draw(ps[i]);
             }
             c->End(z);
             c->End(dj);

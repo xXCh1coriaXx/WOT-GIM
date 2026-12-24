@@ -15,4 +15,5 @@ Follow AGENTS.md first. Start with the relevant row and expand only as needed. V
 | Garage sync & attachments index | `.agents/CODE_MAP.md` | `unified/garage_sync/attachments.py`, `mod_wotgim_garage.py` |
 | Shadows, particles, water, proxy, CPU opt | `shadows/AGENTS.md`, `shadows/docs/FINDINGS.md` | `shadows/build.py`, `*_kernel.py`, `shadows/proxy/`, `shadows/cpu_opt/` |
 | Replay Lab & Camera Studio | `unified/replay_lab/AGENTS.md`, `docs/CAMERA_STUDIO.md` | `unified/replay_lab/store.py`, `mod_wotgim_replay_cam.py` |
+| Measured GPU results | `docs/PERFORMANCE.md` | `scripts/dev/gpu_bench/` |
 | RenderDoc frame inspection | `frame_inspector/AGENT_GUIDE.md` | `frame_inspector/frame.py` |

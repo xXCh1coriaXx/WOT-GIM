@@ -1,4 +1,4 @@
-// SSR evaluation harness (D3D11, RX 9070 XT). Runs one trace + resolve pixel-shader pair over a sequence of
+// SSR evaluation harness (D3D11). Runs one trace + resolve pixel-shader pair over a sequence of
 // exported fixtures (scripts/export.py), optionally chaining its own resolve output as the next frame's history,
 // dumps the raw outputs and times each pass with GPU timestamps.
 //
@@ -8,7 +8,7 @@
 #include <windows.h>
 #include <d3d11.h>
 #include <d3dcompiler.h>
-#include <dxgi.h>
+#include "../bench_adapter.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -66,14 +66,8 @@ struct Gpu {
     decltype(&D3DCompile) compile = nullptr;
 
     void Init() {
-        Ptr<IDXGIFactory1> factory;
-        Check(CreateDXGIFactory1(__uuidof(IDXGIFactory1), reinterpret_cast<void**>(factory.put())), "factory");
         Ptr<IDXGIAdapter1> adapter;
-        for (UINT i = 0; factory->EnumAdapters1(i, adapter.put()) != DXGI_ERROR_NOT_FOUND; ++i) {
-            DXGI_ADAPTER_DESC1 d = {};
-            adapter->GetDesc1(&d);
-            if (!(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) break;
-        }
+        if (!std::getenv("SSR_WARP")) adapter.p = PickBenchAdapter();
         D3D_FEATURE_LEVEL fl = D3D_FEATURE_LEVEL_11_0;
         Check(D3D11CreateDevice(std::getenv("SSR_WARP")?nullptr:adapter.get(), std::getenv("SSR_WARP")?D3D_DRIVER_TYPE_WARP:D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, &fl, 1, D3D11_SDK_VERSION,
                                 dev.put(), nullptr, ctx.put()), "device");

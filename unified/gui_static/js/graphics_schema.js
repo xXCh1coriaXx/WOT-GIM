@@ -142,7 +142,6 @@ export const DEFAULT_GRAPHICS_SCHEMA = {
       "affects_core_sig": true,
       "requires": [],
       "shader_members": [
-        "shaders/wg_particles/default_particles.10.dx11.fxo",
         "shaders/gpu_particles/six_way_r.10.dx11.fxo"
       ],
       "dom_id": "shParticles",

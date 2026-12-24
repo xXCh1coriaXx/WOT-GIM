@@ -1,4 +1,4 @@
-"""Regression tests for the seven V3 pixel shaders and their stock guards."""
+"""Regression tests for the five V3 pixel shaders and their stock guards."""
 
 from hashlib import sha256
 from io import BytesIO
@@ -17,8 +17,6 @@ PACKAGE = Path(os.environ.get("WOT_GAME_DIR", r"C:\Games\World_of_Tanks_EU_(2)")
 SPECS = particle_specs(build.EffectSpec)
 # Hash the shader bytes rather than the enclosing ZIP to tolerate compression-library differences.
 V3 = {
-    1463: "5a108555e897a955a8f59ea1487bc328fc9ee21cb7793ab30780b7df2ac057d7",
-    1464: "5a108555e897a955a8f59ea1487bc328fc9ee21cb7793ab30780b7df2ac057d7",
     151: "f826cf168b57f0eed90f66f0a1a78025b760a6892bc84d3b70d44492e8f12e3c",
     152: "a3e3359d2d96f990c9df80ce995617ff50d8bc79528cb55462edeb4808584d61",
     186: "76f9fa48d20dfa77aa6b71797ea41c8ffbeb07f89f629b7fe83cb2f8a049eae3",
@@ -35,13 +33,12 @@ def _stages(data):
 class ParticleKernelTests(unittest.TestCase):
     def test_only_the_validated_sm5_stages_are_enabled(self):
         self.assertEqual({spec.path: set(spec.patched_indices) for spec in SPECS}, {
-            "shaders/wg_particles/default_particles.10.dx11.fxo": {1463, 1464},
             "shaders/gpu_particles/six_way_r.10.dx11.fxo": {151, 152, 186, 187, 188},
         })
         self.assertTrue(all(spec.shader_model_5 for spec in SPECS))
 
     def test_unknown_bytecode_and_unverified_stages_are_rejected(self):
-        for index in (*V3, 1467, 1468, 221, 224):
+        for index in (*V3, 1463, 1467, 1468, 221, 224):
             with self.subTest(stage=index), self.assertRaisesRegex(ValueError, "Unsupported particle shader"):
                 patch_dxbc(b"DXBC" + bytes(256), index)
 

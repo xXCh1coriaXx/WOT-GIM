@@ -1,0 +1,36 @@
+# Performance results
+
+These are GPU times of single passes, replayed offline from saved frames. **They are not FPS**, and none of these changes has a confirmed FPS gain in game. Lower is better.
+
+## Shader passes at 2560×1440
+
+| Change | Card | Before | After | Picture |
+|---|---|---:|---:|---|
+| TAA V8, smaller groups ([#27](https://github.com/xXCh1coriaXx/WOT-GIM/pull/27)) | RTX 2070 (laptop) | 0.705 ms | 0.591 ms | Same |
+| TAA V8, smaller groups (#27) | RX 9070 XT | 0.181 ms | 0.180 ms | Same |
+| TAA V8, NVIDIA shader ([#29](https://github.com/xXCh1coriaXx/WOT-GIM/pull/29), [#30](https://github.com/xXCh1coriaXx/WOT-GIM/pull/30)) | RTX 2070 (laptop) | 0.61 ms | 0.57 ms | Same |
+| Crisp own-tank shadows ([#32](https://github.com/xXCh1coriaXx/WOT-GIM/pull/32)) | RTX 2070 (laptop) | 0.137 ms | 0.077 ms | Same |
+| Crisp own-tank shadows (#32) | RX 9070 XT | 0.0444 ms | 0.0237 ms | Same |
+| Realistic soft shadows ([#33](https://github.com/xXCh1coriaXx/WOT-GIM/pull/33)) | RTX 2070 (laptop) | 0.613 ms | 0.588 ms | Same |
+| Realistic soft shadows (#33) | RX 9070 XT | 0.1799 ms | 0.1809 ms | Same |
+
+- Each row is one saved frame, so other scenes can differ. Compare before and after within a row only: clocks were not locked, and the runs were made at different times.
+- The own-tank rows use a painted test tank over a ninth of the screen. The gain depends on how much of the screen the tank covers.
+- The NVIDIA shader needs one 80-byte copy per frame, which is not in its time. Other cards keep the shader from before #29.
+
+## Compared with the game's own passes
+
+| Option | Card | Game | WOT G.I.M |
+|---|---|---:|---:|
+| TAA V8, whole pass at 2560×1369 | RX 9070 XT | 0.198 ms | about 0.175 ms |
+| SSR v3.4 at 1440p, mean of 24 frames | RX 9070 XT | 1.00× | 0.78× |
+
+## Tried and dropped
+
+| Idea | Result |
+|---|---|
+| Fewer readbacks and checks in the proxy | No FPS change in eight replays on an RTX 2070 (136.5 and 136.5 FPS on Great Wall) |
+
+## Adding a result
+
+Use the tools in [scripts/dev/gpu_bench](../scripts/dev/gpu_bench/README.md). Give the card, resolution, number of frames and runs, whether the picture changed, and whether it was tried in game. Keep pass times and FPS apart.

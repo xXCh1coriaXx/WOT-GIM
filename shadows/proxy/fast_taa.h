@@ -108,6 +108,8 @@ private:
     ID3D11PixelShader* m_pointsPs = nullptr;
     ID3D11UnorderedAccessView* m_constantsUav = nullptr;
     ID3D11ShaderResourceView* m_constantsSrv = nullptr;
+    ID3D11Buffer* m_constantsBuffer = nullptr;
+    ID3D11Buffer* m_constantsCb = nullptr;  // NVIDIA only: a copy, as a buffer with a UAV cannot be a constant buffer
 
     // History of the last two resolves: one is read, the other written. Hue and count (RGB10A2), depth (R16F), luma
     // points (RGBA8); V5.5.2 has the depth only, as a render target. Not valid = the next resolve reads zeros, which

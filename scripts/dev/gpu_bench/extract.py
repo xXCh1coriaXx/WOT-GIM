@@ -16,6 +16,9 @@ def launch():
     parser.add_argument("capture", type=Path)
     parser.add_argument("output", type=Path, help="new directory outside Git")
     parser.add_argument("--pass", dest="passes", action="append", default=[], metavar="NAME=EVENT")
+    parser.add_argument(
+        "--dispatch", dest="dispatches", action="append", default=[], metavar="NAME=EVENT", help="compute pass"
+    )
     parser.add_argument("--cast", action="store_true", help="6144 x 9216 vehicle shadow atlas")
     parser.add_argument("--cost", action="store_true", help="collect event timings")
     parser.add_argument(
@@ -23,13 +26,14 @@ def launch():
     )
     args = parser.parse_args()
     events = {}
-    for pair in args.passes:
+    for pair in args.passes + args.dispatches:
         name, _, event = pair.partition("=")
         if not name.isidentifier() or name in events or not event.isdecimal():
             parser.error("Use a unique pass name and decimal event, e.g. --pass dyn7=4368")
         events[name] = int(event)
+    compute = [pair.partition("=")[0] for pair in args.dispatches]
     if not (events or args.cast or args.cost):
-        parser.error("Select --pass NAME=EVENT, --cast or --cost")
+        parser.error("Select --pass NAME=EVENT, --dispatch NAME=EVENT, --cast or --cost")
     app = args.renderdoc.resolve(strict=True)
     capture = args.capture.resolve(strict=True)
     out = args.output.resolve()
@@ -40,7 +44,8 @@ def launch():
         capture=str(capture),
         capture_sha256=capture_hash,
         output=str(out),
-        passes=events,
+        passes={name: event for name, event in events.items() if name not in compute},
+        dispatches={name: events[name] for name in compute},
         cast=args.cast,
         cost=args.cost,
     )
@@ -157,11 +162,11 @@ class Export:
         ib = state.GetIBuffer()
         target = self.textures[number(action.outputs[0])]
         vp = state.GetViewport(0)
+        # The proxy's own passes draw without vertex or index buffers.
+        plain = not action.flags & rd.ActionFlags.Indexed and not state.GetVertexInputs()
         if (
-            action.numIndices != 6
-            or action.indexOffset
-            or action.baseVertex
-            or ib.byteStride != 2
+            not plain
+            and (action.numIndices != 6 or action.indexOffset or action.baseVertex or ib.byteStride != 2)
             or label(state.GetPrimitiveTopology()) != "TriangleList"
             or target.format.Name() != "B8G8R8A8_UNORM"
             or vp.x
@@ -171,16 +176,85 @@ class Export:
             raise ValueError(f"Event {event} is not a supported fullscreen quad")
         lines = []
         self.bindings(state, lines, name)
-        self.save(name + ".ib", self.c.GetBufferData(ib.resourceId, ib.byteOffset, 12))
-        vertex = state.GetVBuffers()[0]
-        self.save(name + ".vb0", self.c.GetBufferData(vertex.resourceId, vertex.byteOffset, 4096))
-        lines.append(f"vb 0 {vertex.byteStride}")
+        if plain:
+            lines.append(f"draw {action.numIndices}")
+        else:
+            self.save(name + ".ib", self.c.GetBufferData(ib.resourceId, ib.byteOffset, 12))
+            vertex = state.GetVBuffers()[0]
+            self.save(name + ".vb0", self.c.GetBufferData(vertex.resourceId, vertex.byteOffset, 4096))
+            lines.append(f"vb 0 {vertex.byteStride}")
         for attr in state.GetVertexInputs():
             if attr.vertexBuffer:
                 raise ValueError("Expected one fullscreen vertex stream")
             lines.append(f"attr {attr.name} 0 {attr.byteOffset} {attr.format.Name()}")
         lines.append(f"out {target.width} {target.height} {target.format.Name()}")
         self.save(name + ".out", self.c.GetTextureData(target.resourceId, rd.Subresource()))
+        (self.out / (name + ".txt")).write_text("\n".join(lines) + "\n")
+
+    def mips(self, view):
+        """The mips a view covers, largest first, with the size of the first."""
+        t = self.textures.get(number(view.resource))
+        if not t or t.arraysize != 1 or t.depth != 1 or t.msSamp != 1:
+            raise ValueError(f"Compute texture {number(view.resource)} must be a plain 2D texture")
+        first = view.firstMip
+        count = min(view.numMips, t.mips - first)
+        data = b"".join(self.c.GetTextureData(t.resourceId, rd.Subresource(first + i, 0, 0)) for i in range(count))
+        return data, f"{max(1, t.width >> first)} {max(1, t.height >> first)} {count} {view.format.Name()}"
+
+    def compute(self, name, event):
+        """Inputs, starting contents and results of one dispatch, for dispatch_bench."""
+        action = self.actions[event]
+        if not action.flags & rd.ActionFlags.Dispatch or not all(action.dispatchDimension):
+            raise ValueError(f"Event {event} is not a direct dispatch")
+        stage = rd.ShaderStage.Compute
+        self.c.SetFrameEvent(event, True)
+        state = self.c.GetPipelineState()
+        refl = state.GetShaderReflection(stage)
+        self.save(f"{name}.cs.dxbc", refl.rawBytes)
+        size = refl.dispatchThreadsDimension
+        lines = ["threads " + " ".join(str(g * s) for g, s in zip(action.dispatchDimension, size))]
+        for i, block in enumerate(refl.constantBlocks):
+            desc = state.GetConstantBlock(stage, i, 0).descriptor
+            if desc.resource != NONE:
+                slot = block.fixedBindNumber
+                data = self.c.GetBufferData(desc.resource, desc.byteOffset, desc.byteSize)
+                lines.append(f"cb {slot} {self.save(f'{name}.cb{slot}', data)}")
+        for item in state.GetSamplers(stage):
+            q = item.sampler
+            f = q.filter
+            modes = [int(f.minify), int(f.magnify), int(f.mip)]
+            address = {label(q.addressU), label(q.addressV), label(q.addressW)}
+            if int(f.filter) or 4 in modes or q.mipBias or len(address) != 1 or not address <= {"ClampEdge", "Wrap"}:
+                raise ValueError("Unsupported compute sampler")
+            slot = refl.samplers[item.access.index].fixedBindNumber
+            filters = " ".join(str(int(m == 2)) for m in modes)
+            lines.append(f"sampler {slot} {filters} {int(address == {'ClampEdge'})}")
+        for item in state.GetReadOnlyResources(stage):
+            view = item.descriptor
+            if view.resource == NONE:
+                continue
+            slot = refl.readOnlyResources[item.access.index].fixedBindNumber
+            file = f"{name}.t{slot}"
+            if number(view.resource) in self.textures:
+                data, shape = self.mips(view)
+                lines.append(f"tex {slot} {self.save(file, data)} {shape}")
+            elif view.type == rd.DescriptorType.Buffer and view.elementByteSize:
+                data = self.c.GetBufferData(view.resource, view.byteOffset, view.byteSize)
+                lines.append(f"buffer {slot} {self.save(file, data)} {view.elementByteSize}")
+            else:
+                raise ValueError(f"Unsupported buffer in t{slot}")
+        written = []
+        for item in state.GetReadWriteResources(stage):
+            if item.descriptor.resource != NONE:
+                slot = refl.readWriteResources[item.access.index].fixedBindNumber
+                written.append((f"{name}.u{slot}", slot, item.descriptor))
+        for file, slot, view in written:
+            data, shape = self.mips(view)
+            self.save(file + ".after", data)
+            lines.append(f"uav {slot} {file} {shape}")
+        self.c.SetFrameEvent(event - 1, True)  # the contents the dispatch started from
+        for file, _, view in written:
+            self.save(file, self.mips(view)[0])
         (self.out / (name + ".txt")).write_text("\n".join(lines) + "\n")
 
     def casters(self):
@@ -239,6 +313,7 @@ class Export:
         ]
         rows = []
         seen = {}
+        resources = {}  # shader hash -> names its reflection gives its inputs, to recognise a pass
         stages = ("Vertex", "Hull", "Domain", "Geometry", "Pixel", "Compute")
         for a in self.actions.values():
             kind = next(
@@ -279,9 +354,11 @@ class Export:
                     sid = number(shader)
                     if sid not in seen:
                         value = 0xCBF29CE484222325
-                        for byte in bytes(state.GetShaderReflection(stage).rawBytes):
+                        refl = state.GetShaderReflection(stage)
+                        for byte in bytes(refl.rawBytes):
                             value = ((value ^ byte) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
                         seen[sid] = f"{value:016x}"
+                        resources[seen[sid]] = [i.name for i in refl.readOnlyResources]
                     row[key] = seen[sid]
                 row["out"] = [
                     [t.width, t.height, t.format.Name()]
@@ -297,6 +374,7 @@ class Export:
             json.dumps(
                 dict(
                     rows=rows,
+                    resources=resources,
                     total=[sum(r.values()) for r in runs],
                     missing_events=[r["event"] for r in rows if r["ms"] is None],
                 )
@@ -318,6 +396,8 @@ def replay(job):
             export.costs()
         for name, event in job["passes"].items():
             export.fullscreen(name, event)
+        for name, event in job["dispatches"].items():
+            export.compute(name, event)
         if job["cast"]:
             export.casters()
         controller.Shutdown()

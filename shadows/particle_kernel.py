@@ -2,6 +2,9 @@
 
 Instruction positions and register lifetimes are specific to these DXBC hashes.
 Only the executable shader and its statistics change.
+
+default_particles stays stock: rejecting its empty pixels early (#1463, #1464) made them 9-10% slower on an
+RTX 2070 (0.13-0.14 ms in heavy smoke) and saved under 0.01 ms on an RX 9070 XT.
 """
 
 import json
@@ -12,7 +15,6 @@ from struct import pack, unpack, unpack_from
 from shadows.shadow_kernel import _write_chunks, _write_program
 
 _FXO = json.loads((Path(__file__).resolve().parents[1] / "client_manifest.json").read_text("utf-8"))["particle_sha256"]
-_ALPHA = "462d55ea426e4b839df8b0eba9f64fb48799db1c058ed8ac5e1ef7a725ef45cb"
 _SIX_WAY = {
     151: "ee510b3b614cf48f7de19bbbc220ad74eb66bad524c25008f6a0f00b16ee5771",
     152: "1b642781572f50669713d117cad54f56b5e84b7093f2bf1febac4ed2ee649fea",
@@ -20,20 +22,13 @@ _SIX_WAY = {
     187: "f0cbccfe51b0d842773b413bc2ed455bc1bb710147244dc672a9c3161a2b546d",
     188: "21d58986eab5f41292eb52993f2eafd5ff22160afc7cae3f972eeaca3bb3f682",
 }
-_DEFAULT_STAGES = frozenset((1463, 1464))
 
 
 def particle_specs(effect_spec):
     """Use build.EffectSpec without importing the builder during its initialization."""
-    return tuple(
-        effect_spec(path, digest, count, stages, stages, patch_dxbc, patch_dxbc, shader_model_5=True)
-        for path, digest, count, stages in (
-            ("shaders/wg_particles/default_particles.10.dx11.fxo",
-             _FXO[0], 1493, _DEFAULT_STAGES),
-            ("shaders/gpu_particles/six_way_r.10.dx11.fxo",
-             _FXO[1], 225, frozenset(_SIX_WAY)),
-        )
-    )
+    stages = frozenset(_SIX_WAY)
+    return (effect_spec("shaders/gpu_particles/six_way_r.10.dx11.fxo", _FXO[1], 225, stages, stages,
+                        patch_dxbc, patch_dxbc, shader_model_5=True),)
 
 
 def _early_depth(code, stage, stats):
@@ -76,7 +71,7 @@ def _early_depth(code, stage, stats):
 
 
 def patch_dxbc(stock: bytes, stage: int) -> bytes:
-    expected = _ALPHA if stage in _DEFAULT_STAGES else _SIX_WAY.get(stage)
+    expected = _SIX_WAY.get(stage)
     if expected is None or sha256(stock).hexdigest() != expected:
         raise ValueError(f"Unsupported particle shader at stage {stage}")
 
@@ -96,12 +91,7 @@ def patch_dxbc(stock: bytes, stage: int) -> bytes:
         pos += length
 
     stats = list(unpack_from("<5I", chunks[b"STAT"]))
-    if stage in _DEFAULT_STAGES:
-        # After atlas interpolation and vertex colour, zero alpha cannot contribute.
-        code.insert(32, [0x0300000D, 0x10003A, 1])  # discard_z r1.w
-        stats[0] += 1
-    else:
-        _early_depth(code, stage, stats)
+    _early_depth(code, stage, stats)
     chunks[b"SHEX"] = _write_program(words[0], code[1:])
     chunks[b"STAT"] = pack("<5I", *stats) + chunks[b"STAT"][20:]
     return _write_chunks(chunks)

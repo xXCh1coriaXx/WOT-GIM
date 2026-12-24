@@ -2,7 +2,7 @@
 
 ## unified/
 core/config.py: normalize_shadows:27,effective_compute_mode:42,+1
-core/deployer.py: ClientDeploymentTarget:83,apply_native_profile:116,+4
+core/deployer.py: ClientDeploymentTarget:84,apply_native_profile:117,+4
 core/errors.py: ErrorCode:8,GimError:24,+7
 core/migrations.py: migrate_config_dict:119,backup_config_file:177,+1
 core/planner.py: particle_override_conflicts:80,core_archive_matches:141,+13
@@ -45,17 +45,17 @@ types.py: ShadowsConfig:6,Config:30,+2
 unified_core.py: main:109
 uninstall_restore.py: main:8
 verify_unified.py: get_git_info:93,get_unified_status:611,+2
-worker.py: build_parser:1066,main:1158
+worker.py: build_parser:1069,main:1161
 
 ## textures/scripts/
 app_paths.py: is_installed:46,resolve_data_root:51,+8
 attachment_textures.py: checked_dds:63,upscaled_top:92,+4
-build_mod.py: build_streaming_wotmod:106,atomic_copy:291,+4
+build_mod.py: build_streaming_wotmod:107,atomic_copy:292,+4
 cache_integrity.py: is_staging_temp:20,check_png:26,+2
 cache_report.py: live_tank_keys:71,tank_cache_ownership:86,+7
 camo_packer.py: camo_cache_model:64,get_camo_rgba:74,+1
 dds_pipeline.py: BuildCancelled:36,TextureProgress:48,+6
-dml_upscaler.py: is_available:65,best_adapter:75,+11
+dml_upscaler.py: is_available:65,best_adapter:75,+12
 fast_upscaler.py: upscale_rgb_fast:8,upscale_dxt5nm_fast:37
 frametime_report.py: Capture:63,nearest_rank:172,+11
 hw_compute.py: get_kernel32:29,detect_cpu_topology:80,+6
@@ -74,11 +74,11 @@ wot_lock.py: mutation_lock:13,remove_stale_build_temp_files:40
 ## shadows/
 asm_kernel.py: patch_asm_dxbc:122,patch_taa_dxbc:132,+3
 build.py: package_recipe:59,EffectSpec:72,+14
-cpu_opt/build_cpu_opt.py: verify_cpu_opt_pe:34,build_artifacts:59,+5
+cpu_opt/build_cpu_opt.py: verify_cpu_opt_pe:36,build_artifacts:61,+6
 effect.py: extract_stages:87,replace_stages:92
 exe_patches.py: split_lambdas:79,BinaryInspection:164,+3
 foam_textures.py: sharpen_foam:38,make_foam_textures:67
-particle_kernel.py: particle_specs:26,patch_dxbc:78
+particle_kernel.py: particle_specs:27,patch_dxbc:73
 patch_water_effects.py: count_water_delta_selectors:105,patch_trackslip_bytes:179,+5
 patch_xml_optimizations.py: has_4k_texture_mods:158,inspect_engine_config:236,+9
 profile_apply.py: shader_resources:76,shader_variant:82,+11
@@ -108,7 +108,7 @@ js/dashboard.js: -
 js/developer.js: summarizeBoardSnapshot:23,classifyEvidenceKind:59,+9
 js/draft.js: -
 js/events.js: -
-js/graphics_schema.js: getGraphicsSchema:361,programOptionKeys:365,+2
+js/graphics_schema.js: getGraphicsSchema:360,programOptionKeys:364,+2
 js/inspector.js: -
 js/modules.js: registerModule:9,onOff:14,+2
 js/replay_list.js: replayDate:13,pad2:23,+17
@@ -125,10 +125,11 @@ js/workspaces.js: showFeature:19,bindFeatures:54,+2
 ## rust/crates/
 wotgim-core/src/accounts.rs: unix_now:36,accounts_state_path:43,+30
 wotgim-core/src/config.rs: config_io_lock:42,fixed_models_json:46,+28
+wotgim-core/src/cpu_topology.rs: CpuTopology:3,hybrid:10,+2
 wotgim-core/src/dds.rs: DdsHeader:15,encoding_name:28,+19
 wotgim-core/src/error.rs: ErrorCode:9,as_str:26,+13
 wotgim-core/src/install_health.rs: install_health:19
-wotgim-core/src/lib.rs: version:18
+wotgim-core/src/lib.rs: version:19
 wotgim-core/src/migrate.rs: migrate_config_value:108,backup_config_file:180,+1
 wotgim-core/src/packed_xml.rs: BwValue:23,as_str:34,+14
 wotgim-core/src/paths.rs: StoragePaths:16,DirUsage:25,+28
