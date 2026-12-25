@@ -594,7 +594,7 @@ async function runAppBoot(fetchImpl) {
     .replace(/^import\s[^;]*;\r?\n/gm, "")
     .replace(/connectSSE\(\);/, "");
   const fullSrc = bundle(["state", "api", "core", "graphics_schema", "apply", "tanks", "draft", "close", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings", "events"])
-    + "\nglobalThis.bindWorkspaces = globalThis.bindPalette = globalThis.bindDeveloperMode = globalThis.syncDeveloperMode = globalThis.bindComparisonDialog = globalThis.bindAccountsAndAutomation = globalThis.syncAccounts = globalThis.loadAutomation = globalThis.renderAccountsUI = globalThis.renderAutomationSettings = globalThis.handleAutomationSSE = globalThis.bindAudio = globalThis.syncAmbience = () => {};\nbindEvents = () => {};\n"
+    + "\nglobalThis.bindWorkspaces = globalThis.bindDeveloperMode = globalThis.syncDeveloperMode = globalThis.bindComparisonDialog = globalThis.bindAccountsAndAutomation = globalThis.syncAccounts = globalThis.loadAutomation = globalThis.renderAccountsUI = globalThis.renderAutomationSettings = globalThis.handleAutomationSSE = globalThis.bindAudio = globalThis.syncAmbience = () => {};\nbindEvents = () => {};\n"
     + appSrc;
 
   const context = {

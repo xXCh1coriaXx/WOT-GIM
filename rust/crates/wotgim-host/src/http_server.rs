@@ -1270,9 +1270,6 @@ fn handle_get(
                     reply.insert(key.into(), value.clone());
                 }
             }
-            if let Some(palette) = st.get("palette").and_then(Value::as_str) {
-                reply.insert("palette".into(), Value::String(palette.into()));
-            }
             if let Some(audio) = st.get("audio").and_then(Value::as_object) {
                 let mut filtered = Map::new();
                 for k in ["muted", "ambience", "ambience_volume"] {
@@ -2359,7 +2356,7 @@ fn handle_mutating(
             let Some(obj) = payload.as_object() else {
                 return send_json(stream, 400, &json!({"error": "Invalid ui-state data"}), false, close);
             };
-            if !obj.contains_key("tab") && !obj.contains_key("dirty") && !obj.contains_key("settings_section") && !obj.contains_key("palette")
+            if !obj.contains_key("tab") && !obj.contains_key("dirty") && !obj.contains_key("settings_section")
                 && !obj.contains_key("interface_mode") && !obj.contains_key("welcome_done") && !obj.contains_key("audio")
                 && !obj.contains_key("favorite_vehicles") {
                 return send_json(stream, 400, &json!({"error": "Invalid ui-state data"}), false, close);
@@ -2379,12 +2376,6 @@ fn handle_mutating(
             }
             if obj.get("welcome_done") == Some(&Value::Bool(true)) {
                 changes.insert("welcome_done".into(), Value::Bool(true));
-            }
-            if let Some(palette) = obj.get("palette") {
-                if !matches!(palette.as_str(), Some("gunmetal" | "olive" | "brass" | "steel")) {
-                    return send_json(stream, 400, &json!({"error": "Invalid palette"}), false, close);
-                }
-                changes.insert("palette".into(), palette.clone());
             }
             if let Some(audio) = obj.get("audio") {
                 let Some(ao) = audio.as_object() else {
