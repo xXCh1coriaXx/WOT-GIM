@@ -29,6 +29,7 @@ const source = bundle(files) + `
     cleanStaleVersions, pruneUnusedCache, moveStorage, loadStorage, bindSettings, setRadio, radioValue, SETTINGS_SECTIONS,
     scanTankCache, clearTankCache, exportDiagnostics, tankCacheRows, soldVehicleCacheSummary,
     applyPreset, presetValue, renderTierBadges, renderShadowFeatureChips, GAME_PROGRAM_OPTIONS,
+    FEATURE_COSTS, formatFeatureCost,
     renderAttachmentPackage: realRenderAttachmentPackage,
   };
 `;
@@ -436,6 +437,22 @@ test("deleting one tank's upscales asks first, names the tank and size, and does
   calls.length = 0;
   await ui.clearTankCache(button);
   assert.equal(calls.length, 0, "nothing is deleted while a job runs");
+});
+
+test("FEATURE_COSTS reports sourced measurements with scope and keeps unmeasured options explicit", () => {
+  const { ui } = load();
+  const ssr = ui.formatFeatureCost("screen_space_reflections");
+  assert.equal(ssr.measured, true);
+  assert.ok(ssr.parts.some((p) => p.includes("22%")));
+  assert.match(ssr.scope, /RX 9070 XT/);
+  const taa = ui.formatFeatureCost("fast_taa");
+  assert.equal(taa.measured, true);
+  assert.ok(taa.parts.some((p) => p.includes("70 MB")));
+  assert.ok(taa.parts.some((p) => p.includes("11.5%")));
+  const unmeasured = ui.formatFeatureCost("water_effects");
+  assert.equal(unmeasured.measured, false);
+  assert.deepEqual([...unmeasured.parts], ["Cost not measured"]);
+  assert.equal(ui.FEATURE_COSTS.water_effects, undefined);
 });
 
 test("export diagnostics saves one zip and says where, and what was missing", async () => {

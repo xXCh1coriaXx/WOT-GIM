@@ -132,7 +132,69 @@ import { patchDayLine } from "./apply.js";
     "ssr_water_shader",
   ]);
 
-  // Once, at start: neutral tier badges (plus amber Experimental badge) after each option's name.
+  // Measured VRAM / GPU costs from recorded benchmarks & product docs only. Never invent numbers for unmeasured options.
+  export const FEATURE_COSTS = {
+    dynamic_shadows: {
+      gpu: "−18% to −36% shadow pass",
+      scope: "Saved frames · SHD-007",
+      detail: "Median shadow-resolve savings on saved frames (RX 9070 XT): dyn7 −17.85%, dyn18 −30.6%, vol1 −36.45%. Live FPS and VRAM delta not measured.",
+    },
+    sharp_scenery_shadows: {
+      vram: "~340 MB VRAM",
+      scope: "Documented estimate",
+      detail: "Uses about 340 MB more video memory for extended scenery shadow detail. Isolated GPU timing not measured.",
+    },
+    screen_space_reflections: {
+      gpu: "−22% GPU time",
+      scope: "Saved frames · RX 9070 XT · 1440p",
+      detail: "SSR-020 holdout: 0.185 ms vs 0.238 ms stock (0.78×, 0 slower frames); SSR-021 holdout ratio 0.791×. Saved frames only; live-game check open.",
+    },
+    ssr_surface_reflections: {
+      gpu: "−24% ice/glossy",
+      scope: "Saved frames · RX 9070 XT · 1440p",
+      detail: "SSR-020 holdout ratio 0.765× on ice and glossy surfaces (with Better reflections). Saved frames only.",
+    },
+    ssr_water_reflections: {
+      gpu: "−21% water (with SSR)",
+      scope: "Saved frames · RX 9070 XT · 1440p",
+      detail: "SSR-020 holdout ratio 0.786× when combined with Better reflections. On its own it costs slightly more GPU time than stock water reflections.",
+    },
+    fast_taa: {
+      vram: "~70 MB VRAM (1440p)",
+      gpu: "−11.5% GPU time",
+      scope: "Saved frames · 1440p · DEV-013",
+      detail: "TAA V8 across 7 interleaved scenes: 175.4 µs vs 198.3 µs stock (DEV-013). About 70 MB VRAM at 2560×1440. Saved frames only; live check open.",
+    },
+    foliage_cull: {
+      status: "Not measured in battle",
+      scope: "Saved frames",
+      detail: "In-battle GPU saving is not measured yet.",
+    },
+    cpu_opt: {
+      status: "No fixed VRAM/GPU cost",
+      scope: "CPU pacing · live check open",
+      detail: "Targets CPU frame-time spikes; live-game delta vs stock is not measured (Redshire replay V18 recorded 164.37 FPS mean, 121.34 1% / 91.44 0.1% lows).",
+    },
+    diagnostic_logs: {
+      status: "No measurable FPS effect",
+      scope: "Documented",
+      detail: "Writes short log files (about 30 lines per session).",
+    },
+  };
+
+  export function formatFeatureCost(key) {
+    const entry = FEATURE_COSTS[key];
+    if (!entry) return { measured: false, parts: ["Cost not measured"], scope: "", title: "No verified VRAM or GPU timing measurement recorded yet." };
+    const parts = [entry.vram, entry.gpu, entry.status].filter(Boolean);
+    return {
+      measured: Boolean(entry.vram || entry.gpu),
+      parts,
+      scope: entry.scope || "",
+      title: entry.detail || "",
+    };
+  }
+
+  // Once, at start: neutral tier badges (plus amber Experimental badge) after each option's name, and measured cost line.
   export function renderTierBadges() {
     const schema = getGraphicsSchema(state);
     const tierByKey = new Map(schema.options.map((o) => [o.key, o.tier]));
@@ -150,6 +212,14 @@ import { patchDayLine } from "./apply.js";
       const need = needs.map((req) => ` <span class="pill-badge pill-neutral tier-badge option-dep">Needs ${escapeHtml(schema.options.find((o) => o.key === req)?.label || req)}</span>`).join("");
       option.querySelector(".option-text strong")?.insertAdjacentHTML("beforeend",
         ` <span class="pill-badge pill-neutral tier-badge" title="${title}">${label}</span>${exp}${need}`);
+
+      const cost = formatFeatureCost(key);
+      const textEl = option.querySelector(".option-text");
+      if (textEl && typeof textEl.insertAdjacentHTML === "function") {
+        const chips = cost.parts.map((part) => `<span class="option-cost-chip${cost.measured ? " is-measured" : ""}">${escapeHtml(part)}</span>`).join("");
+        const scope = cost.scope ? ` <span class="option-cost-scope">${escapeHtml(cost.scope)}</span>` : "";
+        textEl.insertAdjacentHTML("beforeend", `<span class="option-cost-line" title="${escapeHtml(cost.title)}">${chips}${scope}</span>`);
+      }
     });
   }
 

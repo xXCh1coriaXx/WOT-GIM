@@ -3010,6 +3010,33 @@ button.tank-card:hover,
 
 .tier-badge::before { content: none; }
 
+.option-cost-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.option-cost-chip {
+  font-size: var(--text-2xs);
+  font-family: var(--font-mono);
+  color: var(--text-dim);
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-surface);
+}
+
+.option-cost-chip.is-measured {
+  color: var(--text-muted);
+}
+
+.option-cost-scope {
+  font-size: var(--text-2xs);
+  color: var(--text-dim);
+}
+
 @media (max-width: 900px) {
   .replay-tank {
     flex-wrap: wrap;
