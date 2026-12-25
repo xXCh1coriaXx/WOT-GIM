@@ -19,6 +19,24 @@ from shadows.proxy.build_proxy import proxy_source_id  # noqa: E402
 
 
 class PackagingManifestTests(unittest.TestCase):
+    def test_competing_build_cannot_replace_stage_during_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp, "stage")
+            args = ["--stage-only"]
+            def build(candidate, *_):
+                (candidate / "app").write_text("first" if not stage.exists() else "second")
+            def during_manifest(*_):
+                with self.assertRaisesRegex(RuntimeError, "busy|using|running"):
+                    build_installer.main(args)
+                self.assertEqual((stage / "app").read_text(), "first")
+                return {"file_count": 1, "total_bytes": 5}
+            with mock.patch.object(build_installer, "STAGE", stage), \
+                    mock.patch.object(build_installer, "build_stage", side_effect=build), \
+                    mock.patch.object(build_installer, "write_stage_manifest", side_effect=during_manifest):
+                build_installer.main(args + ["--manifest-out", str(Path(tmp, "manifest.json"))])
+                build_installer.main(args)
+                self.assertEqual((stage / "app").read_text(), "second")
+
     def test_default_stage_publication_restores_on_rename_failure_then_retries(self):
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp, "stage")

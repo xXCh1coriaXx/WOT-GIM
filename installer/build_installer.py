@@ -364,6 +364,18 @@ def build_stage(stage_dir: Path, args: argparse.Namespace, manifest: dict) -> No
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from textures.scripts.wot_lock import mutation_lock
+
+    # Native artifacts are shared even when the caller uses a private stage.
+    with mutation_lock(str(BUILD), str(args.stage_dir),
+                       str(args.out_dir) if not args.stage_only else "",
+                       str(args.manifest_out) if args.manifest_out else ""):
+        _build(args)
+
+
+def _build(args: argparse.Namespace) -> None:
     version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
     if not version:
         die("VERSION is empty")
