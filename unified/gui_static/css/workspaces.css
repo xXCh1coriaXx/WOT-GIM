@@ -46,7 +46,7 @@
 .wipe span { position:absolute; top:8px; left:8px; background:var(--glass-strong); padding:4px 8px; }
 .wipe span+span { left:auto; right:8px; }
 #textureComparison.expanded { width:100vw; max-width:none; height:100vh; max-height:none; margin:0; }
-#expandComparison { float:right; margin-left:16px; }
+#textureComparison .modal-header-actions { display:flex; align-items:center; gap:var(--space-2); flex-shrink:0; }
 .replays-page, .settings-page { max-width:none; }
 .settings-page, .studio-line { margin-top:18px; }
 .battle-library { display:grid; grid-template-columns:minmax(0,1.8fr) minmax(325px,1fr); align-items:start; gap:20px; }
@@ -70,6 +70,7 @@
 #welcome::backdrop { background:var(--scrim); }
 #welcome .action-row { margin-top:24px; }
 @keyframes arrive { from { opacity:0; transform:translateY(14px); } }
+@media(max-height:760px) { #welcome { padding-top:84px; } }
 @media(prefers-reduced-motion:reduce) { #welcome[open] { animation:none; } }
 @media(max-width:1200px) {
   .graphics-page { grid-template-columns:1fr; }

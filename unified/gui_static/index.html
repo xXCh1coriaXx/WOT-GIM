@@ -246,7 +246,7 @@
           <p class="muted" id="attachmentHeaderMeta"></p>
           <p class="muted">Attachments use the detail level in Settings, Quality. Uncheck an attachment to leave it at original detail.</p>
           <p class="muted" id="attachmentPackageStatus" role="status"></p>
-          <div class="veh-skins-toggles" id="attachmentPackageItems"></div>
+          <div class="veh-skins-toggles" id="attachmentPackageItems"><p class="muted">No 3D attachments loaded yet.</p></div>
         </article>
       </section>
 
@@ -1240,7 +1240,7 @@
         <div class="drawer-header">
           <div class="drawer-title">
             <span class="status-dot" id="sseDot"></span>
-            <span id="activityStatusText">Ready</span>
+            <span id="activityStatusText" aria-live="polite">Ready</span>
             <span class="pill-badge pill-neutral" id="activityModeBadge">Manual apply</span>
             <span class="pill-badge pill-amber" id="activityNotifBadge" hidden>0</span>
           </div>
@@ -1278,13 +1278,15 @@
   <dialog class="modal texture-comparison" id="textureComparison" aria-labelledby="comparisonTitle">
     <div class="modal-header">
       <div>
-        <button class="btn btn-sm" type="button" id="expandComparison" aria-pressed="false">Fullscreen</button>
         <h3 id="comparisonTitle"></h3>
         <p class="muted" id="comparisonDetails" aria-live="polite"></p>
       </div>
-      <form method="dialog">
-        <button class="btn btn-ghost btn-sm" aria-label="Close comparison">✕</button>
-      </form>
+      <div class="modal-header-actions">
+        <button class="btn btn-sm" type="button" id="expandComparison" aria-pressed="false">Fullscreen</button>
+        <form method="dialog">
+          <button class="btn btn-ghost btn-sm" aria-label="Close comparison">✕</button>
+        </form>
+      </div>
     </div>
     <div class="modal-body comparison-body">
       <div class="comparison-controls">
@@ -1292,14 +1294,14 @@
         <span class="muted" id="comparisonPosition"></span>
         <button class="btn btn-secondary btn-sm" id="comparisonNext" type="button" aria-keyshortcuts="]" title="Next image (])">Next</button>
         <label class="comparison-zoom">View
-          <select id="comparisonView" aria-keyshortcuts="V" title="Press V to cycle views">
+          <select class="select select-sm" id="comparisonView" aria-keyshortcuts="V" title="Press V to cycle views">
             <option value="split">Split</option>
             <option value="vanilla">Original</option>
             <option value="upscaled">Sharper</option>
           </select>
         </label>
         <label id="comparisonMipLabel">Built mip
-          <select id="comparisonMip" title="Inspect a stored level of the built texture">
+          <select class="select select-sm" id="comparisonMip" title="Inspect a stored level of the built texture">
             <option value="0">Full</option>
             <option value="1">1/2</option>
             <option value="2">1/4</option>
@@ -1308,7 +1310,7 @@
           </select>
         </label>
         <label>Zoom
-          <select id="comparisonZoom">
+          <select class="select select-sm" id="comparisonZoom">
             <option value="fit">Fit</option>
             <option value="1">100%</option>
             <option value="2">200%</option>
@@ -1340,8 +1342,8 @@
       <div class="conflict-table-wrap" id="conflictDialogList"></div>
     </div>
     <div class="modal-footer conflict-footer">
-      <button type="button" class="btn btn-secondary btn-sm" id="btnConflictReload">Use the saved ones</button>
       <button type="button" class="btn btn-ghost btn-sm" id="btnConflictKeep">Keep editing</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="btnConflictReload">Use the saved ones</button>
       <button type="button" class="btn btn-secondary btn-sm" id="btnConflictOverwrite">Use mine</button>
     </div>
   </dialog>
@@ -1351,7 +1353,7 @@
       <div class="modal-header"><h3 id="confirmTitle"></h3></div>
       <div class="modal-body"><p id="confirmText"></p></div>
       <div class="modal-footer">
-        <button type="submit" value="cancel" class="btn btn-secondary btn-sm" id="btnConfirmCancel">Cancel</button>
+        <button type="submit" value="cancel" class="btn btn-secondary btn-sm" id="btnConfirmCancel" autofocus>Cancel</button>
         <button type="submit" value="ok" class="btn btn-secondary btn-sm" id="btnConfirmOk">OK</button>
       </div>
     </form>
@@ -1374,7 +1376,7 @@
     <h2 id="welcomeTitle">Welcome to WOT G.I.M.</h2>
     <p id="detectedGame"></p>
     <p>Sharper tanks in three steps: check your game, pick tanks, Apply. Nothing in the game changes until you press Apply.</p>
-    <div class="action-row"><button class="btn btn-go" data-start="guide">Start</button><button class="btn" data-start="tanks">Skip to Garage</button></div>
+    <div class="action-row"><button class="btn btn-go" data-start="guide">Start</button><button class="btn btn-secondary" data-start="tanks">Skip to Garage</button></div>
   </dialog>
   <dialog class="modal details-dialog" id="qualityDialog" aria-labelledby="qualityTitle">
     <div class="modal-header"><h3 id="qualityTitle"></h3>
@@ -1409,7 +1411,7 @@
     </div>
     <div class="modal-footer" id="verifyRepair" hidden>
       <span id="verifyRepairNote"></span>
-      <button type="button" class="btn btn-primary" id="verifyApply">Apply to game</button>
+      <button type="button" class="btn btn-go" id="verifyApply">Apply to game</button>
     </div>
   </dialog>
 

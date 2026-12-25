@@ -496,7 +496,8 @@ function renderApplyInto(el, model, options) {
     model.kind === "working" ? "" : model.text, state.status?.preferences?.texture_quality, hasActiveTextures()]);
   if (el._applySignature === signature) {
     // Only the progress changed: update in place so a focused button keeps its focus.
-    el.querySelector(".apply-text").textContent = model.text;
+    const textEl = el.querySelector(".apply-text");
+    if (textEl) textEl.textContent = model.text;
     const fill = el.querySelector(".progress-fill");
     if (fill && model.progress) {
       fill.style.width = `${model.progress.percent ?? 100}%`;

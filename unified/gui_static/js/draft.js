@@ -9,6 +9,7 @@ import { tabDotStates } from "./settings_model.js";
 import { renderSettingsSectionDots, renderSetup, updateMaintenanceButtons } from "./settings.js";
 
 let lastReportedDirty = false;
+let dirtySyncSeq = 0;
 
   export function renderHeader() {
     if (!state.status) return;
@@ -29,10 +30,12 @@ let lastReportedDirty = false;
   function syncDirtyUiState(dirty) {
     const next = Boolean(dirty);
     if (next === lastReportedDirty) return;
-    lastReportedDirty = next;
+    const seq = ++dirtySyncSeq;
     apiFetch("/api/ui-state", {
       method: "POST",
       body: JSON.stringify({ dirty: next }),
+    }).then(() => {
+      if (seq === dirtySyncSeq) lastReportedDirty = next;
     }).catch(() => {});
   }
 
@@ -129,11 +132,15 @@ let lastReportedDirty = false;
       jobs.forEach((j, i) => {
         if (j.status !== "running") return;
         const row = el.children[i];
+        if (!row) return;
         const pct = percent(j);
-        row.querySelector(".queue-fill").style.width = pct + "%";
+        const fill = row.querySelector(".queue-fill");
+        if (fill) fill.style.width = pct + "%";
         row.title = tooltip(j);
-        row.querySelector(".queue-status").textContent = statusText(j);
-        row.querySelector(".visually-hidden").textContent = j.detail || "";
+        const status = row.querySelector(".queue-status");
+        if (status) status.textContent = statusText(j);
+        const hidden = row.querySelector(".visually-hidden");
+        if (hidden) hidden.textContent = j.detail || "";
       });
       return;
     }

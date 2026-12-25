@@ -126,8 +126,10 @@ class PackageTransaction:
                 os.replace(target, self.backup_dir / name)
             os.replace(staged, target)
         finally:
-            if os.path.exists(staged):
+            try:
                 os.unlink(staged)
+            except FileNotFoundError:
+                pass
         stat = target.stat()
         self.installed[name] = {"size": stat.st_size, "sha256": sha256,
                                 "owner": wotmod_meta_id(read_wotmod_meta(str(target))) or ""}
