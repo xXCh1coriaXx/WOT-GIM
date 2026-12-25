@@ -369,6 +369,32 @@ import { openTextureComparison } from "../comparison.js";
     $("btnDeleteVehicle").addEventListener("click", () => {
       if (state.activeVehicle) deleteConfiguredTank(state.activeVehicle);
     });
+    document.addEventListener("gim:remove-tank", (e) => {
+      const key = e.detail?.key;
+      if (key) deleteConfiguredTank(key);
+    });
+    document.addEventListener("gim:rebuild-tank", (e) => {
+      const key = e.detail?.key;
+      if (key) buildVehicle(key);
+    });
+    document.addEventListener("gim:remove-tanks-bulk", async (e) => {
+      const keys = Array.isArray(e.detail?.keys) ? e.detail.keys : [];
+      if (!keys.length || !state.draft) return;
+      const ok = await confirmDialog({
+        title: `Remove ${keys.length} ${keys.length === 1 ? "tank" : "tanks"}?`,
+        text: "They leave your Garage when you apply. Discard your changes to bring them back.",
+        action: `Remove ${keys.length} ${keys.length === 1 ? "tank" : "tanks"}`,
+        danger: true,
+      });
+      if (!ok) return;
+      const drop = new Set(keys);
+      state.draft.tanks = (state.draft.tanks || []).filter((t) => !drop.has(t.key));
+      if (drop.has(state.activeVehicle)) state.activeVehicle = state.draft.tanks[0]?.key || "";
+      setGarageSelectMode(false);
+      renderMyTanks({ force: true });
+      updateApplyArea();
+      toast(`Removed ${keys.length} ${keys.length === 1 ? "tank" : "tanks"} from draft.`, "ok");
+    });
     ["vehTexSearch", "vehTexType", "vehTexBuiltOnly", "vehTexCachedOnly"].forEach((id) => {
       const fn = id === "vehTexSearch" ? debounce(() => renderActiveVehicleTextures(), 150) : () => renderActiveVehicleTextures();
       $(id).addEventListener(id === "vehTexSearch" ? "input" : "change", fn);

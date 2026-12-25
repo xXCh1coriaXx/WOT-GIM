@@ -2,6 +2,7 @@ import { apiFetch } from "./api.js";
 import { $, state, toast } from "./state.js";
 import { showPage } from "./shell.js";
 import { resetShadowOption } from "./shadows.js";
+import { isGarageSelected, isGarageSelecting, setGarageSelectMode, toggleGarageSelection } from "./dashboard.js";
 
 const providers = [];
 let bound = false;
@@ -106,17 +107,16 @@ function openContextMenu(items, x, y, triggerEl) {
 
     const left = document.createElement("span");
     left.className = "popup-item-label";
+    left.appendChild(document.createTextNode(item.label));
+    btn.appendChild(left);
+
     if (item.checked !== undefined) {
       const mark = document.createElement("span");
       mark.className = "popup-check";
       mark.setAttribute("aria-hidden", "true");
       mark.textContent = item.checked ? "✓" : "";
-      left.appendChild(mark);
-    }
-    left.appendChild(document.createTextNode(item.label));
-    btn.appendChild(left);
-
-    if (item.kbd) {
+      btn.appendChild(mark);
+    } else if (item.kbd) {
       const kbd = document.createElement("span");
       kbd.className = "popup-kbd";
       kbd.textContent = item.kbd;
@@ -154,11 +154,15 @@ function registerDefaultProviders() {
   // 1. Garage tank card
   registerContextMenu(".vehicle-card", (card) => {
     const openBtn = card.querySelector("[data-tank-key]");
+    const key = openBtn?.dataset?.tankKey || "";
     const upscaleInput = card.querySelector("input[data-upscale]");
     const starBtn = card.querySelector(".btn-star");
     const qualityBtn = card.querySelector("button[data-quality]");
     const name = card.querySelector(".tank-card-name")?.textContent?.trim() || "Tank";
     const isFav = starBtn?.getAttribute("aria-pressed") === "true";
+    const selected = Boolean(key && isGarageSelecting() && isGarageSelected(key));
+    const tankStatus = key ? state.status?.tanks?.[key] : null;
+    const isBuilt = Boolean(tankStatus?.built ?? tankStatus?.exists);
 
     const items = [
       { header: name },
@@ -187,10 +191,34 @@ function registerDefaultProviders() {
         action: () => qualityBtn.click(),
       });
     }
-    items.push(
-      { type: "separator" },
-      { label: "Copy tank name", action: () => copyText(name, `Copied “${name}”`) },
-    );
+    if (key) {
+      items.push({
+        label: selected ? "Deselect tank" : "Select tank",
+        action: () => {
+          if (!isGarageSelecting()) setGarageSelectMode(true);
+          toggleGarageSelection(key);
+        },
+      });
+    }
+    items.push({ type: "separator" });
+    if (key && isBuilt) {
+      items.push({
+        label: "Rebuild this tank",
+        disabled: Boolean(state.jobRunning),
+        action: () => document.dispatchEvent(new CustomEvent("gim:rebuild-tank", { detail: { key } })),
+      });
+    }
+    items.push({ label: "Copy tank name", action: () => copyText(name, `Copied “${name}”`) });
+    if (key) {
+      items.push(
+        { type: "separator" },
+        {
+          label: "Remove tank",
+          danger: true,
+          action: () => document.dispatchEvent(new CustomEvent("gim:remove-tank", { detail: { key } })),
+        },
+      );
+    }
     return items;
   });
 

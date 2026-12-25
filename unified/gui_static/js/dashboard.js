@@ -327,6 +327,7 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
   const garageSelected = new Set();
 
   export function isGarageSelecting() { return garageSelectMode; }
+  export function isGarageSelected(key) { return garageSelected.has(key); }
 
   function syncBulkControls(totalTanks) {
     const hasTanks = stageRows.length > 0;
@@ -360,6 +361,11 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     if ($("btnGarageSelectClear")) {
       $("btnGarageSelectClear").hidden = !showSelActions;
       $("btnGarageSelectClear").disabled = selCount === 0;
+    }
+    if ($("btnGarageBulkRemove")) {
+      $("btnGarageBulkRemove").hidden = !showSelActions;
+      $("btnGarageBulkRemove").disabled = selCount === 0;
+      $("btnGarageBulkRemove").textContent = selCount ? `Remove selected (${selCount})…` : "Remove selected…";
     }
   }
 
@@ -429,6 +435,12 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
         toast("Quality already matches.", "ok");
       }
       return changed;
+    }
+    if (action === "remove-selected") {
+      if (!garageSelected.size) return 0;
+      const keys = [...garageSelected];
+      document.dispatchEvent(new CustomEvent("gim:remove-tanks-bulk", { detail: { keys } }));
+      return keys.length;
     }
     if (action === "fav-add" || action === "fav-remove") {
       const add = action === "fav-add";
