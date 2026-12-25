@@ -52,8 +52,10 @@ export function showPage(page, { restoring = false, focusBack = false, fromHisto
   if (page === "development" && !state.developerMode) page = "tanks";
   if (!Object.hasOwn(PAGE_TAB, page)) page = "tanks";
   const prevPage = state.page;
-  if (prevPage === "tanks" && (page === "vehicles" || page === "camos" || page === "attachments")) {
-    garageScrollY = window.scrollY || 0;
+  if (prevPage === "tanks") {
+    garageScrollY = (page === "vehicles" || page === "camos" || page === "attachments") ? (window.scrollY || 0) : 0;
+  } else if (page !== "tanks" && page !== "vehicles" && page !== "camos" && page !== "attachments") {
+    garageScrollY = 0;
   }
   const top = PAGE_TAB[page];
   document.querySelectorAll("[data-tab]").forEach((btn) => {

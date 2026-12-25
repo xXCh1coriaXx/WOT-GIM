@@ -586,6 +586,16 @@ import { openTextureComparison } from "../comparison.js";
     // Graphics quick filter (searches across all graphics sub-tabs)
     const graphicsSearch = $("graphicsSearch");
     if (graphicsSearch) {
+      const optionsRoot = graphicsSearch.closest(".graphics-options");
+      let emptyEl = $("graphicsSearchEmpty");
+      if (!emptyEl && optionsRoot) {
+        emptyEl = document.createElement("p");
+        emptyEl.id = "graphicsSearchEmpty";
+        emptyEl.className = "card muted graphics-search-empty";
+        emptyEl.setAttribute("role", "status");
+        emptyEl.hidden = true;
+        optionsRoot.appendChild(emptyEl);
+      }
       const applyGraphicsFilter = () => {
         const q = graphicsSearch.value.trim().toLowerCase();
         const navTabs = [...document.querySelectorAll('#graphicsNav button[role="tab"]')];
@@ -596,8 +606,10 @@ import { openTextureComparison } from "../comparison.js";
           const activeTab = navTabs.find((t) => t.getAttribute("aria-selected") === "true") || navTabs[0];
           const activeId = activeTab?.getAttribute("aria-controls");
           panels.forEach((p) => { p.hidden = p.id !== activeId; });
+          if (emptyEl) emptyEl.hidden = true;
           return;
         }
+        let totalHits = 0;
         panels.forEach((panel) => {
           let panelHits = 0;
           const groups = panel.classList.contains("option-group")
@@ -615,7 +627,12 @@ import { openTextureComparison } from "../comparison.js";
             panelHits += groupHits;
           });
           panel.hidden = panelHits === 0;
+          totalHits += panelHits;
         });
+        if (emptyEl) {
+          emptyEl.hidden = totalHits > 0;
+          if (totalHits === 0) emptyEl.textContent = `No graphics options match “${graphicsSearch.value.trim()}”.`;
+        }
       };
       graphicsSearch.addEventListener("input", applyGraphicsFilter);
       $("graphicsNav")?.addEventListener("click", () => {
@@ -642,7 +659,7 @@ import { openTextureComparison } from "../comparison.js";
           vehicles: state.vehicleView === "catalog" ? "catalogSearch" : "vehTexSearch",
         };
         const input = $(searchIds[state.page]);
-        if (input && !input.hidden) {
+        if (input && !input.hidden && !input.closest("[hidden]")) {
           input.focus();
           input.select?.();
           return true;

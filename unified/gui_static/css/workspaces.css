@@ -2,9 +2,55 @@
   max-width:none; padding-inline:var(--gutter);
 }
 .workspace-banner, .graphics-page > .page-head, #welcome {
-  background: linear-gradient(90deg, var(--banner-scrim) 5%, var(--banner-scrim-mid) 53%, var(--banner-scrim-soft)), var(--art) center 46% / cover, var(--panel-top);
-  padding:24px 28px;
-  border-bottom:1px solid var(--border-strong);
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: 24px 28px;
+  border-bottom: 1px solid var(--border-strong);
+  background: var(--panel-top);
+}
+.workspace-banner::before, .workspace-banner::after,
+.graphics-page > .page-head::before, .graphics-page > .page-head::after,
+#welcome::before, #welcome::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+.workspace-banner::before, .graphics-page > .page-head::before, #welcome::before {
+  background: var(--art) center 46% / cover;
+  animation: banner-settle 1.1s ease-out both;
+  transform-origin: 65% 45%;
+}
+.workspace-banner::after, .graphics-page > .page-head::after {
+  background: linear-gradient(90deg, var(--banner-scrim) 5%, var(--banner-scrim-mid) 53%, var(--banner-scrim-soft)),
+    linear-gradient(0deg, var(--bg-base), transparent 28%);
+}
+#welcome::after {
+  background: linear-gradient(0deg, var(--recess) 12%, var(--glass-strong) 48%, transparent);
+}
+@keyframes banner-settle { from { transform: scale(1.045); opacity: 0.72; } }
+@media (prefers-reduced-motion: reduce) {
+  .workspace-banner::before, .graphics-page > .page-head::before, #welcome::before { animation: none; }
+}
+/* Full-bleed edge-to-edge banners on top-level tabs, matching Garage's .garage-scene. */
+#panel-shadows > .graphics-page > .page-head,
+#panel-replays > .workspace-banner,
+#panel-settings > .workspace-banner,
+#panel-development > .dev-banner {
+  margin-inline: calc(-1 * var(--gutter));
+  margin-top: calc(-1 * var(--space-4));
+  padding-inline: var(--gutter);
+}
+#panel-replays > .workspace-banner,
+#panel-settings > .workspace-banner {
+  margin-bottom: var(--space-4);
+}
+#panel-development > .dev-banner {
+  border-inline: 0;
+  border-top: 0;
+  margin-bottom: var(--space-4);
 }
 .battles { --art:url("/api/game-art?kind=scene&name=10"); }
 .preferences { --art:url("/api/game-art?kind=scene&name=02"); }
@@ -53,6 +99,7 @@
 .graphics-options .option.is-filtered-out,
 .graphics-options .option-group.is-filtered-out { display:none; }
 .graphics-search { min-width:180px; max-width:300px; flex:1 1 220px; }
+.graphics-search-empty { padding: var(--space-4); text-align: center; }
 .log-head-actions { display:flex; align-items:center; gap:4px; }
 .graphics-options .inspected { border-left-color:var(--accent); background:linear-gradient(90deg,var(--accent-soft),transparent); }
 .graphics-side { position:sticky; top:82px; max-height:calc(100vh - 130px); overflow-y:auto; scrollbar-width:thin; }
@@ -92,7 +139,7 @@
 .simple-note { display:none; }
 [data-mode=simple] .simple-note { display:block; }
 [data-mode=simple] :is(#foldersFold,[aria-labelledby=modelsTitle],#spanel-advanced [aria-labelledby=computeTitle] > :not(.storage-head):not(#computeNote)) { display:none; }
-#welcome { --art:url("/api/game-art?kind=scene&name=09"); width:min(820px,94vw); padding:clamp(22px,4vw,60px); padding-top:clamp(100px,24vh,240px); background-image:linear-gradient(0deg, var(--recess) 12%, var(--glass-strong) 48%, transparent), var(--art); color:var(--text-main); }
+#welcome { --art:url("/api/game-art?kind=scene&name=09"); width:min(820px,94vw); padding:clamp(22px,4vw,60px); padding-top:clamp(100px,24vh,240px); color:var(--text-main); }
 #welcome[open] { animation:arrive .65s ease-out; }
 #welcome::backdrop { background:var(--scrim); }
 #welcome .action-row { margin-top:24px; }
@@ -116,6 +163,9 @@
   .battle-map-frame { height:96px; }
   .workspace-banner { padding:16px; }
   .graphics-side .feature-panel { max-width:100%; }
+  .settings-nav { flex-direction:row; flex-wrap:wrap; border-bottom:none; }
+  .settings-nav button { font-size:15px; padding:8px 12px; }
+  .settings-nav button[aria-selected="true"] { border-left:1px solid var(--accent-edge); border-bottom:2px solid var(--accent); background:linear-gradient(0deg, var(--accent-soft), var(--panel-top) 90%); }
 }
 
 #battleDetails { display:block; }

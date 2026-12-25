@@ -96,7 +96,12 @@ function openContextMenu(items, x, y, triggerEl) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = `popup-item${item.danger ? " popup-item-danger" : ""}`;
-    btn.setAttribute("role", "menuitem");
+    if (item.checked !== undefined) {
+      btn.setAttribute("role", "menuitemcheckbox");
+      btn.setAttribute("aria-checked", String(Boolean(item.checked)));
+    } else {
+      btn.setAttribute("role", "menuitem");
+    }
     if (item.disabled) btn.disabled = true;
 
     const left = document.createElement("span");
@@ -142,7 +147,7 @@ function openContextMenu(items, x, y, triggerEl) {
   menu.style.left = `${Math.round(clampedX)}px`;
   menu.style.top = `${Math.round(clampedY)}px`;
 
-  menu.querySelector("[role='menuitem']:not(:disabled)")?.focus({ preventScroll: true });
+  menu.querySelector("[role='menuitem']:not(:disabled), [role='menuitemcheckbox']:not(:disabled)")?.focus({ preventScroll: true });
 }
 
 function registerDefaultProviders() {
@@ -190,9 +195,11 @@ function registerDefaultProviders() {
   });
 
   // 2. Add Tank catalog card
-  registerContextMenu("#vehiclesCatalog .catalog-card", (card) => {
-    const name = card.dataset.name || card.querySelector(".catalog-card-name")?.textContent?.trim() || "Tank";
-    const actionBtn = card.querySelector("button:not(:disabled)");
+  registerContextMenu("#vehiclesCatalog .tank-card-add", (card) => {
+    const nameEl = card.querySelector(".tank-card-name");
+    const dataEl = card.querySelector("[data-name]");
+    const name = dataEl?.dataset?.name || nameEl?.textContent?.trim() || "Tank";
+    const actionBtn = card.querySelector("button.btn-add-catalog:not(:disabled), button[data-open-added-tank]:not(:disabled), button:not(:disabled)");
     const items = [{ header: name }];
     if (actionBtn) {
       items.push({ label: actionBtn.textContent.trim() || "Add tank", action: () => actionBtn.click() });
@@ -207,7 +214,7 @@ function registerDefaultProviders() {
     const compareBtn = card.querySelector("button");
     const items = [{ header: name }];
     if (compareBtn) {
-      items.push({ label: compareBtn.textContent.trim() || "Compare", action: () => compareBtn.click() });
+      items.push({ label: compareBtn.getAttribute("aria-label") || "Compare before & after", action: () => compareBtn.click() });
     }
     items.push({ label: "Copy texture name", action: () => copyText(name, `Copied “${name}”`) });
     return items;
@@ -219,7 +226,7 @@ function registerDefaultProviders() {
     const label = option.querySelector(".option-text strong")?.childNodes?.[0]?.textContent?.trim() || key;
     const sw = option.querySelector('input[type="checkbox"][role="switch"]');
     const resetBtn = option.querySelector("button[data-reset-option]:not([hidden])");
-    const compareBtn = option.querySelector("button[id^='btnCompare'], button[data-compare]");
+    const compareBtn = option.querySelector("button[id^='compare'], button[data-compare]");
     const group = option.closest(".option-group");
 
     const items = [{ header: label }];
@@ -236,7 +243,7 @@ function registerDefaultProviders() {
     }
     items.push({
       label: "Reset option to default",
-      disabled: !resetBtn && !sw,
+      disabled: !resetBtn && (!sw || sw.disabled),
       action: () => {
         if (resetBtn) {
           resetBtn.click();
@@ -256,12 +263,12 @@ function registerDefaultProviders() {
         {
           label: `Reset ${groupTitle}`,
           action: () => {
-            let changed = null;
             group.querySelectorAll(".option[data-option]").forEach((optEl) => {
+              const swEl = optEl.querySelector('input[type="checkbox"][role="switch"]');
+              if (swEl && swEl.disabled) return;
               const el = resetShadowOption(optEl.dataset.option);
-              if (el) changed = el;
+              el?.dispatchEvent(new Event("change", { bubbles: true }));
             });
-            changed?.dispatchEvent(new Event("change", { bubbles: true }));
             toast(`Reset ${groupTitle} in draft.`, "ok");
           },
         },
@@ -327,7 +334,7 @@ function registerDefaultProviders() {
   // 6. Settings storage rows
   registerContextMenu("#panel-settings tr", (tr) => {
     const openBtn = tr.querySelector("[data-open-folder]");
-    const delBtn = tr.querySelector("[data-delete-tank]");
+    const delBtn = tr.querySelector("[data-clear-tank]");
     if (!openBtn && !delBtn) return null;
     const label = tr.querySelector("th, td")?.textContent?.trim() || "Storage";
     const folderKey = openBtn?.dataset?.openFolder;
@@ -427,11 +434,14 @@ export function bindContextMenu() {
     if (!items) items = buildFallbackMenu();
 
     event.preventDefault();
-    openContextMenu(items, event.clientX, event.clientY, matchedEl);
+    const focusableTrigger = event.target.closest?.("button, a[href], input, select, [tabindex]")
+      || matchedEl?.querySelector?.("button, a[href], input, select, [tabindex]")
+      || document.activeElement;
+    openContextMenu(items, event.clientX, event.clientY, focusableTrigger);
   });
 
   menu.addEventListener("keydown", (event) => {
-    const list = [...menu.querySelectorAll("[role='menuitem']:not(:disabled)")];
+    const list = [...menu.querySelectorAll("[role='menuitem']:not(:disabled), [role='menuitemcheckbox']:not(:disabled)")];
     if (!list.length) return;
     const index = list.indexOf(document.activeElement);
     if (event.key === "Escape") {
@@ -457,7 +467,10 @@ export function bindContextMenu() {
   document.addEventListener("click", (event) => {
     if (!menu.hidden && !event.target.closest("#contextMenu")) closeContextMenu();
   });
-  window.addEventListener("scroll", () => closeContextMenu(), true);
+  window.addEventListener("scroll", (event) => {
+    if (event.target === menu || (event.target instanceof Node && menu.contains(event.target))) return;
+    closeContextMenu();
+  }, true);
   window.addEventListener("resize", () => closeContextMenu());
   window.addEventListener("blur", () => closeContextMenu());
 }

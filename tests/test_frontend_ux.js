@@ -790,6 +790,7 @@ test("unified controls, context menu, and QoL hooks are wired cleanly", () => {
   const html = readGui("index.html");
   const skin = readGui("css/skin.css");
   const ctxJs = readGui("js/context_menu.js");
+  const workspacesCss = readGui("css/workspaces.css");
 
   assert.match(html, /id="toolsMenu"[^>]*class="[^"]*popup-menu|class="[^"]*popup-menu[^"]*"[^>]*id="toolsMenu"/);
   assert.match(html, /id="contextMenu"[^>]*role="menu"/);
@@ -799,7 +800,122 @@ test("unified controls, context menu, and QoL hooks are wired cleanly", () => {
   assert.match(html, /role="switch" id="chkReplayMods"/);
   assert.match(skin, /\.popup-menu\s*\{/);
   assert.match(skin, /input\[type="range"\]/);
-  assert.match(ctxJs, /export function bindContextMenu\(/);
-  assert.match(ctxJs, /shouldAllowNativeMenu/);
-  assert.match(ctxJs, /buildFallbackMenu/);
+  assert.match(skin, /\.filter-btn:hover:not\(:disabled\):not\(:has\(input:disabled\)\)/);
+  assert.match(workspacesCss, /@keyframes banner-settle/);
+  assert.match(ctxJs, /#vehiclesCatalog \.tank-card-add/);
+  assert.match(ctxJs, /button\[id\^='compare'\]/);
+  assert.match(ctxJs, /\[data-clear-tank\]/);
+  assert.match(ctxJs, /role", "menuitemcheckbox"/);
+  assert.match(ctxJs, /menu\.contains\(event\.target\)/);
+});
+
+test("context_menu.js runtime: opens menu, uses menuitemcheckbox, ignores internal scroll, passes through text inputs", () => {
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const menuChildren = [];
+  const menuEl = {
+    id: "contextMenu",
+    hidden: true,
+    style: {},
+    replaceChildren() { menuChildren.length = 0; },
+    appendChild(child) { menuChildren.push(child); },
+    contains(node) { return node === menuEl || menuChildren.includes(node); },
+    getBoundingClientRect: () => ({ width: 200, height: 120 }),
+    querySelector: (sel) => menuChildren.find((c) => c.attrs?.role === "menuitem" || c.attrs?.role === "menuitemcheckbox") || null,
+    querySelectorAll: () => menuChildren.filter((c) => c.attrs?.role === "menuitem" || c.attrs?.role === "menuitemcheckbox"),
+    addEventListener(type, fn) { (menuEl._listeners ||= new Map()).set(type, fn); },
+  };
+  const makeEl = (tag) => ({
+    tagName: tag.toUpperCase(),
+    className: "",
+    textContent: "",
+    attrs: {},
+    children: [],
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    getAttribute(k) { return this.attrs[k] ?? null; },
+    appendChild(c) { this.children.push(c); },
+    addEventListener(type, fn) { (this._listeners ||= new Map()).set(type, fn); },
+    focus() { this.focused = true; },
+  });
+  class FakeElement {}
+  class FakeNode {}
+
+  const fullSrc = bundle(["state", "api", "graphics_schema", "shell", "shadows", "context_menu"])
+    + "\nglobalThis.__ctx = { bindContextMenu, registerContextMenu, closeContextMenu };\n";
+
+  const ctx = {
+    Element: FakeElement,
+    Node: FakeNode,
+    Event: class { constructor(t) { this.type = t; } },
+    MouseEvent: class { constructor(t) { this.type = t; } },
+    document: {
+      getElementById: (id) => (id === "contextMenu" ? menuEl : null),
+      createElement: makeEl,
+      createTextNode: (t) => ({ nodeValue: t }),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      contains: () => true,
+      activeElement: null,
+      addEventListener(type, fn) { docListeners.set(type, fn); },
+    },
+    window: {
+      innerWidth: 1440,
+      innerHeight: 900,
+      getSelection: () => ({ isCollapsed: true, toString: () => "" }),
+      addEventListener(type, fn) { winListeners.set(type, fn); },
+    },
+    navigator: {},
+    console,
+    setTimeout,
+    clearTimeout,
+  };
+  vm.runInNewContext(fullSrc, ctx);
+  ctx.__ctx.bindContextMenu();
+
+  // 1. Register a checkable item and fire contextmenu
+  ctx.__ctx.registerContextMenu(".custom-item", () => [
+    { header: "Tank" },
+    { label: "Upscale", checked: true, action: () => {} },
+  ]);
+  const target = Object.assign(new FakeElement(), {
+    closest: (sel) => (sel === ".custom-item" ? target : null),
+  });
+  let prevented = false;
+  docListeners.get("contextmenu")({
+    target,
+    clientX: 1400,
+    clientY: 880,
+    preventDefault() { prevented = true; },
+  });
+  assert.equal(prevented, true);
+  assert.equal(menuEl.hidden, false);
+  // Viewport clamped: 1440 - 200 - 8 = 1232, 900 - 120 - 8 = 772
+  assert.equal(menuEl.style.left, "1232px");
+  assert.equal(menuEl.style.top, "772px");
+  const checkItem = menuChildren.find((c) => c.attrs?.role === "menuitemcheckbox");
+  assert.ok(checkItem, "expected menuitemcheckbox role");
+  assert.equal(checkItem.attrs["aria-checked"], "true");
+
+  // 2. Scrolling INSIDE #contextMenu must NOT close it
+  winListeners.get("scroll")({ target: menuEl });
+  assert.equal(menuEl.hidden, false);
+
+  // 3. Scrolling outside #contextMenu closes it
+  winListeners.get("scroll")({ target: new FakeNode() });
+  assert.equal(menuEl.hidden, true);
+
+  // 4. Native passthrough for text <input>
+  const textInput = Object.assign(new FakeElement(), {
+    type: "search",
+    closest: (sel) => (sel === "input" ? textInput : null),
+  });
+  let inputPrevented = false;
+  docListeners.get("contextmenu")({
+    target: textInput,
+    clientX: 100,
+    clientY: 100,
+    preventDefault() { inputPrevented = true; },
+  });
+  assert.equal(inputPrevented, false);
+  assert.equal(menuEl.hidden, true);
 });
