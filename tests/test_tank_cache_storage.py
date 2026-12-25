@@ -159,6 +159,21 @@ class RouteTests(unittest.TestCase):
             st2, _, _ = host.request("POST", "/api/storage/tanks/clear", body={"tank": "ghost"}, auth=True)
         self.assertEqual([st1, st2], [400, 400])
 
+    def test_shared_cache_migration_blocks_cleanup_with_different_output(self):
+        from argparse import Namespace
+        from unified.core.errors import BusyError
+        from unified.unified_core import mutation_lock
+
+        args = Namespace(config=self.cfg_path, tank="alpha", quarantine=True)
+        with mutation_lock(os.path.join(self.tmp.name, "other"), self.cache):
+            for operation in (worker._run_clear_tank_cache, worker._run_prune_cache, worker._run_cache_check):
+                with self.subTest(operation=operation.__name__), self.assertRaises(BusyError):
+                    if operation == worker._run_cache_check:
+                        import threading
+                        operation(args, mock.Mock(), threading.Event())
+                    else:
+                        operation(args, mock.Mock())
+
     def test_clear_runs_under_lock(self):
         from argparse import Namespace
         lock = mock.MagicMock()
@@ -168,7 +183,7 @@ class RouteTests(unittest.TestCase):
                                   return_value={"deleted_files": 3, "deleted_bytes": 9, "errors": [], "warnings": []}) as clear:
             rc = worker._run_clear_tank_cache(Namespace(config=self.cfg_path, tank="alpha"), emitter)
         self.assertEqual(rc, 0)
-        ml.assert_called_once_with(self.cfg["game_dir"], self.paths["out_dir"])
+        ml.assert_called_once_with(self.cfg["game_dir"], self.paths["out_dir"], self.cache)
         clear.assert_called_once()
         lock.__enter__.assert_called_once()
         self.assertEqual(

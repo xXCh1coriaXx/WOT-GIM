@@ -821,7 +821,7 @@ def _run_prune_cache(args: argparse.Namespace, emitter: _JsonLineEmitter) -> int
 
     cfg = ensure_unified_config(args.config)
     paths = _runtime_paths(cfg)
-    with mutation_lock(cfg["game_dir"], paths["out_dir"]):
+    with mutation_lock(cfg["game_dir"], paths["out_dir"], paths["cache_dir"]):
         res = cache_report.prune_unused_cache(cfg, paths["cache_dir"])
     emitter.emit("result", ok=True, message="Unused cache pruned", data=res)
     return 0
@@ -838,7 +838,7 @@ def _run_clear_tank_cache(args: argparse.Namespace, emitter: _JsonLineEmitter) -
     if key not in {tank_key_for(t) for t in cfg.get("tanks", []) if isinstance(t, dict)}:
         raise ValidationError(f"Unknown tank: {key}")
     paths = _runtime_paths(cfg)
-    with mutation_lock(cfg["game_dir"], paths["out_dir"]):
+    with mutation_lock(cfg["game_dir"], paths["out_dir"], paths["cache_dir"]):
         res = cache_report.clear_tank_cache(cfg, paths["cache_dir"], key)
     body = {
         "ok": True,
@@ -913,7 +913,7 @@ def _run_cache_check(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel
     dirs = [paths["cache_dir"], paths.get("attachment_cache_dir", "")]
     pcb = _make_progress_cb(emitter, "cache-check", "cache-check")
     # Hold the build lock: a running build's staging files must not count as leftovers.
-    with mutation_lock(cfg.get("game_dir", ""), paths["out_dir"]):
+    with mutation_lock(cfg.get("game_dir", ""), paths["out_dir"], *dirs):
         report = cache_integrity.scan(dirs, progress_cb=pcb, cancel_event=cancel_event)
         moved = (cache_integrity.quarantine(report, os.path.join(os.path.dirname(paths["cache_dir"]), "cache_quarantine"))
                  if args.quarantine else None)
