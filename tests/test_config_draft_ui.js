@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import test from "node:test";
 import fs from "node:fs";
 import vm from "node:vm";
 import path from "node:path";
@@ -93,7 +94,7 @@ const baseConfig = () => ({
   attachment_ids: [10],
 });
 
-(async () => {
+test("config draft UI flows", { timeout: 10_000 }, async () => {
   // 1. computeConfigDiff across all sections + auto-clean on revert
   ui.commitSavedConfig(baseConfig(), "rev-1");
   assert.equal(ui.computeConfigDiff(ui.state.savedConfig, ui.state.draft).hasChanges, false);
@@ -422,4 +423,4 @@ const baseConfig = () => ({
   ui.syncCamoDraftFromSelection();
   assert.deepEqual([...ui.computeConfigDiff(ui.state.savedConfig, ui.state.draft).payload.patch.camo_textures], []);
   console.log("Config draft UI tests passed");
-})().catch((err) => { console.error(err); process.exitCode = 1; });
+});

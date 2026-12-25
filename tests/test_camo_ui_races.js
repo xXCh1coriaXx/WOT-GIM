@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import test from "node:test";
 import fs from "node:fs";
 import vm from "node:vm";
 import path from "node:path";
@@ -27,7 +28,7 @@ const snapshot = (selected, missing = [], scale = 4) => ({
   textures: selected.map((entry) => ({ entry, selected: true })), missing, scale, scale_override: null,
 });
 
-(async () => {
+test("camo UI: hydration and request races", { timeout: 10_000 }, async () => {
   ui.commitSavedConfig({ tanks: [], defaults: { camo_scale: 2 } }, "rev-1");
   ui.state.camoScale = 2; // The default changed before the catalog was loaded.
   ui.setApi(async () => snapshot(["equipped"], ["missing"], 2));
@@ -46,4 +47,4 @@ const snapshot = (selected, missing = [], scale = 4) => ({
   assert.equal(requests, 2);
   assert.deepEqual([...ui.state.camoSelection], ["new-client"]);
   console.log("Camo UI hydration and request races passed");
-})().catch((err) => { console.error(err); process.exitCode = 1; });
+});
