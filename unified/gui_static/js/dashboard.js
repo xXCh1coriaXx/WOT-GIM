@@ -417,11 +417,6 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
       const focused = attr && active.getAttribute(attr);
       grid.innerHTML = html;
       grid._cards = html;
-      grid.querySelectorAll?.(".tank-art").forEach((img) => {
-        img.addEventListener("error", () => {
-          img.hidden = true;
-        }, { once: true });
-      });
       if (focused) (grid.querySelector(`[${attr}="${CSS.escape(focused)}"]`) || $("garageSearch")).focus({ preventScroll: true });
     }
     $("garageMore").hidden = rows.length <= garageLimit;

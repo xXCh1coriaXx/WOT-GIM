@@ -37,7 +37,10 @@ import { openTextureComparison } from "../comparison.js";
       const image = event.target;
       if (!image.dataset.retried) {
         image.dataset.retried = "1";
-        setTimeout(() => { image.src = image.src; }, 5000);
+        setTimeout(() => {
+          if (!image.isConnected) return;
+          image.src = image.src;
+        }, 5000);
         return;
       }
       const previewBtn = event.target.closest("button.camo-card-preview");

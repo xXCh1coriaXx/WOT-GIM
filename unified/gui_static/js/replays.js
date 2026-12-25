@@ -234,15 +234,25 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
       const rows = listEl.querySelectorAll("[data-open-replay]");
       rows[rows.length - 1]?.focus?.({ preventScroll: true });
     }
-    window.scrollTo({ top: scrollY });
+    const docHeight = document.documentElement?.scrollHeight;
+    if (typeof docHeight === "number") {
+      const maxScroll = Math.max(0, docHeight - (window.innerHeight || 0));
+      const targetY = Math.min(scrollY, maxScroll);
+      if (Math.abs(window.scrollY - targetY) > 1) {
+        window.scrollTo({ top: targetY });
+      }
+    }
   }
 
   // F10 capture and FSR are test modes for the next replay opened here; neither is saved.
   const F10_ACTIVE = new Set(["starting", "ready"]);
   let f10Timer = null;
+  let replayOpeningTimer = null;
 
   export function resetReplayTools() {
     pauseF10Polling();
+    clearTimeout(replayOpeningTimer);
+    replayOpeningTimer = null;
     state.replayF10 = state.replayFsr = state.captureRequested = false;
     state.replayMods = true;
     state.f10Info = null;
@@ -283,6 +293,8 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
   export function pauseF10Polling() {
     clearTimeout(f10Timer);
     f10Timer = null;
+    clearTimeout(replayOpeningTimer);
+    replayOpeningTimer = null;
   }
 
   export function resumeF10Polling() {
@@ -337,7 +349,9 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
       setReplayStatus(`Couldn't open the replay for F10: ${err.message}`);
     } finally {
       state.f10Starting = false;
-      setTimeout(() => {
+      clearTimeout(replayOpeningTimer);
+      replayOpeningTimer = setTimeout(() => {
+        replayOpeningTimer = null;
         if (state.replayOpening === path) {
           state.replayOpening = "";
           renderReplayList();

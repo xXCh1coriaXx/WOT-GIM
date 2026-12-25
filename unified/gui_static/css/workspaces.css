@@ -2,7 +2,7 @@
   max-width:none; padding-inline:var(--gutter);
 }
 .workspace-banner, .graphics-page > .page-head, #welcome {
-  background: linear-gradient(90deg,#12171bed 5%,#15191c80 53%,#12171b33), var(--art) center 46% / cover, var(--panel-top);
+  background: linear-gradient(90deg, var(--banner-scrim) 5%, var(--banner-scrim-mid) 53%, var(--banner-scrim-soft)), var(--art) center 46% / cover, var(--panel-top);
   padding:24px 28px;
   border-bottom:1px solid var(--border-strong);
 }
@@ -12,7 +12,7 @@
 .attachments { --art:url("/api/game-art?kind=scene&name=07"); }
 .add-tank { --art:url("/api/game-art?kind=scene&name=08"); }
 .preferences, .camos, .attachments, .add-tank { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-bottom:var(--space-3); }
-.preferences label { padding:8px 12px; background:#141719e6; }
+.preferences label { padding:8px 12px; background:var(--glass-strong); }
 .preferences .select { width:auto; margin-left:12px; }
 .workspace-banner h2, .graphics-page > .page-head h2, #welcome h2 {
   font:800 clamp(32px,3vw,56px)/1.1 var(--font-heading); text-transform:uppercase; margin:6px 0 0;
@@ -41,9 +41,9 @@
 .wipe img, .wipe input { position:absolute; inset:0; width:100%; height:100%; margin:0; }
 .wipe img:nth-child(2) { clip-path:inset(0 0 0 var(--split)); }
 .wipe input { opacity:0; cursor:ew-resize; }
-.wipe:focus-within { outline:2px solid var(--accent); }
+.wipe:focus-within { outline:2px solid var(--gold); }
 .wipe::after { content:""; position:absolute; top:0; bottom:0; left:var(--split); border-left:2px solid white; pointer-events:none; }
-.wipe span { position:absolute; top:8px; left:8px; background:#101214dc; padding:4px 8px; }
+.wipe span { position:absolute; top:8px; left:8px; background:var(--glass-strong); padding:4px 8px; }
 .wipe span+span { left:auto; right:8px; }
 #textureComparison.expanded { width:100vw; max-width:none; height:100vh; max-height:none; margin:0; }
 #expandComparison { float:right; margin-left:16px; }
@@ -60,9 +60,9 @@
 .simple-note { display:none; }
 [data-mode=simple] .simple-note { display:block; }
 [data-mode=simple] :is(#foldersFold,[aria-labelledby=modelsTitle],#spanel-advanced [aria-labelledby=computeTitle] > :not(.storage-head):not(#computeNote)) { display:none; }
-#welcome { --art:url("/api/game-art?kind=scene&name=09"); width:min(820px,94vw); padding:clamp(22px,4vw,60px); padding-top:clamp(100px,24vh,240px); background-image:linear-gradient(0deg,#101416 12%,#101416d9 48%,transparent),var(--art); color:var(--text-main); }
+#welcome { --art:url("/api/game-art?kind=scene&name=09"); width:min(820px,94vw); padding:clamp(22px,4vw,60px); padding-top:clamp(100px,24vh,240px); background-image:linear-gradient(0deg, var(--recess) 12%, var(--glass-strong) 48%, transparent), var(--art); color:var(--text-main); }
 #welcome[open] { animation:arrive .65s ease-out; }
-#welcome::backdrop { background:#090c0ee8; }
+#welcome::backdrop { background:var(--scrim); }
 #welcome .action-row { margin-top:24px; }
 @keyframes arrive { from { opacity:0; transform:translateY(14px); } }
 @media(prefers-reduced-motion:reduce) { #welcome[open] { animation:none; } }

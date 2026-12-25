@@ -1,7 +1,6 @@
 .top-header { padding-inline: var(--gutter); min-height: 64px; column-gap: 12px; }
 .brand-badge { display: none; }
 .tab-btn { padding: 3px clamp(12px,1.55vw,34px) 0; letter-spacing: .055em; }
-.tab-btn.active { color: var(--accent-hover); }
 .tab-btn[aria-selected="true"] { box-shadow: inset 0 -12px 23px -24px var(--accent); }
 .main-content:has(#panel-tanks.active) { max-width: none; padding: 0 0 40px; }
 .main-content:has(#panel-tanks.active) > .patch-banner { margin: 12px var(--gutter); }
@@ -11,7 +10,7 @@
   isolation: isolate;
   overflow: hidden;
   padding: clamp(26px,3vw,62px) var(--gutter) 0;
-  background: #1b2024;
+  background: var(--bg-surface);
 }
 .garage-scene::before, .garage-scene::after {
   content: "";
@@ -28,7 +27,7 @@
 @keyframes garage-settle { from { transform: scale(1.045); } }
 @media (prefers-reduced-motion: reduce) { .garage-scene::before { animation: none; } }
 .garage-scene::after {
-  background: linear-gradient(90deg, #101417cc, #10141740 40%, transparent 70%),
+  background: linear-gradient(90deg, var(--banner-scrim), var(--banner-scrim-soft) 40%, transparent 70%),
     linear-gradient(0deg, var(--bg-base), transparent 28%);
 }
 .garage-kicker { font: 700 13px var(--font-heading); letter-spacing: .17em; text-transform: uppercase; color: var(--accent-hover); }
@@ -37,8 +36,8 @@
 #garageSummary { color: var(--text-muted); font-size: 15px; }
 .garage-scene .tile-grid { max-width: 1030px; gap: 1px; margin: clamp(22px,2.4vw,48px) 0 0; }
 .garage-scene .tile {
-  background: linear-gradient(110deg, #2b3033f5, #1d2125e6);
-  border: 0; border-top: 1px solid #ffffff38;
+  background: linear-gradient(110deg, var(--tile-top), var(--glass));
+  border: 0; border-top: 1px solid var(--hairline-light);
   border-radius: 0; padding-block: 10px;
 }
 .garage-scene .tile:hover { background: var(--panel-top); border-color: var(--accent); }
@@ -52,22 +51,21 @@
 #garageList { margin-left:auto; }
 #myTanksGrid:not(.compact) { grid-template-columns: repeat(auto-fill, minmax(min(100%, 286px), 1fr)); gap: 16px; }
 .vehicle-card {
-  background: #212528; border: 1px solid #46494a;
-  box-shadow: 0 3px 9px #0005, inset 0 1px #ffffff18;
+  background: var(--panel-bottom); border: 1px solid var(--border);
+  box-shadow: 0 3px 9px var(--shade-soft), inset 0 1px var(--bevel-light);
   display: flex; flex-direction: column; min-width:0;
 }
-.vehicle-card:focus-within, .vehicle-card:hover { border-color: var(--accent); }
+.vehicle-card:focus-within, .vehicle-card:hover { border-color: var(--gold); }
 .vehicle-card .tank-card { width:100%; flex:1; border:none; box-shadow:none; border-radius:0; }
-.vehicle-card .tank-card:not(:hover) { background: linear-gradient(165deg, #3c4143, #171a1d 83%); }
+.vehicle-card .tank-card:not(:hover) { background: linear-gradient(165deg, var(--card-top), var(--card-bottom) 83%); }
 .vehicle-card .tank-card.is-off { opacity:1; }
-.vehicle-card .is-off img { filter: grayscale(.85) brightness(.66); }
-.vehicle-card .tank-art { filter: drop-shadow(0 7px 6px #0008); }
+.vehicle-card .tank-card.is-off img { opacity: 0.52; }
 .vehicle-card .tank-card-name { padding-top: 102px; font-size:20px; }
-.vehicle-card .tank-card-top { background:#141719cd; padding: 1px 8px; }
+.vehicle-card .tank-card-top { background:var(--glass-strong); padding: 1px 8px; }
 .vehicle-controls, .vehicle-controls label, .vehicle-controls button, .quality-choices {
   display:flex; align-items:center; gap: 8px;
 }
-.vehicle-controls { border-top:1px solid #ffffff14; padding: 4px 12px; justify-content:space-between; }
+.vehicle-controls { border-top:1px solid var(--hairline-light); padding: 4px 12px; justify-content:space-between; }
 .vehicle-controls label, .vehicle-controls button { cursor:pointer; font: 600 13px var(--font-sans); min-height:36px; }
 .vehicle-controls button { background:transparent; color:var(--text-muted); border:0; padding:0 2px; }
 .vehicle-controls button:hover { color:var(--accent-hover); }
@@ -77,7 +75,7 @@
 .compact .vehicle-card { flex-direction:row; align-items:stretch; }
 .compact .vehicle-controls { min-width:270px; }
 .compact .vehicle-card .tank-card-name { padding-top:0; }
-.apply-bar { padding-inline:var(--gutter); box-shadow: 0 -8px 20px #0004; background:linear-gradient(#292d30,#1b1e20); }
+.apply-bar { padding-inline:var(--gutter); box-shadow: 0 -8px 20px var(--shade-soft); background:linear-gradient(var(--bg-elevated), var(--header-bottom)); }
 .apply-bar .apply-main { min-width:168px; }
 .apply-bar .apply-notes:empty { display:none; }
 html { scroll-padding-block: 120px 190px; }
@@ -104,7 +102,6 @@ html { scroll-padding-block: 120px 190px; }
   .game-status { max-width:150px; }
   .garage-scene .tile { padding:7px 16px 7px 10px; }
   .garage-scene .tile::after { right:5px; }
-  .apply-bar { max-height:38vh; overflow:auto; }
 }
 @media (max-width: 500px) {
   .header-actions { grid-column:1/-1; }

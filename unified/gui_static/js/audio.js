@@ -26,7 +26,10 @@ let ambienceGain = null;
 let ambienceLoading = false;
 let ambienceStopTimer = null;
 let noiseBuffer = null;
+const GAME_AUDIO_RETRY_COOLDOWN_MS = 30000;
 const gameBuffers = new Map();
+const decodedGameBuffers = new Map();
+const gameAudioRetryAfter = new Map();
 let saveTimer = null;
 
 function clamp01(v, fallback) {
@@ -86,33 +89,56 @@ function getNoiseBuffer(ac) {
 }
 
 async function loadGameBuffer(kind) {
+  if (decodedGameBuffers.has(kind)) return decodedGameBuffers.get(kind);
   if (gameBuffers.has(kind)) return gameBuffers.get(kind);
+  if ((gameAudioRetryAfter.get(kind) || 0) > Date.now()) return null;
   const ac = ensureContext();
   if (!ac || typeof fetch !== "function") return null;
-  const promise = fetch(`/api/game-audio?kind=${encodeURIComponent(kind)}`, { cache: "force-cache" })
+  const promise = fetch(`/api/game-audio?kind=${encodeURIComponent(kind)}`, { cache: "default" })
     .then((res) => (res.status === 200 ? res.arrayBuffer() : null) /* 204: not installed */)
     .then((buf) => (buf ? ac.decodeAudioData(buf) : null))
-    .catch(() => null);
+    .then((decoded) => {
+      if (decoded) {
+        decodedGameBuffers.set(kind, decoded);
+        gameAudioRetryAfter.delete(kind);
+        return decoded;
+      }
+      gameBuffers.delete(kind);
+      gameAudioRetryAfter.set(kind, Date.now() + GAME_AUDIO_RETRY_COOLDOWN_MS);
+      return null;
+    })
+    .catch(() => {
+      gameBuffers.delete(kind);
+      gameAudioRetryAfter.set(kind, Date.now() + GAME_AUDIO_RETRY_COOLDOWN_MS);
+      return null;
+    });
   gameBuffers.set(kind, promise);
   return promise;
+}
+
+function playDecodedBuffer(ac, decoded, volume) {
+  try {
+    const src = ac.createBufferSource();
+    const gain = ac.createGain();
+    src.buffer = decoded;
+    gain.gain.setValueAtTime(Math.min(1, Math.max(0, volume)), ac.currentTime);
+    src.connect(gain);
+    gain.connect(ac.destination);
+    src.start();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function playGameBuffer(kind, volume) {
   const ac = ensureContext();
   if (!ac) return false;
+  const ready = decodedGameBuffers.get(kind);
+  if (ready) return playDecodedBuffer(ac, ready, volume);
   loadGameBuffer(kind).then((decoded) => {
     if (!decoded) return;
-    try {
-      const src = ac.createBufferSource();
-      const gain = ac.createGain();
-      src.buffer = decoded;
-      gain.gain.setValueAtTime(Math.min(1, Math.max(0, volume)), ac.currentTime);
-      src.connect(gain);
-      gain.connect(ac.destination);
-      src.start();
-    } catch {
-      // ignore playback error
-    }
+    playDecodedBuffer(ac, decoded, volume);
   });
   return true;
 }
@@ -124,20 +150,12 @@ export function playMechanicalClick(kind = "click") {
   const ac = ensureContext();
   if (!ac) return false;
   const mapped = kind === "toggle" ? "toggle" : "click";
-  const cached = gameBuffers.get(mapped);
-  if (cached && typeof cached.then === "function") {
-    cached.then((decoded) => {
-      if (decoded) playGameBuffer(mapped, audioPrefs.sfx_volume);
-    });
-  } else {
-    loadGameBuffer(mapped).then((decoded) => {
-      if (decoded) playGameBuffer(mapped, audioPrefs.sfx_volume);
-    });
+  const ready = decodedGameBuffers.get(mapped);
+  if (ready) {
+    return playDecodedBuffer(ac, ready, audioPrefs.sfx_volume);
   }
-  // Immediate ultra-subtle tactile tick while game asset is absent/loading.
-  if (gameBuffers.has(mapped)) {
-    // Wait for decoded game sound if available; otherwise subtle fallback below.
-  }
+  // Warm up game audio in the background for subsequent clicks without doubling this one.
+  loadGameBuffer(mapped);
   try {
     const t = ac.currentTime;
     const src = ac.createBufferSource();

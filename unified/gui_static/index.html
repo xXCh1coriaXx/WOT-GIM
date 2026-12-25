@@ -121,9 +121,10 @@
             <div class="account-bar-main">
               <span class="pill-badge pill-neutral" id="accountIdentityBadge">Checking EU account…</span>
               <label class="field-inline" for="accountSelect"><span>EU account</span>
-                <select id="accountSelect" class="select select-sm" disabled>
+                <select id="accountSelect" class="select select-sm" aria-describedby="accountSelectHint" disabled>
                   <option value="">No EU account synced yet</option>
                 </select>
+                <span class="sr-only" id="accountSelectHint">Use Sync Garage to load your EU account list and ownership data.</span>
               </label>
               <button type="button" class="btn btn-secondary btn-sm" id="btnSyncAccounts">Sync Garage</button>
             </div>
@@ -170,9 +171,10 @@
             <select id="garageNation" class="select select-sm" aria-label="Nation"></select>
             <select id="garageClass" class="select select-sm" aria-label="Class"></select>
             <select id="garageTier" class="select select-sm" aria-label="Tier"></select>
-            <select id="garageOwnership" class="select select-sm" aria-label="Ownership" disabled>
+            <select id="garageOwnership" class="select select-sm" aria-label="Ownership" aria-describedby="garageOwnershipHint" disabled>
               <option value="">Ownership unknown</option>
             </select>
+            <span class="sr-only" id="garageOwnershipHint">Sync your EU account to filter vehicles by garage ownership.</span>
             <select id="garageSort" class="select select-sm" aria-label="Sort your tanks">
               <option value="tier">Highest tier</option>
               <option value="name">Name</option>

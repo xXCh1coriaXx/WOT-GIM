@@ -84,6 +84,14 @@
   --shade-soft: rgba(0, 0, 0, 0.3);
   --shade: rgba(0, 0, 0, 0.45);
   --shade-deep: rgba(0, 0, 0, 0.65);
+  --glass-strong: rgba(16, 17, 13, 0.88);
+  --banner-scrim: rgba(16, 17, 13, 0.93);
+  --banner-scrim-mid: rgba(16, 17, 13, 0.5);
+  --banner-scrim-soft: rgba(16, 17, 13, 0.2);
+  --overlay-dark: rgba(0, 0, 0, 0.76);
+  --highlight-subtle: rgba(255, 244, 210, 0.06);
+  --hairline-light: rgba(255, 244, 210, 0.12);
+  --divider-handle: rgba(238, 232, 212, 0.7);
   --hangar-art: url("/api/game-art?kind=garage&name=hangar"); /* game interface art: no tank, no map */
   --workshop-art: url("/api/game-art?kind=garage&name=workshop");
   --stop-line: #c2382f;

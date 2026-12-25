@@ -119,6 +119,7 @@ function updateComparisonZoom() {
   const zoom = comparison?.zoomFactor != null ? String(comparison.zoomFactor) : $("comparisonZoom").value;
   const [width, height] = fullSize(image);
   const ratio = width / height;
+  if (!width || !height || !Number.isFinite(ratio) || ratio <= 0) return;
   stage.dataset.zoom = zoom;
   stage.style.aspectRatio = ratio;
   stage.style.width = zoom === "fit"

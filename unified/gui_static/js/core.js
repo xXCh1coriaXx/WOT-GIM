@@ -549,7 +549,12 @@ export function connectSSE() {
 
   let receivedState = false;
   es.addEventListener("state", (ev) => {
-    const snapshot = JSON.parse(ev.data);
+    let snapshot;
+    try {
+      snapshot = JSON.parse(ev.data);
+    } catch {
+      return;
+    }
     state.eventRevision = -1;
     acceptEvent(snapshot);
     state.jobs = snapshot.jobs || [];
@@ -624,7 +629,12 @@ export function connectSSE() {
 
   es.addEventListener("job_done", (ev) => {
     scheduleRefreshStatus();
-    const job = JSON.parse(ev.data);
+    let job;
+    try {
+      job = JSON.parse(ev.data);
+    } catch {
+      return;
+    }
     if (!job.ok || (job.target !== "storage:migrate" && !job.target?.startsWith("setup:"))) return;
     loadSetup();
     const request = ++configRefresh;
