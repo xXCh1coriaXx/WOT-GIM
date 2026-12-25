@@ -396,8 +396,7 @@ function detachEngineering() {
   selectedTaskId = "";
   phaseFilter = "";
   if ($("devSnapshotTime")) $("devSnapshotTime").textContent = "";
-  state.engineering = state.replayFsr = false;
-  if (state.replayLab) delete state.replayLab.fsr_replay;
+  state.engineering = false;
   renderReplayModes();
   $("monitorTasks")?.replaceChildren();
   $("devMilestones")?.replaceChildren();

@@ -2,7 +2,7 @@
 
 ## Invariants
 
-- Enable Settings→Advanced→Developer mode first. User alone captures: Replays→Save frames with F10 (request RenderDoc setup here if missing)→open replay, pause, F10. Sidecar `fsr`: separate D3D12 FSR; RenderDoc sees only result copy into HDR after TSSAA (`CopyResource`); `try` cannot rerun FSR.
+- Enable Settings→Advanced→Developer mode first. User alone captures: Replays→Save frames with F10 (request RenderDoc setup here if missing)→open replay, pause, F10.
 - JSON output (~20s then 2–8s); artifacts `<frame>_files\`, capture unchanged. Open PNGs. Never copy/delete ~1 GB captures without asking.
 
 ## Active Architecture & Limits

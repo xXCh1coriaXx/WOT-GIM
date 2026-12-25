@@ -52,7 +52,6 @@ class ExportTests(unittest.TestCase):
         self.data = root / "data"
         self.cfg_path = str(root / "config.json")
         self.cfg = {"game_dir": str(self.game), "secret_key": "s", "note": f"{HOME}\\mods"}
-        from unified.replay_lab import fsr_replay
         for patcher in (
             mock.patch.object(diagnostics.os.path, "expanduser", return_value=HOME),
             mock.patch.object(diagnostics, "_username", return_value="Tester"),
@@ -60,7 +59,6 @@ class ExportTests(unittest.TestCase):
             mock.patch.object(diagnostics.app_paths, "runtime_paths", return_value={"out_dir": str(root / "mod")}),
             mock.patch.object(diagnostics.app_paths, "DATA_ROOT", str(self.data)),
             mock.patch.dict(os.environ, {"WOT_GIM_REPLAY_LAB_DIR": str(self.lab)}),
-            mock.patch.object(fsr_replay, "_log_path", return_value=root / "fsr_replay.log"),
             mock.patch("unified.verify_unified.run_unified_verification",
                        return_value={"ok": False, "checks": [{"name": "Core", "ok": False, "detail": f"{HOME}\\x"}]}),
         ):
@@ -72,7 +70,6 @@ class ExportTests(unittest.TestCase):
 
     def test_zip_contents_missing_and_works_during_job(self):
         (self.lab / "studio.log").write_text(f"error at {HOME}\\file by Tester", encoding="utf-8")
-        (self.lab.parent / "fsr_replay.log").write_text("private research")
         body = self._export()
         self.assertTrue(body["ok"])
         self.assertEqual(body["missing"], ["eu_shadow_proxy.log", "wot_cpu_opt.log"])

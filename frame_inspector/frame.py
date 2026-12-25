@@ -324,7 +324,7 @@ def cmd_list(args) -> dict:
     rows = []
     for path in sorted(folder.glob("*.rdc"), key=lambda p: p.stat().st_mtime, reverse=True):
         about, row = _about(path), {"frame": path.stem, "gigabytes": round(path.stat().st_size / 1e9, 2)}
-        row.update({key: about[key] for key in ("replay", "mods", "fsr") if key in about})
+        row.update({key: about[key] for key in ("replay", "mods") if key in about})
         try:
             bad = json.loads((path.with_name(path.stem + "_files") / "index.json").read_text(encoding="utf-8"))["mismatch"]
             row["replay_matches_screen"] = f"all but {bad['percent']}%" if bad["areas"] else True

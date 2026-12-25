@@ -81,7 +81,7 @@ class HostRouteContractTests(unittest.TestCase):
             "/api/catalog": ("vehicles", "total"),
             "/api/garage": (),
             "/api/vehicle-facts": (),
-            "/api/replay-lab": ("replays_dir", "client_replays", "total", "fsr_replay"),
+            "/api/replay-lab": ("replays_dir", "client_replays", "total"),
             "/api/storage": (),
             "/api/maintenance/stale-versions": ("groups",),
             "/api/maintenance/unused-cache": (),
@@ -104,12 +104,6 @@ class HostRouteContractTests(unittest.TestCase):
             ("/api/setup/run", {"action": "bogus"}, 400, "Unknown setup step"),
             ("/api/storage/migrate", {}, 400, "paths object is required"),
             ("/api/replay-lab/launch", {}, 400, "replay_path is required"),
-            (
-                "/api/replay-lab/fsr",
-                {"replay_path": "a.wotreplay", "mods": "yes"},
-                400,
-                "mods and capture must be true or false",
-            ),
             ("/api/storage/tanks/clear", {}, 400, "tank is required"),
             ("/api/storage/tanks/clear", {"tank": "--flag"}, 400, "Invalid tank key"),
             (
@@ -160,7 +154,7 @@ class RustPythonParityTests(unittest.TestCase):
         cap_dir.mkdir(parents=True, exist_ok=True)
         (cap_dir / "wot_test.rdc").write_bytes(b"RDOC")
         (cap_dir / "wot_test.json").write_text(
-            json.dumps({"replay": "battle.wotreplay", "mods": True, "fsr": False}),
+            json.dumps({"replay": "battle.wotreplay", "mods": True}),
             encoding="utf-8",
         )
 
@@ -171,8 +165,8 @@ class RustPythonParityTests(unittest.TestCase):
         self.assertEqual(rust_data["renderdoc"], py_data["renderdoc"])
         self.assertEqual(rust_data["replays"], py_data["replays"])
         self.assertEqual(rust_data["capture"], py_data["capture"])
-        rust_caps = [(c["name"], c["replay"], c["mods"], c["fsr"]) for c in rust_data["captures"]]
-        py_caps = [(c["name"], c["replay"], c["mods"], c["fsr"]) for c in py_data["captures"]]
+        rust_caps = [(c["name"], c["replay"], c["mods"]) for c in rust_data["captures"]]
+        py_caps = [(c["name"], c["replay"], c["mods"]) for c in py_data["captures"]]
         self.assertEqual(rust_caps, py_caps)
 
     def test_setup_get_matches_python_assess_core_states(self) -> None:

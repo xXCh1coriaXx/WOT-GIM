@@ -259,7 +259,7 @@ pub fn clear_developer_gui_state() {
     }
     let mut data = load_gui_state();
     let mut changed = false;
-    for key in ["f10_capture", "replay_f10", "replayF10", "replayFsr", "fsr_replay", "capture", "launch_capture"] {
+    for key in ["f10_capture", "replay_f10", "replayF10", "capture", "launch_capture"] {
         if data.remove(key).is_some() {
             changed = true;
         }

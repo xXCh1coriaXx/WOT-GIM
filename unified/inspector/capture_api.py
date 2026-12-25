@@ -36,8 +36,7 @@ def _captures(folder: Path) -> list[dict]:
         if not isinstance(about, dict):
             about = {}
         found.append({"name": path.name, "path": str(path), "bytes": stat.st_size, "saved": stat.st_mtime,
-                      "replay": about.get("replay", ""), "mods": about.get("mods"),
-                      "fsr": bool(about.get("fsr"))})
+                      "replay": about.get("replay", ""), "mods": about.get("mods")})
     return sorted(found, key=lambda item: item["saved"], reverse=True)[:LIMIT]
 
 

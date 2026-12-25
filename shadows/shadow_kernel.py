@@ -266,7 +266,7 @@ RECEIVER_SLOPE_BIAS = 3.0
 # Rigid tank casters are front-culled by the proxy (FrontCullCasterVS), so the cap can be tight.
 RECEIVER_BIAS_LIMIT = 8.5e-6  # about 0.5 cm
 # Without the proxy the atlas keeps its stock 2048-texel width, casters keep their front faces and
-# depth stays 24-bit: the tight cap left diagonal stripes on lit armour (FSR replay frames 16734
+# depth stays 24-bit: the tight cap left diagonal stripes on lit armour (replay frames 16734
 # draw 5585, 23460 draw 3814). The shader picks this looser cap from the atlas width it reads.
 STOCK_ATLAS_BIAS_LIMIT = 3.5e-5  # about 2 cm
 SCALED_ATLAS_MIN_WIDTH = 2500  # the proxy's atlases are 4096 texels wide or more

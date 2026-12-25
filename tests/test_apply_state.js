@@ -462,7 +462,7 @@ test("the working note asks to keep the game closed only for jobs that write to 
   const note = (...targets) => run({ status: okStatus(), jobRunning: true,
     jobs: targets.map((target) => ({ status: "running", target, label: "x" })) }).notes[0];
   for (const targets of [["apply"], ["stock"], ["auto_delta"], ["maus", "deploy"]]) assert.match(note(...targets), /Keep World of Tanks closed/);
-  for (const targets of [["verify"], ["cache-check"], ["fsr_replay"], ["storage:migrate"], ["setup:tools"], ["prepare_delta"], ["maus", "t34"]]) {
+  for (const targets of [["verify"], ["cache-check"], ["storage:migrate"], ["setup:tools"], ["prepare_delta"], ["maus", "t34"]]) {
     assert.equal(note(...targets), "You can keep using the app.", targets.join());
   }
 });

@@ -9,7 +9,7 @@
 - Wrecks (`PBS_tank_crash*` #515 `fd9597e734c15dae`, `bf57233d44d36595`) cast front faces: 0.5 cm cap stripes lit armour (frame 44399). `ZoomFrontCullCasterVS` front-culls them only zoomed; fill push fades 0→10 cm in 0.35 s (16 steps, 0 = stock, no pop). WARP tested; in-game open.
 - Receiver-bias cap: 0.5 cm (`8.5e-6`) with front-cull; 2 cm (`3.5e-5`) <2500 atlas texels (avoids 1× bands; never apply 0.5 cm to 1×).
 - Offsets: preset table `0x3B99310` (RVA `0x3B9A910`), split focus `0x2AC5B3B`, alt `0x2AC5DD2`, focus data `0x4639F30`, caster hook/cave `0x2AC8678`/`0x38389D0`. Validate manifest per patch; keep split weights aligned.
-- FSR replay copy is stock/hash-pinned (1×, no D32/front-cull). Cinema hooks `wg_color_grading.10` PS #10–#24 on 8/10-bit targets while `cinema_filter.bin` exists; UI draws after.
+- Cinema hooks `wg_color_grading.10` PS #10–#24 on 8/10-bit targets while `cinema_filter.bin` exists; UI draws after.
 - D3D11 proxy fast paths: 16-slot `ProxyContext` RS cache, 32-slot `ProxyDevice` PerView CB pointer cache, lock-free shadow DSV tag cache, 32 KB `StagingUpload` partial-write redirect.
 - CPU opt (`win64\version.dll` V18, built from V16 RC + garage/queue/scheduling fixes, shipped in 1.3.0; V16 RC replay lows 130.58/95.64 vs V13 129.19/95.12; V18 garage untested in game): forwards 17/17 System32 exports; skips hooks in `-safe` or non-manifest builds. Removed, don't add again: `CustomAllocator` (`ucrtbase` free mismatch), `RenderSyncOpt` (`fn_2a24880` pre-spin regressed 0.1% lows). Includes Render Command Thread boost (`_Cnd_broadcast`/`_Cnd_signal`), Wwise async preload (`0x3b45d90`/`0x25e03a0`), GFx `O(N)` playlist + AS3 `MarkPlayList` read-only guard (`0x17e9d70`/`0x19deaf0`), GFx spike pacer (CPU-012, ran in replays only), Py2.7 FIFO HUD/ribbon/message/postmortem/marker pacing, P-core Main/Render pin (no E-core background pinning), TBB 4 + 2048 spin, GC/AoI/TabView. CPU-013 markers: >12 ms frames 24 to 19, 13 to 10.
 
@@ -36,7 +36,6 @@
 | Slope bias 0.6/1.0 | No gain; hurt thin shadows. Keep 0.20. |
 | Map texture upscaling | Blackened rocks; removed. |
 | Front-face caster draw | Worse; keep targeted back-face rule. |
-| FSR as prod proxy | Stock copy; needs lab rebuild + new hashes. |
 | Tank/building parallax | No height maps; terrain relief unverified. |
 | `0x32cef20` query early abort | Early `S_FALSE` forces `0xffff` overdraw. `DONOTFLUSH` retries are safe (2 s loop). |
 

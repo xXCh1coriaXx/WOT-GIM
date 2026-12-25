@@ -29,7 +29,7 @@ import { showPage } from "./shell.js";
     list.innerHTML = items.length ? items.map((item) => `<li>
       <img class="insp-thumb" src="/api/inspector/picture?name=${encodeURIComponent(item.name)}" alt="" loading="lazy">
       <strong>${new Date(item.saved * 1000).toLocaleString()}</strong>
-      <span class="muted">${escapeHtml([item.replay, item.fsr ? "FSR 4.1" : "", item.mods === false ? "without mods" : "", formatBytes(item.bytes)].filter(Boolean).join(" · "))}</span>
+      <span class="muted">${escapeHtml([item.replay, item.mods === false ? "without mods" : "", formatBytes(item.bytes)].filter(Boolean).join(" · "))}</span>
       <div class="insp-frame-actions">
         <button type="button" class="btn btn-secondary btn-sm" data-frame="${escapeHtml(item.name)}">Show in folder</button>
       </div>

@@ -208,7 +208,7 @@ export function nextStepFor(code) {
 }
 
 // Targets that write to the game: an apply or rebuild has a "deploy" step once its plan arrives. Checks, setup,
-// storage moves, a prepared build and the FSR replay (which runs the game itself) have none.
+// storage moves and a prepared build have none.
 const GAME_WRITING_JOBS = /^(apply|auto_delta|deploy|stock)$/;
 
 export function isRealFailure(outcome) {

@@ -11,7 +11,6 @@ Subcommands:
     stock           Restore stock game files and remove WOT G.I.M packages
     setup-run       Execute one setup_assistant action (tools, directml, models, renderdoc)
     migrate         Migrate storage folders and update config.json
-    fsr-replay      Launch an FSR 4.1.2 lab replay session
 
 Stdout emits strict UTF-8 JSON-lines (`progress`, `log`, `result`, `error`); inner prints are
 captured as `log` events. Send `{"cmd":"cancel"}\\n` on stdin or SIGINT to cancel.
@@ -768,26 +767,6 @@ def _run_migrate(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_eve
     return 0
 
 
-def _run_fsr_replay(args: argparse.Namespace, emitter: _JsonLineEmitter) -> int:
-    from unified.replay_lab.fsr_replay import CLIENT as FSR_CLIENT, check_replay, run as run_fsr, status as fsr_status
-    from unified.unified_core import ensure_unified_config, mutation_lock
-    from unified.inspector.capture_api import capture_folder
-
-    cfg = ensure_unified_config(args.config)
-    game_dir = cfg.get("game_dir", "")
-    st = fsr_status(game_dir)
-    if st["reason"]:
-        raise ValueError(st["reason"])
-    if args.capture and not st.get("capture"):
-        raise ValueError(st.get("capture_reason") or "F10 frames aren't available in FSR replays.")
-    meta = check_replay(args.replay_path)
-    frames = str(capture_folder(cfg)) if args.capture else ""
-    with mutation_lock(str(FSR_CLIENT), str(FSR_CLIENT)):
-        res = run_fsr(game_dir, args.replay_path, args.mods, frames)
-    emitter.emit("result", ok=True, message=f"FSR replay finished: {meta['filename']}", data=res)
-    return 0
-
-
 def _run_cache_report(args: argparse.Namespace, emitter: _JsonLineEmitter) -> int:
     from textures.scripts import cache_report
     from unified.unified_core import ensure_unified_config
@@ -916,16 +895,6 @@ def _run_package_signatures(emitter: _JsonLineEmitter) -> int:
     game_dir = cfg.get("game_dir") or ""
     data = {"core": _core_config_signature(game_dir, cfg), "studio": camera_studio_signature(game_dir)}
     emitter.emit("result", ok=True, message="ok", data=data)
-    return 0
-
-
-def _run_fsr_status(args: argparse.Namespace, emitter: _JsonLineEmitter) -> int:
-    from unified.replay_lab import fsr_replay
-
-    game_dir = args.game_dir or ""
-    if not game_dir and os.path.isfile(args.config):
-        game_dir = load_config(args.config).get("game_dir") or ""
-    emitter.emit("result", ok=True, message="ok", data=fsr_replay.status(game_dir))
     return 0
 
 
@@ -1099,13 +1068,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_mig = sub.add_parser("migrate", help="Migrate storage folders")
     p_mig.add_argument("--paths-json", required=True)
 
-    p_fsr = sub.add_parser("fsr-replay", help="Run an FSR 4.1.2 lab replay")
-    p_fsr.add_argument("--replay-path", required=True)
-    p_fsr.add_argument("--mods", dest="mods", action="store_true", default=True)
-    p_fsr.add_argument("--no-mods", dest="mods", action="store_false")
-    p_fsr.add_argument("--capture", dest="capture", action="store_true", default=False)
-    p_fsr.add_argument("--no-capture", dest="capture", action="store_false")
-
     sub.add_parser("cache-report", help="Classify upscaled cache usage")
     sub.add_parser("storage-tanks", help="Inspect per-tank cache ownership")
     sub.add_parser("prune-cache", help="Prune unused upscaled cache files")
@@ -1122,9 +1084,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("engineering", help="Request a configured local extension")
     sub.add_parser("package-signatures", help="Expected package signatures (config JSON on stdin)")
-
-    p_fsr_st = sub.add_parser("fsr-status", help="Inspect FSR 4.1 replay lab status")
-    p_fsr_st.add_argument("--game-dir", default="")
     return parser
 
 
@@ -1166,16 +1125,11 @@ def main(argv: list[str] | None = None) -> int:
     sys.stderr = err_log  # type: ignore[assignment]
     try:
         cmd = args.command
-        if cmd in ("inspector-action", "inspector-picture", "fsr-status", "fsr-replay", "engineering") or (
+        if cmd in ("inspector-action", "inspector-picture", "engineering") or (
             cmd == "setup-run" and args.action == "renderdoc"
         ):
             if not app_paths.is_developer_mode(load_config(args.config)):
                 raise ValueError("Developer mode is off")
-        if cmd in ("fsr-status", "fsr-replay"):
-            workspace = _engineering({"op": "workspace"})
-            if not isinstance(workspace, str) or not Path(workspace).is_absolute():
-                raise ValueError("Engineering unavailable")
-            os.environ["WOT_GIM_WORKSPACE_ROOT"] = workspace
         if cmd == "engineering":
             emitter.emit("result", ok=True, message="ok", data=_engineering(json.load(sys.stdin)))
             rc = 0
@@ -1201,8 +1155,6 @@ def main(argv: list[str] | None = None) -> int:
             rc = _run_setup(args, emitter, cancel_event)
         elif cmd == "migrate":
             rc = _run_migrate(args, emitter, cancel_event)
-        elif cmd == "fsr-replay":
-            rc = _run_fsr_replay(args, emitter)
         elif cmd == "cache-report":
             rc = _run_cache_report(args, emitter)
         elif cmd == "storage-tanks":
@@ -1219,8 +1171,6 @@ def main(argv: list[str] | None = None) -> int:
             rc = _run_inspector_action(args, emitter)
         elif cmd == "package-signatures":
             rc = _run_package_signatures(emitter)
-        elif cmd == "fsr-status":
-            rc = _run_fsr_status(args, emitter)
         else:
             emitter.emit("error", message=f"Unknown command: {cmd}", code="validation_error", cancelled=False)
             rc = 1

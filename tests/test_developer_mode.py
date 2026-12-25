@@ -68,15 +68,13 @@ class DeveloperModeTests(unittest.TestCase):
         for path in ("/api/inspector", "/api/inspector/picture?name=sample.rdc"):
             self.assertEqual(host.request("GET", path)[0], 404)
         for path, body in [("/api/inspector", {"action": "launch_capture", "replay": "fixture.wotreplay"}),
-                           ("/api/replay-lab/fsr", {"capture": True, "replay_path": "fixture.wotreplay"}),
                            ("/api/setup/run", {"action": "renderdoc"})]:
             self.assertEqual(host.request("POST", path, body, auth=True)[0], 404)
         self.assertEqual(self.frame.read_bytes(), b"fixture")
         self.assertEqual(list(self.game.iterdir()), [])
 
     def test_stale_worker_flags_fail_before_dispatch(self):
-        for args in (["fsr-replay", "--capture", "--replay-path", "fixture.wotreplay"],
-                     ["inspector-action"], ["inspector-picture", "--name", self.frame.name], ["fsr-status"]):
+        for args in (["inspector-action"], ["inspector-picture", "--name", self.frame.name]):
             result = subprocess.run([sys.executable, "-B", "-m", "unified.worker", "--config", str(self.cfg), *args],
                                     input='{"action":"launch_capture"}', text=True, capture_output=True,
                                     env=os.environ | self.env, timeout=15)

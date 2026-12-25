@@ -33,13 +33,3 @@ The checks need Windows. Tests that need game files skip themselves when there i
 - Never commit game files, `.wotmod` packages, `config.json` or cached textures.
 
 The repository rules and code layout are in [AGENTS.md](AGENTS.md).
-
-## FSR 4.1 Replay Lab
-
-This part needs an external workspace that is not in this repository.
-
-Only with Developer mode and an authorized local Engineering connection to a workspace containing the lab, **Replays** reveals an **Open replays with FSR 4.1** switch (always off at startup; never used by normal play or shipped in installers).
-
-- Runs EU `2.4.2` replays inside the isolated `FSR41-Replay-C1` copy with AMD FSR 4.1.2 Native AA (`1440p`, TSSAA Maximum, AMD sharpening `0.15`, stock fallback on unverified maps).
-- Copies the replay and `mods\2.4.2.2` + `res_mods\2.4.2.2` (~1.7 GB) after hash/link verification and cleans up on exit.
-- Combine with **Save frames with F10** (requires `fsr41-lab/gate-c/build_capture.py`) to inspect FSR frames; logs restoration and RTSS overlay/FPS to `fsr_replay.log`.

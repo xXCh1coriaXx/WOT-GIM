@@ -159,7 +159,6 @@ pub struct ServerState {
     pub compute_cache: Mutex<Option<Value>>,
     pub compute_probe_lock: Mutex<()>,
     pub setup_runtime_cache: Mutex<Option<(String, Instant, bool)>>,
-    pub fsr_status_cache: Mutex<Option<(String, Instant, Value)>>,
     pub active_conns: Arc<AtomicUsize>,
 }
 
@@ -224,7 +223,6 @@ impl LoopbackServer {
             compute_cache: Mutex::new(None),
             compute_probe_lock: Mutex::new(()),
             setup_runtime_cache: Mutex::new(None),
-            fsr_status_cache: Mutex::new(None),
             active_conns: Arc::new(AtomicUsize::new(0)),
         });
 
@@ -1587,12 +1585,6 @@ fn handle_get(
             } else {
                 Path::new(game_dir).join("replays").to_string_lossy().to_string()
             };
-            let rescan = q("rescan") == "1";
-            let fsr_replay = if let Some(Value::String(root)) = engineering(state, &json!({"op":"workspace"})) {
-                probe_fsr_replay_status_cached(state, game_dir, &root, rescan)
-            } else {
-                json!({"installed":false,"available":false})
-            };
             send_json(
                 stream,
                 200,
@@ -1604,7 +1596,6 @@ fn handle_get(
                     "total": listed.total,
                     "client_version": if info.valid { info.version } else { String::new() },
                     "wot_running": is_wot_running(),
-                    "fsr_replay": fsr_replay,
                 }),
                 gzip,
                 close,
@@ -2201,12 +2192,11 @@ fn handle_mutating(
             } else {
                 if let Some(ui) = cfg["ui"].as_object_mut() {
                     ui.remove("developer_mode");
-                    for key in ["capture", "replayF10", "replayFsr", "replay_f10", "f10_capture", "fsr_replay"] {
+                    for key in ["capture", "replayF10", "replay_f10", "f10_capture"] {
                         ui.remove(key);
                     }
                 }
                 wotgim_core::paths::clear_developer_gui_state();
-                *state.fsr_status_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
             }
             if let Err(e) = save_config_atomic(&state.config_path, &cfg) {
                 return send_json(stream, 400, &json!({"error":e}), false, close);
@@ -2262,7 +2252,6 @@ fn handle_mutating(
             drop_stale_compute_probe(state, &disk, &saved);
             if saved["ui"]["developer_mode"] != true && payload["patch"]["ui"].get("developer_mode").is_some() {
                 wotgim_core::paths::clear_developer_gui_state();
-                *state.fsr_status_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
             }
             send_json(
                 stream,
@@ -2878,48 +2867,6 @@ fn handle_mutating(
             }
         }
 
-        ("POST", "/api/replay-lab/fsr") => {
-            let replay_path = payload.get("replay_path").and_then(|v| v.as_str()).unwrap_or("").trim();
-            if replay_path.is_empty() {
-                return send_json(stream, 400, &json!({"error": "replay_path is required"}), false, close);
-            }
-            let mods = match payload.get("mods") {
-                None => true,
-                Some(v) => match v.as_bool() {
-                    Some(b) => b,
-                    None => return send_json(stream, 400, &json!({"error": "mods and capture must be true or false"}), false, close),
-                },
-            };
-            let capture = match payload.get("capture") {
-                None => false,
-                Some(v) => match v.as_bool() {
-                    Some(b) => b,
-                    None => return send_json(stream, 400, &json!({"error": "mods and capture must be true or false"}), false, close),
-                },
-            };
-            if engineering(state, &json!({"op":"status"})).is_none() {
-                return send_json(stream, 404, &json!({"error":"Unavailable"}), false, close);
-            }
-            let args = vec![
-                "fsr-replay".to_string(),
-                "--replay-path".to_string(),
-                replay_path.to_string(),
-                if mods { "--mods" } else { "--no-mods" }.to_string(),
-                if capture { "--capture" } else { "--no-capture" }.to_string(),
-            ];
-            if state.job_mgr.start_worker_job(
-                "FSR 4.1 replay".to_string(),
-                Some("fsr_replay".to_string()),
-                state.config_path.clone(),
-                args,
-            ) {
-                *state.fsr_status_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                send_json(stream, 202, &json!({"ok": true, "started": "fsr_replay"}), false, close)
-            } else {
-                send_json(stream, 409, &json!({"error": "Another job is already running"}), false, close)
-            }
-        }
-
         ("POST", "/api/maintenance/clean-stale-versions") => {
             let cfg = match load_canonical_config(&state.config_path) {
                 Ok(c) => c,
@@ -3092,42 +3039,6 @@ fn capture_folder_for_state(state: &ServerState) -> PathBuf {
     base.join("frame_captures")
 }
 
-fn probe_fsr_replay_status_cached(state: &ServerState, game_dir: &str, root: &str, rescan: bool) -> Value {
-    const FSR_STATUS_TTL: Duration = Duration::from_secs(60);
-    let key = format!("{}|{}", root, normcase(game_dir));
-    if !rescan {
-        let g = state.fsr_status_cache.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((ref ck, at, ref val)) = *g {
-            if ck == &key && at.elapsed() < FSR_STATUS_TTL {
-                return val.clone();
-            }
-        }
-    }
-    let val = probe_fsr_replay_status(&state.app_root, &state.config_path, game_dir, Path::new(root));
-    *state.fsr_status_cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, Instant::now(), val.clone()));
-    val
-}
-
-fn fsr_lab_missing(root: &Path) -> Option<String> {
-    let found = root.join("fsr41-lab").is_dir() && root.join("FSR41-Replay-C1").is_dir();
-    (!found).then(|| {
-        format!(
-            "FSR 4.1 replays need the fsr41-lab and FSR41-Replay-C1 folders, which aren't in {}. Set WOT_GIM_WORKSPACE_ROOT if they're elsewhere.",
-            root.display()
-        )
-    })
-}
-
-fn probe_fsr_replay_status(app_root: &Path, config_path: &Path, game_dir: &str, root: &Path) -> Value {
-    if let Some(reason) = fsr_lab_missing(root) {
-        return json!({"installed": false, "available": false, "reason": reason});
-    }
-    match run_worker_sync(app_root, config_path, &["fsr-status", "--game-dir", game_dir]) {
-        Ok(res) => res.get("data").cloned().unwrap_or_else(|| json!({"available": false, "reason": "FSR replay lab unavailable"})),
-        Err(_) => json!({"available": false, "reason": "FSR replay lab unavailable"}),
-    }
-}
-
 fn inspector_status_native(state: &ServerState) -> Value {
     let cfg = load_canonical_config(&state.config_path).unwrap_or_else(|_| json!({}));
     let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
@@ -3173,7 +3084,6 @@ fn inspector_status_native(state: &ServerState) -> Value {
                     "saved": saved,
                     "replay": about.get("replay").and_then(|v| v.as_str()).unwrap_or(""),
                     "mods": about.get("mods").cloned().unwrap_or(Value::Null),
-                    "fsr": about.get("fsr").and_then(|v| v.as_bool()).unwrap_or(false),
                 }),
             ));
         }
@@ -3381,16 +3291,6 @@ mod tests {
         assert!(!unrequested);
         assert!(!game_closed_override(true, env!("CARGO_MANIFEST_DIR")));
         assert!(!game_closed_override(true, ""));
-    }
-
-    #[test]
-    fn fsr_lab_is_reported_missing_with_its_folder() {
-        let root = std::env::temp_dir().join(format!("wotgim-fsr-{}", std::process::id()));
-        fs::create_dir_all(root.join("fsr41-lab")).unwrap();
-        assert!(fsr_lab_missing(&root).unwrap().contains(&root.display().to_string()));
-        fs::create_dir_all(root.join("FSR41-Replay-C1")).unwrap();
-        assert_eq!(fsr_lab_missing(&root), None);
-        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -3633,16 +3533,7 @@ mod tests {
             assert!(diag["compute"].get(key).is_some(), "missing compute.{key}");
         }
 
-        // 10. POST /api/replay-lab/fsr returns 400 when replay_path is empty
-        let fsr_resp = http_roundtrip(
-            port,
-            &format!(
-                "POST /api/replay-lab/fsr HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Session-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
-            ),
-        );
-        assert!(fsr_resp.starts_with("HTTP/1.1 400"), "expected 400 for empty replay_path, got: {fsr_resp}");
-
-        // 11. Maintenance clean-stale-versions returns 200 with removed list
+        // 10. Maintenance clean-stale-versions returns 200 with removed list
         let stale_resp = http_roundtrip(
             port,
             &format!(

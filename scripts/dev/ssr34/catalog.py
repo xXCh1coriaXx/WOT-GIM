@@ -38,7 +38,7 @@ def inspect(path):
     elif (
         path.stem == "fixture_capture" and path.parent.parent.name == "amd-capture-test"
     ):
-        status = "FSR lab fixture"
+        status = "Lab replay fixture"
     elif path.stem.startswith("live-oaks-planar_"):
         status = "v3.1 live-planar trial"
     elif index.exists() and data["textures"][str(data["screen"])]["width"] == 64:

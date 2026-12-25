@@ -1,4 +1,4 @@
-"""Read-only look at RivaTuner Statistics Server during an FSR replay.
+"""Read-only look at RivaTuner Statistics Server during a lab replay.
 
 RTSS lists every process whose rendering it hooked in its shared memory (RTSSSharedMemoryV2), with the
 graphics API and frame counters (SDK: Include/RTSSSharedMemory.h). Its hook DLL is loaded into almost every

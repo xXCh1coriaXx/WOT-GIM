@@ -530,7 +530,6 @@ export function connectSSE() {
     if (lastActionInfo?.action) return lastActionInfo;
     if ((jobs || []).some((j) => j.target?.startsWith("setup:"))) return { action: "setup" };
     if ((jobs || []).some((j) => j.label === "Removing everything")) return { action: "stock" };
-    if ((jobs || []).some((j) => /^FSR 4\.1 replay/.test(j.label || ""))) return { action: "fsr" };
     return null;
   }
 
@@ -758,7 +757,6 @@ function actionInfoFor(url, body) {
       ...(body?.mark != null ? { mark: Boolean(body.mark) } : {}),
     };
   }
-  if (url === "/api/replay-lab/fsr") return { action: "fsr" };
   if (url === "/api/actions/verify") return { action: "verify" };
   return null;
 }
