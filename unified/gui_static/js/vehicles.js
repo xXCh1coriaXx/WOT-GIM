@@ -535,6 +535,10 @@ import { openTextureComparison } from "../comparison.js";
   export function invalidateVehicleTextures(key) {
     const cached = state.vehicleTextures[key];
     if (cached) Object.assign(cached, { loaded: false, loading: false });
+    if (activeTexLoad?.key !== key) return;
+    // The reply on its way describes the textures before the change: ignore it.
+    if (activeTexLoad.request === vehicleTexRequest) vehicleTexRequest++;
+    activeTexLoad = null;
   }
 
   export async function loadActiveVehicleTextures(tankKey = state.activeVehicle, { force = false } = {}) {

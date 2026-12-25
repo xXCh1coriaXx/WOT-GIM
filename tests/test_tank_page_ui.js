@@ -109,6 +109,19 @@ test("Tank page: reloading textures after a change keeps the 3D style list on sc
   assert.deepEqual([after.loaded, after.loading, [...after.skinDirs]], [false, false, ["s1"]]);
 });
 
+test("Tank page: a reply requested before a change does not count as up to date", async () => {
+  const { ui } = loadTankPage();
+  const pending = [];
+  ui.setApi(() => new Promise((resolve) => pending.push(resolve)));
+  ui.state.activeVehicle = "t1";
+  const old = ui.loadActiveVehicleTextures("t1");
+  ui.invalidateVehicleTextures("t1");
+  pending[0]({ textures: [] });
+  await old;
+  const after = ui.getVehicleState("t1");
+  assert.deepEqual([after.loaded, after.loading], [false, false]);
+});
+
 test("Footer: a failed job stays named after later refreshes", () => {
   const { ui, get } = loadTankPage();
   ui.state.lastOutcome = { ok: false, message: "No space left" };
