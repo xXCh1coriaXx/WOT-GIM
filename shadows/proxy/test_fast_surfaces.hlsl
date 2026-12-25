@@ -16,3 +16,10 @@ void vs_wall(uint id : SV_VertexID, out float4 pos : SV_Position, out float4 v1 
     v1 = At(0, c); v2 = s[1]; v3 = s[2]; v4 = At(3, c).xyz; v5 = At(4, c).xyz; v6 = At(5, c).xyz; v7 = s[6];
     v8 = float4(At(7, c).xy, 1, s[7].w - 0.5);
 }
+
+// The fade stays between 0 and 1.
+void vs_leaves(uint id : SV_VertexID, out float4 pos : SV_Position, out float4 v1 : TEXCOORD0) {
+    float2 c = Corner(id);
+    pos = float4(c * float2(2, -2) + float2(-1, 1), 0, 1);
+    v1 = float4(At(0, c).xy, saturate(At(1, c).z * 0.7 - 0.2), 0);
+}

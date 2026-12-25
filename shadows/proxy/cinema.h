@@ -48,6 +48,7 @@ public:
 
     ID3D11RenderTargetView* BeforeGrading(ID3D11Device* device, ID3D11DeviceContext* ctx);
     void AfterGrading(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* original);
+    bool Active() const { return m_active && !m_failed; }
     void Release();
 
 private:

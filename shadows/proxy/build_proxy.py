@@ -263,6 +263,7 @@ SHADERS = {
     "fast_surfaces": (
         ("kFastGround", "fast_ground.hlsl", "main", "ps_5_0", ()),
         ("kFastWall", "fast_wall.hlsl", "main", "ps_5_0", ()),
+        ("kFastLeaves", "fast_leaves.hlsl", "main", "ps_5_0", ()),
     ),
     "foliage_cull": (
         ("kFoliageGsPrepass", "foliage_cull.hlsl", "gs_prepass", "gs_5_0", ()),
@@ -453,7 +454,9 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         PROXY_DIR / "ssr_v34.cpp",
         PROXY_DIR / "water_surface.cpp",
         PROXY_DIR / "foliage_cull.cpp",
+        PROXY_DIR / "pass_checks.cpp",
         PROXY_DIR / "empty_pass.cpp",
+        PROXY_DIR / "grading_copy.cpp",
         PROXY_DIR / "fast_surfaces.cpp",
         PROXY_DIR / "scenery_detail.cpp",
         PROXY_DIR / "exports_fwd.S",
@@ -748,14 +751,15 @@ def run_water_surface_test(out_dll: Path, out_test: Path, client: Path) -> None:
                 raise RuntimeError(f"{len(replaced)} of {len(stock)} water surface shaders replaced\n{log}")
 
 
-# The passes of empty_pass.cpp, in the order test_proxy.cpp numbers them: (effect, stage, hash).
+# The passes of empty_pass.cpp and grading_copy.cpp, in the order test_proxy.cpp numbers them: (effect, stage, hash).
 EMPTY_PASSES = (
     ("auxiliary/bilateral_blur", 147, "20c989c799d41519"), ("auxiliary/bilateral_blur", 447, "f1c71748126e6438"),
     ("environment/lens_flare", 11, "53dd2d4fb8df4aae"), ("environment/lens_flare", 4, "b21b7159026740d2"),
     ("anti_aliasing/taa", 5, "3b24bef5048689de"), ("environment/lens_flare", 12, "c9a3cf50008e04cf"),
     ("gameface/convert_to_straight_alpha", 1, "1d1a61fea5675f7d"), ("edgeDetect/transfer", 11, "47783ffc4c75d6b7"),
     ("speedtree/semitransparent", 1, "8205841150ff8fc0"), ("edgeDetect/transfer", 21, "b5308a060ce08689"),
-    ("gameface/blend_mode", 4, "e4594b50d39de5ea"),
+    ("gameface/blend_mode", 4, "e4594b50d39de5ea"), ("hdr/combined_hdr_resolve", 408, "160a45484c8909e1"),
+    ("hdr/combined_hdr_resolve", 416, "443d6f6ac4c580bb"), ("post_processing/wg_color_grading", 10, "a08e2541a2268f79"),
 )
 EMPTY_PASS_SEEDS = 12
 
@@ -787,7 +791,7 @@ def run_empty_pass_test(out_dll: Path, out_test: Path, client: Path) -> None:
                     env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
             log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
             return (tmp / "result.txt").read_text(encoding="ascii").splitlines(), set(
-                re.findall(r"Empty pass (\w{16}): first skip", log))
+                re.findall(r"(\w{16}|Grading copy): first skip", log))
 
     print("--- Running WARP test: empty passes ---")
     seeds = range(1, EMPTY_PASS_SEEDS + 1)
@@ -804,24 +808,35 @@ def run_empty_pass_test(out_dll: Path, out_test: Path, client: Path) -> None:
             if stock != ours:
                 bad = [i - 1 for i, (a, b) in enumerate(zip(stock.split(), ours.split(), strict=True)) if a != b]
                 raise RuntimeError(f"Empty passes changed the picture: seed {seed}, frame {stock.split()[0]}, textures {bad}")
-    # The bright parts are never skipped, only counted; the outline mark is always drawn.
-    missing = {h for _, _, h in EMPTY_PASSES} - skipped - {"c9a3cf50008e04cf", "47783ffc4c75d6b7"}
+    # The bright parts are never skipped, only counted; the last four are always drawn.
+    drawn = {"c9a3cf50008e04cf", "47783ffc4c75d6b7", "160a45484c8909e1", "443d6f6ac4c580bb", "a08e2541a2268f79"}
+    missing = {h for _, _, h in EMPTY_PASSES} - drawn | {"Grading copy"}
+    missing -= skipped
     if missing:
         raise RuntimeError(f"The empty pass test never skipped {sorted(missing)}")
 
 
+# Game effect, pixel shader, test vertex shader, allowed difference in 8-bit steps. Same order as in CheckFastSurfaces.
+FAST_SURFACES = (
+    ("terrain/terrain2_5_adaptive_mesh", 6, "vs_ground", 1),
+    ("std_effects/PBS_tiled_atlas_global", 2, "vs_wall", 0),
+    ("speedtree/wg_spt_leaves", 5, "vs_leaves", 0),
+    ("speedtree/wg_spt_facingleaves", 5, "vs_leaves", 0),
+)
+
+
 def run_fast_surfaces_test(out_dll: Path, out_test: Path, client: Path) -> None:
-    """The replaced wall shader must match the game's exactly, the ground shader within one 8-bit step."""
+    """The replaced ground, wall and leaf shaders must draw what the game's draw (FAST_SURFACES)."""
     from shadows.effect import extract_stages  # noqa: PLC0415
 
     shaders = []
     with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg:
-        for effect, stage in (("terrain/terrain2_5_adaptive_mesh", 6), ("std_effects/PBS_tiled_atlas_global", 2)):
+        for effect, stage, _, _ in FAST_SURFACES:
             with ZipFile(BytesIO(pkg.read(f"shaders/{effect}.10.dx11.fxo"))) as fxo:
                 shaders.append(extract_stages(fxo.read("effect"))[stage])
     source = (PROXY_DIR / "test_fast_surfaces.hlsl").read_bytes()
-    shaders += [compile_hlsl(source, entry, "vs_5_0", "test_fast_surfaces.hlsl") for entry in ("vs_ground", "vs_wall")]
-    print("--- Running WARP test: fast ground and wall shaders ---")
+    shaders += [compile_hlsl(source, entry, "vs_5_0", "test_fast_surfaces.hlsl") for _, _, entry, _ in FAST_SURFACES]
+    print("--- Running WARP test: fast ground, wall and leaf shaders ---")
     results = []
     for enabled in (0, 1):
         with TemporaryDirectory(prefix="eu_shadow_proxy_surfaces_") as tmp_dir:
@@ -835,7 +850,7 @@ def run_fast_surfaces_test(out_dll: Path, out_test: Path, client: Path) -> None:
             run_cmd([str(tmp / "test_proxy.exe"), "--check-fast-surfaces", str(tmp)],
                     env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
             replaced = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii").count("shader in use")
-            if replaced != 2 * enabled:
+            if replaced != len(FAST_SURFACES) * enabled:
                 raise RuntimeError(f"LosslessGpuOpt={enabled} replaced {replaced} surface shaders")
             results.append((tmp / "result.bin").read_bytes())
     stock, ours = results
@@ -845,10 +860,12 @@ def run_fast_surfaces_test(out_dll: Path, out_test: Path, client: Path) -> None:
         if a == b:
             continue
         draw, target = divmod(start // image, 4)
-        limit = 0 if draw % 2 or target == 3 else 1
+        effect, stage, _, limit = FAST_SURFACES[draw % len(FAST_SURFACES)]
+        if target == 3:
+            limit = 0
         worst = max(abs(x - y) for x, y in zip(a, b, strict=True))
         if worst > limit:
-            raise RuntimeError(f"Fast {'wall' if draw % 2 else 'ground'} shader: draw {draw}, target {target} differs by {worst}")
+            raise RuntimeError(f"Fast {effect} #{stage}: draw {draw}, target {target} differs by {worst}")
 
 
 def run_foliage_cull_test(out_dll: Path, out_test: Path, client: Path) -> None:

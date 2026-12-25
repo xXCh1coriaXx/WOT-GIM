@@ -12,6 +12,7 @@
 #include "cinema.h"
 #include "config.h"
 #include "empty_pass.h"
+#include "grading_copy.h"
 #include "fast_taa.h"
 #include "ssr_v34.h"
 #include "foliage_cull.h"
@@ -183,6 +184,17 @@ public:
     }
     // Before GPU work that is not a TAA pass (constant-buffer maps are fine: the game makes some between #9 and #1).
     void FlushTaa(ID3D11DeviceContext* ctx) { m_fastTaa.Flush(ctx); }
+    // Before GPU work that is not a draw.
+    void FlushPasses(ID3D11DeviceContext* ctx) {
+        m_fastTaa.Flush(ctx);
+        m_gradingCopy.Flush(ctx);
+    }
+    grading_copy::Pass& GradingCopy() { return m_gradingCopy; }
+    // The game has a way past this proxy: it can use textures unseen.
+    void StopLeavingOut() {
+        m_emptyPasses.Disable();
+        m_gradingCopy.Disable();
+    }
     empty_pass::Skipper& EmptyPasses() { return m_emptyPasses; }
     bool BeforeTaaDraw(ID3D11DeviceContext* ctx, fast_taa::Stage stage) { return m_fastTaa.BeforeDraw(m_real, ctx, stage); }
     void AfterTaaDraw(ID3D11DeviceContext* ctx, fast_taa::Stage stage) { m_fastTaa.AfterDraw(ctx, stage); }
@@ -346,6 +358,7 @@ public:
         return false;
     }
     ID3D11RenderTargetView* BeforeGrading(ID3D11DeviceContext* ctx) { return m_cinema.BeforeGrading(m_real, ctx); }
+    bool CinemaActive() const { return m_cinema.Active(); }
     void AfterGrading(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* original) { m_cinema.AfterGrading(ctx, original); }
 
     // IUnknown (3 methods)
@@ -610,6 +623,7 @@ private:
     cinema::Filter m_cinema;
     fast_taa::Pass m_fastTaa;
     empty_pass::Skipper m_emptyPasses;
+    grading_copy::Pass m_gradingCopy;
     ssr_v34::Pass m_ssrV34;
 };
 
@@ -962,13 +976,16 @@ void WrapD3D11Device(ID3D11Device** ppDevice, ID3D11DeviceContext** ppImmediateC
 
 void LogSlowMaps();
 
-// Every draw of the game goes through here, so the empty pass skipper sees what is drawn where.
+// Every draw of the game goes through here, so the classes that leave work out see what is drawn where.
 template <class DrawFn> void ProxyContext::DrawUnlessEmpty(DrawFn draw) {
     if (!m_isImmediate) {
         draw();
         return;
     }
     empty_pass::Skipper& skipper = m_device->EmptyPasses();
+    grading_copy::Pass& gradingCopy = m_device->GradingCopy();
+    gradingCopy.BeforeDraw(m_real, m_device->CinemaActive());
     if (skipper.Before(m_real)) draw();
     skipper.After(m_real);
+    gradingCopy.AfterDraw(m_real);
 }

@@ -110,6 +110,7 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreatePixelShader(
     if (GetProxyConfig().losslessGpuOpt) {
         if (fast_surfaces::Replace(m_real, hash, ppPixelShader)) return hr;
         m_emptyPasses.RegisterShader(m_real, hash, *ppPixelShader);
+        m_gradingCopy.RegisterShader(hash, *ppPixelShader);
     }
     const fast_taa::Stage taa = fast_taa::IdentifyShader(pShaderBytecode, BytecodeLength);
     if (taa != fast_taa::Stage::None) {
@@ -173,6 +174,7 @@ void STDMETHODCALLTYPE ProxyContext::PSSetShader(
     ID3D11PixelShader* pPixelShader, ID3D11ClassInstance* const* ppClassInstances, UINT NumClassInstances) {
     m_real->PSSetShader(pPixelShader, ppClassInstances, NumClassInstances);
     if (m_isImmediate) m_device->EmptyPasses().BindShader(pPixelShader);
+    if (m_isImmediate) m_device->GradingCopy().BindShader(pPixelShader);
     m_gradingBound = m_isImmediate && pPixelShader && m_device->IsGradingPS(pPixelShader);
     const bool pyramid = m_isImmediate && m_device->IsDepthPyramidPS(pPixelShader);
     // Mip 0 is complete when the mip builder first runs: read it once per run of pyramid draws.
@@ -195,6 +197,7 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
         FlushOwnTankSSS();  // the dynamic-shadow run ended on this target
     }
     if (m_taaStage != fast_taa::Stage::None) {
+        m_device->GradingCopy().Flush(m_real);
         if (!m_device->BeforeTaaDraw(m_real, m_taaStage)) {
             DrawUnlessEmpty([&] { m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation); });
         } else {
@@ -205,6 +208,7 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
     }
     if (m_isImmediate) m_device->FlushTaa(m_real);
     if (m_ssrStage != ssr_v34::Stage::None) {
+        m_device->GradingCopy().Flush(m_real);
         if (!m_device->BeforeSsrDraw(m_real, m_ssrStage)) {
             DrawUnlessEmpty([&] { m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation); });
         } else {
@@ -241,6 +245,7 @@ void STDMETHODCALLTYPE ProxyContext::Draw(UINT VertexCount, UINT StartVertexLoca
         FlushOwnTankSSS();  // the dynamic-shadow run ended on this target
     }
     if (m_taaStage != fast_taa::Stage::None) {
+        m_device->GradingCopy().Flush(m_real);
         if (!m_device->BeforeTaaDraw(m_real, m_taaStage)) {
             DrawUnlessEmpty([&] { m_real->Draw(VertexCount, StartVertexLocation); });
         } else {
@@ -251,6 +256,7 @@ void STDMETHODCALLTYPE ProxyContext::Draw(UINT VertexCount, UINT StartVertexLoca
     }
     if (m_isImmediate) m_device->FlushTaa(m_real);
     if (m_ssrStage != ssr_v34::Stage::None) {
+        m_device->GradingCopy().Flush(m_real);
         if (!m_device->BeforeSsrDraw(m_real, m_ssrStage)) {
             DrawUnlessEmpty([&] { m_real->Draw(VertexCount, StartVertexLocation); });
         } else {

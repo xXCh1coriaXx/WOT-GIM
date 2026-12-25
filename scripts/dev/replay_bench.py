@@ -262,20 +262,16 @@ def install(args, folder):
     PREFS.write_bytes(edit_prefs(prefs, {"waitVSync": "false"} | dict(p.split("=", 1) for p in args.pref)).encode())
 
 
-def battle_start(log, offset, launched):
-    # The game cuts old lines off a large log, so an older battle can turn up behind the offset.
+def battle_start(log, launched):
     if not log.exists():
         return None
-    with log.open("rb") as stream:
-        stream.seek(offset if log.stat().st_size >= offset else 0)
-        text = stream.read().decode("utf-8", errors="replace")
+    text = log.read_bytes().decode("utf-8", errors="replace")
     times = (datetime.fromisoformat(found[1]) for found in BATTLE_START.finditer(text))
     return next((time for time in times if time >= launched), None)
 
 
 def play(args, run_dir):
     log = args.game / "game.log"
-    offset = log.stat().st_size if log.exists() else 0
     for name in RUN_FILES:
         (args.game / "win64" / name).unlink(missing_ok=True)
     launch_time = datetime.now()
@@ -290,7 +286,7 @@ def play(args, run_dir):
             if proc.poll() is not None:
                 raise SystemExit(f"the game exited early with code {proc.returncode}")
             if start is None:
-                logged = battle_start(log, offset, launch_time)
+                logged = battle_start(log, launch_time)
                 if logged is None:
                     if time.monotonic() - launched > args.load_timeout:
                         raise SystemExit("the battle did not load in time")

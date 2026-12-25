@@ -236,7 +236,7 @@ HRESULT STDMETHODCALLTYPE ProxyContext::QueryInterface(REFIID riid, void** ppvOb
         return S_OK;
     }
     // Writes through the real context go unseen.
-    if (LogExtendedIfaceRequest(riid)) m_device->EmptyPasses().Disable();
+    if (LogExtendedIfaceRequest(riid)) m_device->StopLeavingOut();
     return m_real->QueryInterface(riid, ppvObject);
 }
 
@@ -633,13 +633,13 @@ void STDMETHODCALLTYPE ProxyContext::DrawInstancedIndirect(
 
 void STDMETHODCALLTYPE ProxyContext::Dispatch(
     UINT ThreadGroupCountX, UINT ThreadGroupCountY, UINT ThreadGroupCountZ) {
-    if (m_isImmediate) m_device->FlushTaa(m_real);
+    if (m_isImmediate) m_device->FlushPasses(m_real);
     m_real->Dispatch(ThreadGroupCountX, ThreadGroupCountY, ThreadGroupCountZ);
 }
 
 void STDMETHODCALLTYPE ProxyContext::DispatchIndirect(
     ID3D11Buffer* pBufferForArgs, UINT AlignedByteOffsetForArgs) {
-    if (m_isImmediate) m_device->FlushTaa(m_real);
+    if (m_isImmediate) m_device->FlushPasses(m_real);
     m_real->DispatchIndirect(pBufferForArgs, AlignedByteOffsetForArgs);
 }
 
@@ -716,6 +716,13 @@ void STDMETHODCALLTYPE ProxyContext::CopySubresourceRegion(
     if (m_isImmediate) m_device->FlushTaa(m_real);
     if (m_isImmediate) m_device->EmptyPasses().Written(pDstResource);
     m_upload.invalidate(pDstResource);
+    if (m_isImmediate) {
+        if (DstSubresource || DstX || DstY || DstZ || SrcSubresource) {
+            m_device->GradingCopy().Flush(m_real);
+        } else if (m_device->GradingCopy().SkipCopy(m_real, pDstResource, pSrcResource, pSrcBox)) {
+            return;
+        }
+    }
     m_real->CopySubresourceRegion(
         pDstResource, DstSubresource, DstX, DstY, DstZ, pSrcResource, SrcSubresource, pSrcBox);
 }
@@ -724,6 +731,7 @@ void STDMETHODCALLTYPE ProxyContext::CopyResource(ID3D11Resource* pDstResource, 
     if (m_isImmediate) m_device->FlushTaa(m_real);
     if (m_isImmediate) m_device->EmptyPasses().Written(pDstResource);
     m_upload.invalidate(pDstResource);
+    if (m_isImmediate && m_device->GradingCopy().SkipCopy(m_real, pDstResource, pSrcResource, nullptr)) return;
     m_real->CopyResource(pDstResource, pSrcResource);
 }
 
@@ -731,6 +739,7 @@ void STDMETHODCALLTYPE ProxyContext::UpdateSubresource(
     ID3D11Resource* pDstResource, UINT DstSubresource, const D3D11_BOX* pDstBox,
     const void* pSrcData, UINT SrcRowPitch, UINT SrcDepthPitch) {
     if (m_isImmediate) m_device->EmptyPasses().Written(pDstResource);
+    if (m_isImmediate) m_device->GradingCopy().BeforeUpdate(m_real, pDstResource);
     m_upload.invalidate(pDstResource);
     if (!g_binaryPatchAActive && m_inShadowPass && DstSubresource == 0 && !pDstBox && pSrcData &&
         IsPerViewConstantBuffer(pDstResource)) {
@@ -752,6 +761,7 @@ void STDMETHODCALLTYPE ProxyContext::CopyStructureCount(
 void STDMETHODCALLTYPE ProxyContext::ClearRenderTargetView(
     ID3D11RenderTargetView* pRenderTargetView, const FLOAT ColorRGBA[4]) {
     if (m_isImmediate) m_device->FlushTaa(m_real);
+    if (m_isImmediate) m_device->GradingCopy().BeforeClear(m_real, pRenderTargetView);
     m_real->ClearRenderTargetView(pRenderTargetView, ColorRGBA);
     if (m_isImmediate) m_device->EmptyPasses().Cleared(m_real, pRenderTargetView, ColorRGBA);
 }
@@ -772,7 +782,7 @@ void STDMETHODCALLTYPE ProxyContext::ClearDepthStencilView(
 }
 
 void STDMETHODCALLTYPE ProxyContext::GenerateMips(ID3D11ShaderResourceView* pShaderResourceView) {
-    if (m_isImmediate) m_device->FlushTaa(m_real);
+    if (m_isImmediate) m_device->FlushPasses(m_real);
     m_real->GenerateMips(pShaderResourceView);
 }
 
@@ -787,20 +797,21 @@ FLOAT STDMETHODCALLTYPE ProxyContext::GetResourceMinLOD(ID3D11Resource* pResourc
 void STDMETHODCALLTYPE ProxyContext::ResolveSubresource(
     ID3D11Resource* pDstResource, UINT DstSubresource,
     ID3D11Resource* pSrcResource, UINT SrcSubresource, DXGI_FORMAT Format) {
-    if (m_isImmediate) m_device->FlushTaa(m_real);
+    if (m_isImmediate) m_device->FlushPasses(m_real);
     if (m_isImmediate) m_device->EmptyPasses().Written(pDstResource);
     m_real->ResolveSubresource(pDstResource, DstSubresource, pSrcResource, SrcSubresource, Format);
 }
 
 void STDMETHODCALLTYPE ProxyContext::ExecuteCommandList(
     ID3D11CommandList* pCommandList, WINBOOL RestoreContextState) {
-    if (m_isImmediate) m_device->FlushTaa(m_real);
+    if (m_isImmediate) m_device->FlushPasses(m_real);
     if (m_isImmediate) m_device->EmptyPasses().DropAll(m_real);
     m_upload.invalidate();
     FlushOwnTankSSS();
     m_real->ExecuteCommandList(pCommandList, RestoreContextState);
     if (!RestoreContextState) {
         if (m_isImmediate) m_device->EmptyPasses().EndFrame(m_real);
+        if (m_isImmediate) m_device->GradingCopy().BindShader(nullptr);
         ResetTrackedState();
     }
 }
@@ -1097,13 +1108,14 @@ void STDMETHODCALLTYPE ProxyContext::CSGetConstantBuffers(
 }
 
 void STDMETHODCALLTYPE ProxyContext::ClearState() {
-    if (m_isImmediate) m_device->FlushTaa(m_real);
+    if (m_isImmediate) m_device->FlushPasses(m_real);
     FlushOwnTankSSS();
     ResetTrackedState();
     if (m_isImmediate && m_device) {
         m_device->ReleaseBorrowedTargets();
     }
     if (m_isImmediate) m_device->EmptyPasses().EndFrame(m_real);
+    if (m_isImmediate) m_device->GradingCopy().BindShader(nullptr);
     m_real->ClearState();
 }
 

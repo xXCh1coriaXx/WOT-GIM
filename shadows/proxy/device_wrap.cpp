@@ -184,6 +184,7 @@ ProxyDevice::~ProxyDevice() {
     }
     m_gradingPsCount = 0;
     m_emptyPasses.Release();
+    m_gradingCopy.Release();
     m_fastTaa.Release();
     for (LONG i = 0; i < m_taaPsCount; ++i) {
         m_taaPs[i]->Release();
@@ -266,7 +267,7 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::QueryInterface(REFIID riid, void** ppvObj
         *ppvObject = static_cast<IDXGIDevice1*>(m_dxgiDev);
         return S_OK;
     }
-    if (LogExtendedIfaceRequest(riid)) m_emptyPasses.Disable();
+    if (LogExtendedIfaceRequest(riid)) StopLeavingOut();
     return m_real->QueryInterface(riid, ppvObject);
 }
 
