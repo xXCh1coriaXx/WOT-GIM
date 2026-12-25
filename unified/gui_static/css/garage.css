@@ -24,12 +24,7 @@
 }
 .garage-scene::before {
   background: var(--hangar-art) center 78% / cover;
-  animation: garage-settle 1.4s ease-out both;
-  transform-origin: 72% 45%;
 }
-/* One-shot, transform only: a never-ending animation would repaint behind the UI all day. */
-@keyframes garage-settle { from { transform: scale(1.045); } }
-@media (prefers-reduced-motion: reduce) { .garage-scene::before { animation: none; } }
 .garage-scene::after {
   background: linear-gradient(90deg, var(--banner-scrim), var(--banner-scrim-soft) 40%, transparent 70%),
     linear-gradient(0deg, var(--bg-base), transparent 28%);

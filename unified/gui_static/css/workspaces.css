@@ -2,43 +2,10 @@
   max-width:none; padding-inline:var(--gutter);
 }
 .workspace-banner, .graphics-page > .page-head {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
+  background: linear-gradient(90deg, var(--banner-scrim) 5%, var(--banner-scrim-mid) 53%, var(--banner-scrim-soft)),
+    linear-gradient(0deg, var(--bg-base), transparent 28%), var(--art) center 46% / cover, var(--panel-top);
   padding: 24px 28px;
   border-bottom: 1px solid var(--border-strong);
-  background: var(--panel-top);
-}
-#welcome {
-  isolation: isolate;
-  overflow: hidden;
-  border-bottom: 1px solid var(--border-strong);
-  background: var(--panel-top);
-}
-.workspace-banner::before, .workspace-banner::after,
-.graphics-page > .page-head::before, .graphics-page > .page-head::after,
-#welcome::before, #welcome::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-}
-.workspace-banner::before, .graphics-page > .page-head::before, #welcome::before {
-  background: var(--art) center 46% / cover;
-  animation: banner-settle 1.1s ease-out both;
-  transform-origin: 65% 45%;
-}
-.workspace-banner::after, .graphics-page > .page-head::after {
-  background: linear-gradient(90deg, var(--banner-scrim) 5%, var(--banner-scrim-mid) 53%, var(--banner-scrim-soft)),
-    linear-gradient(0deg, var(--bg-base), transparent 28%);
-}
-#welcome::after {
-  background: linear-gradient(0deg, var(--recess) 12%, var(--glass-strong) 48%, transparent);
-}
-@keyframes banner-settle { from { transform: scale(1.045); opacity: 0.72; } }
-@media (prefers-reduced-motion: reduce) {
-  .workspace-banner::before, .graphics-page > .page-head::before, #welcome::before, #panel-development > .dev-banner { animation: none; }
 }
 /* Full-bleed edge-to-edge banners on top-level tabs, matching Garage's .garage-scene. */
 #panel-shadows > .graphics-page > .page-head,
@@ -64,7 +31,6 @@
   border-inline: 0;
   border-top: 0;
   margin-bottom: var(--space-4);
-  animation: banner-settle 0.75s ease-out both;
 }
 .battles { --art:url("/api/game-art?kind=scene&name=10"); }
 .preferences { --art:url("/api/game-art?kind=scene&name=02"); }
@@ -153,11 +119,10 @@
 .simple-note { display:none; }
 [data-mode=simple] .simple-note { display:block; }
 [data-mode=simple] :is(#foldersFold,[aria-labelledby=modelsTitle],#spanel-advanced [aria-labelledby=computeTitle] > :not(.storage-head):not(#computeNote)) { display:none; }
-#welcome { --art:url("/api/game-art?kind=scene&name=09"); width:min(820px,94vw); padding:clamp(22px,4vw,60px); padding-top:clamp(100px,24vh,240px); color:var(--text-main); }
-#welcome[open] { animation:arrive .65s ease-out; }
+#welcome { --art:url("/api/game-art?kind=scene&name=09"); width:min(820px,94vw); padding:clamp(22px,4vw,60px); padding-top:clamp(100px,24vh,240px); background:linear-gradient(0deg, var(--recess) 12%, var(--glass-strong) 48%, transparent), var(--art) center 46% / cover, var(--panel-top); color:var(--text-main); }
+#welcome[open] { animation:panel-in 110ms ease-out; }
 #welcome::backdrop { background:var(--scrim); }
 #welcome .action-row { margin-top:24px; }
-@keyframes arrive { from { opacity:0; transform:translateY(14px); } }
 @media(max-height:760px) { #welcome { padding-top:84px; } }
 @media(prefers-reduced-motion:reduce) { #welcome[open] { animation:none; } }
 @media(max-width:1200px) {
@@ -349,8 +314,8 @@
 .audio-vol { display:flex; align-items:center; gap:8px; min-width:200px; }
 .audio-vol input[type="range"] { width:120px; accent-color:var(--accent); }
 .audio-vol span { min-width:34px; font-size:12px; color:var(--text-muted); text-align:right; }
-.tab-panel.active { animation:panel-in 160ms ease-out; }
-@keyframes panel-in { from { opacity:.65; transform:translateY(3px); } to { opacity:1; transform:none; } }
+.tab-panel.active { animation:panel-in 90ms ease-out; }
+@keyframes panel-in { from { opacity:.72; } to { opacity:1; } }
 :is(.dev-task-row, .dev-subnav button, .audio-vol input, #accountSelect, #garageOwnership):focus-visible {
   outline:2px solid var(--gold); outline-offset:2px;
 }

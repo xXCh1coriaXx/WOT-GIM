@@ -801,7 +801,7 @@ test("unified controls, context menu, and QoL hooks are wired cleanly", () => {
   assert.match(skin, /\.popup-menu\s*\{/);
   assert.match(skin, /input\[type="range"\]/);
   assert.match(skin, /\.filter-btn:hover:not\(:disabled\):not\(:has\(input:disabled\)\)/);
-  assert.match(workspacesCss, /@keyframes banner-settle/);
+  assert.match(workspacesCss, /@keyframes panel-in \{ from \{ opacity:\.72; \} to \{ opacity:1; \} \}/);
   assert.match(ctxJs, /#vehiclesCatalog \.tank-card-add/);
   assert.match(ctxJs, /button\[id\^='compare'\]/);
   assert.match(ctxJs, /\[data-clear-tank\]/);
