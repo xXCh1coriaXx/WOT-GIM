@@ -27,6 +27,9 @@
   - If the graphics card has no room for the enlarged shadow maps, the game's own size is used instead of passing the error on to the game.
   - Reflections near the bottom edge of the screen no longer miss objects at resolutions such as 2560×1440.
 - **Interface fixes:**
+  - Closing the minimized app with unsaved changes shows the question. Before, the window disappeared and the app kept running.
+  - Closing the app during a build hides it in the tray, as intended. Before, the window stayed open.
+  - If the app's page has stopped responding, answering **Yes** to closing it closes the app at once instead of asking again.
   - Going back to a tank that is still loading shows its own textures.
   - Keyboard focus stays where it was after you change styles, camouflage or attachments.
   - A failed job stays named in the footer, and defeats in the battle list are easier to read.

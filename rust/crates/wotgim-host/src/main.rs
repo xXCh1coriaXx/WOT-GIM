@@ -327,12 +327,12 @@ fn create_webview_window(
     #[cfg(windows)]
     show_window(window_hwnd(&window), maximized);
     #[cfg(not(windows))]
-    {
-        if maximized {
-            window.set_maximized(true);
-        }
-        window.set_visible(true);
+    if maximized {
+        window.set_maximized(true);
     }
+    // tao must also know the window is visible: otherwise it ignores hide requests and hides the window
+    // when it is restored from minimized.
+    window.set_visible(true);
 
     Ok(ActiveWindow { window, webview, minimized: false })
 }
@@ -648,6 +648,11 @@ fn main() {
         *control_flow = ControlFlow::Wait;
 
         let try_quit = |active: &mut Option<ActiveWindow>, cf: &mut ControlFlow, ask: bool| {
+            // Dropping a hung page answers its pending close request, which asks to quit once more.
+            if closing.load(Ordering::Acquire) {
+                *cf = ControlFlow::Exit;
+                return;
+            }
             let hwnd = active.as_ref().map(|a| window_hwnd(&a.window)).unwrap_or(0);
             if ask
                 && server_state.job_mgr.is_running()
