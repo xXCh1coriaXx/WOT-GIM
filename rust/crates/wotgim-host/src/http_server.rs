@@ -31,7 +31,8 @@ use wotgim_core::config::{
     ATTACHMENT_WOTMOD, CAMOS_WOTMOD, DEFAULT_AM_MODEL,
 };
 use wotgim_core::dds::{
-    archive_dds_dims, cached_archive_png, decode_png_to_rgba, is_normal_preview_entry,
+    archive_dds_dims, cached_archive_png, decode_png_to_rgba, fitted_archive_dds_png,
+    fitted_png_file, is_normal_preview_entry, FittedPng,
     render_archive_dds_png_with_texconv, render_rgba_preview_png,
 };
 use wotgim_core::error::AppError;
@@ -538,6 +539,27 @@ fn send_bytes(
     try_gzip: bool,
     close: bool,
 ) -> bool {
+    send_bytes_with(stream, code, content_type, data, cache_control, etag, "", try_gzip, close)
+}
+
+/// A reduced comparison image; the header carries the size of the texture it stands for.
+fn send_fitted(stream: &mut TcpStream, image: &FittedPng, close: bool) -> bool {
+    let size = format!("X-Full-Size: {}x{}\r\n", image.full.0, image.full.1);
+    send_bytes_with(stream, 200, "image/png", &image.png, Some("private, max-age=300"), None, &size, false, close)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn send_bytes_with(
+    stream: &mut TcpStream,
+    code: u16,
+    content_type: &str,
+    data: &[u8],
+    cache_control: Option<&str>,
+    etag: Option<&str>,
+    extra_headers: &str,
+    try_gzip: bool,
+    close: bool,
+) -> bool {
     let base_mime = content_type.split(';').next().unwrap_or("").trim();
     let compressible = matches!(
         base_mime,
@@ -565,6 +587,7 @@ fn send_bytes(
         status_reason(code),
         payload.len()
     );
+    hdr.push_str(extra_headers);
     if compressed.is_some() {
         hdr.push_str("Content-Encoding: gzip\r\n");
     }
@@ -2041,16 +2064,23 @@ fn handle_texture_image(
         },
     };
     let texconv = state.app_root.join("tools").join("texconv.exe");
-    match render_archive_dds_png_with_texconv(
-        mip,
-        &archive_path,
-        &target_entry,
-        thumb,
-        is_normal,
-        &palette,
-        Some(&texconv),
-    ) {
-        Ok(png) => send_bytes(stream, 200, "image/png", &png, Some("private, max-age=300"), None, false, close),
+    let shown = if q("fit") == "1" {
+        fitted_archive_dds_png(mip, &archive_path, &target_entry, is_normal, &palette, Some(&texconv))
+            .map(|image| send_fitted(stream, &image, close))
+    } else {
+        render_archive_dds_png_with_texconv(
+            mip,
+            &archive_path,
+            &target_entry,
+            thumb,
+            is_normal,
+            &palette,
+            Some(&texconv),
+        )
+        .map(|png| send_bytes(stream, 200, "image/png", &png, Some("private, max-age=300"), None, false, close))
+    };
+    match shown {
+        Ok(open) => open,
         Err(err) if err.contains("not found") || err.contains("No such file") => {
             send_json(stream, 404, &json!({"error": err}), false, close)
         }
@@ -2104,6 +2134,12 @@ fn handle_preview(
         }
     }
 
+    if q("fit") == "1" {
+        return match fitted_png_file(&full, &palette) {
+            Ok(image) => send_fitted(stream, &image, close),
+            Err(err) => send_json(stream, 500, &json!({"error": format!("Couldn't show this preview: {err}")}), false, close),
+        };
+    }
     let Ok(raw) = fs::read(&full) else {
         return send_json(stream, 404, &json!({"error": "Preview file not found"}), false, close);
     };

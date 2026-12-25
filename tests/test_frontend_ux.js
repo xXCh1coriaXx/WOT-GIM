@@ -156,6 +156,11 @@ test("comparison.js has no window globals, separates vanilla/upscaled layers, cy
     return elements.get(id);
   };
   const docListeners = new Map();
+  const frames = [];
+  const nextFrame = () => {
+    assert.equal(frames.length, 1);
+    frames.shift()();
+  };
   const context = {
     document: {
       getElementById: get,
@@ -166,6 +171,7 @@ test("comparison.js has no window globals, separates vanilla/upscaled layers, cy
       },
     },
     window: {},
+    requestAnimationFrame: (fn) => frames.push(fn),
     URLSearchParams,
     console,
   };
@@ -208,15 +214,19 @@ test("comparison.js has no window globals, separates vanilla/upscaled layers, cy
   assert.equal(get("comparisonView").value, "split");
 
   // Wheel zoom updates stage width and custom zoom option
-  ui.viewport.dispatchEvent({ type: "wheel", deltaY: -100, clientX: 100, clientY: 100, preventDefault() {} });
+  for (let i = 0; i < 3; i++) ui.viewport.dispatchEvent({ type: "wheel", deltaY: -100, clientX: 100, clientY: 100, preventDefault() {} });
+  assert.equal(get("comparisonZoom").value, "fit");
+  nextFrame();
   assert.notEqual(get("comparisonZoom").value, "fit");
   assert.notEqual(ui.stage.style.width, "");
 
   // Divider handle drag updates --split and #comparisonSplit
   const handle = ui.stage.children.find((c) => c.className === "comparison-handle");
   ui.viewport.dispatchEvent({ type: "pointerdown", button: 0, pointerId: 1, target: { closest: (s) => (s === ".comparison-handle" ? handle : null) }, preventDefault() {} });
+  ui.viewport.dispatchEvent({ type: "pointermove", pointerId: 1, clientX: 250 });
   ui.viewport.dispatchEvent({ type: "pointermove", pointerId: 1, clientX: 300 });
   ui.viewport.dispatchEvent({ type: "pointerup", pointerId: 1 });
+  nextFrame();
   assert.equal(get("comparisonSplit").value, "75");
   assert.equal(ui.stage.style.vars["--split"], "75.00%");
 
@@ -236,6 +246,49 @@ test("comparison.js has no window globals, separates vanilla/upscaled layers, cy
     fn({ key: "0", altKey: false, ctrlKey: false, metaKey: false, repeat: false, preventDefault() {} });
   }
   assert.equal(get("comparisonZoom").value, "fit");
+});
+
+test("comparison zoom swaps the reduced picture for full detail only when it is enlarged past its pixels", async () => {
+  const elements = new Map();
+  const get = (id) => {
+    if (!elements.has(id)) elements.set(id, makeDomElement(id));
+    return elements.get(id);
+  };
+  const loaded = [];
+  const context = {
+    document: { getElementById: get },
+    window: { devicePixelRatio: 1 },
+    Image: function Image() {
+      return Object.assign(makeDomElement("", "img"), {
+        naturalWidth: 8192,
+        naturalHeight: 8192,
+        async decode() { loaded.push(this.src); },
+      });
+    },
+    console,
+  };
+  vm.runInNewContext(readGui("comparison.js").replace(/^(\s*)export\s+/gm, "$1")
+    + "\nglobalThis.testCmp = { syncDetail, fullSize, start: (c) => { comparison = c; } };\n", context);
+  context.testCmp.start({ controller: new AbortController(), details: "Sharper 8192×8192" });
+  const small = Object.assign(makeDomElement("", "img"), {
+    className: "comparison-upscaled", naturalWidth: 2048, naturalHeight: 2048,
+    fullWidth: 8192, fullHeight: 8192, fullUrl: "/full",
+  });
+  let shown = small;
+  small.replaceWith = (next) => { shown = next; };
+  assert.equal(context.testCmp.fullSize(small).join("x"), "8192x8192");
+
+  context.testCmp.syncDetail({ clientWidth: 2048, children: [small] });
+  assert.equal(get("comparisonDetails").textContent, "");
+  context.testCmp.syncDetail({ clientWidth: 8192, children: [small] });
+  context.testCmp.syncDetail({ clientWidth: 8192, children: [small] });
+  assert.equal(shown, small);
+  assert.match(get("comparisonDetails").textContent, /Loading full detail/);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(loaded, ["/full"]);
+  assert.equal(shown.naturalWidth, 8192);
+  assert.equal(shown.className, "comparison-upscaled");
+  assert.equal(get("comparisonDetails").textContent, "Sharper 8192×8192");
 });
 
 test("vehCategoryBar supports Arrow/Home/End roving tabindex and broken preview image disables button", () => {

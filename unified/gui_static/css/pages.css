@@ -847,6 +847,8 @@
 .comparison-stage {
   position: relative;
   margin-inline: auto;
+  /* Zoom reads the new size at once; the reduced-motion rule would delay it. */
+  transition-property: none;
 }
 
 .comparison-stage img {

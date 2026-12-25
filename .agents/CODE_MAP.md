@@ -96,7 +96,7 @@ shaders.py: game_files:26,stock_shader:39,+7
 
 ## unified/gui_static/
 app.js: -
-comparison.js: loadTextureImage:5,syncViewportPannable:21,+13
+comparison.js: loadTextureImage:5,loadFittedImage:22,+19
 js/accounts.js: activeAccountRecord:15,automationPrefs:20,+12
 js/api.js: getSession:3,apiFetch:23,+2
 js/apply.js: countGraphicsOptions:8,joinNames:12,+17
@@ -125,7 +125,7 @@ js/workspaces.js: showFeature:21,bindFeatures:56,+2
 wotgim-core/src/accounts.rs: unix_now:36,accounts_state_path:43,+30
 wotgim-core/src/config.rs: config_io_lock:43,fixed_models_json:47,+30
 wotgim-core/src/cpu_topology.rs: CpuTopology:3,hybrid:10,+2
-wotgim-core/src/dds.rs: DdsHeader:15,encoding_name:28,+19
+wotgim-core/src/dds.rs: DdsHeader:15,encoding_name:28,+22
 wotgim-core/src/error.rs: ErrorCode:9,as_str:26,+13
 wotgim-core/src/install_health.rs: xml_text:13,install_health:19
 wotgim-core/src/lib.rs: version:19
@@ -139,5 +139,5 @@ wotgim-core/src/status.rs: sha256_file_cached:91,flush_sha256_cache:123,+23
 wotgim-core/src/win32.rs: DxgiAdapterInfo:7,ProcessMemoryInfo:18,+31
 wotgim-core/src/worker.rs: JobRecord:22,to_json:33,+18
 wotgim-host/build.rs: main:170
-wotgim-host/src/http_server.rs: HostCallbacks:74,HeadlessCallbacks:87,+8
+wotgim-host/src/http_server.rs: HostCallbacks:75,HeadlessCallbacks:88,+8
 wotgim-host/src/main.rs: main:470
