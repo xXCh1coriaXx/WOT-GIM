@@ -100,8 +100,7 @@ import { bindComparisonDialog } from "/static/comparison.js";
     "Nothing changes in the game until you press Apply.",
     "With Camera Studio on, press F4 in a replay to open it.",
     "Tools → Check installation looks over your packages and game files.",
-    "Pick an accent color in Settings.",
-    "The app can stay in the tray when you close its window. See Settings.",
+      "The app can stay in the tray when you close its window. See Settings.",
   ];
 
   async function init() {
