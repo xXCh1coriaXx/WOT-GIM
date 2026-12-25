@@ -11,7 +11,7 @@ import { renderCurrentAttachmentSelections, updateCamoControls } from "./vehicle
 import { tankInfo } from "./tanks.js";
 import { applyShadowDeps } from "./shadows.js";
 import {
-  computeModeSummary, nextSettingsSection, SETTINGS_SECTIONS, settingsSectionDots, setupAllLabel, setupSummary, shortCardName,
+  computeModeSummary, hardwareRecommendation, nextSettingsSection, SETTINGS_SECTIONS, settingsSectionDots, setupAllLabel, setupSummary, shortCardName,
   soldVehicleCacheSummary, storageFree, storageRows, tankCacheRows, videoMemoryInfo,
 } from "./settings_model.js";
 
@@ -136,6 +136,7 @@ export function renderSettingsAndGit() {
     renderComputeNote();
   }
   renderDiagnostics();
+  renderHardwareRecommendation();
   renderSettingsSectionDots();
 }
 
@@ -247,6 +248,7 @@ export async function loadDiagnostics() {
     state.diagnostics = await apiFetch("/api/diagnostics");
     renderDiagnostics();
     if (state.draft || state.config) renderComputeNote();
+    renderHardwareRecommendation();
   } catch (err) {
     $("computeStatusBadges").textContent = `Couldn't check the hardware: ${err.message}`;
   }
@@ -348,7 +350,64 @@ export function renderSetup({ skipApply = false } = {}) {
   }
   $("gitCard").hidden = !(state.developerMode && setup && setup.installed === false);
   renderVideoMemory();
+  renderHardwareRecommendation();
   if (!skipApply) updateApplyArea();
+}
+
+function renderHardwareRecommendation() {
+  const summaryEl = $("hardwareRecSummary");
+  const tableEl = $("hardwareRecTable");
+  const listEl = $("hardwareRecList");
+  const btn = $("btnApplyHardwareRec");
+  if (!summaryEl || !tableEl || !listEl || !btn) return;
+  const rec = hardwareRecommendation(state.setup, state.diagnostics, state.draft || state.config);
+  if (!rec.ready) {
+    summaryEl.textContent = rec.hardware || "Checking detected hardware…";
+    tableEl.hidden = true;
+    listEl.innerHTML = "";
+    btn.hidden = true;
+    return;
+  }
+  summaryEl.textContent = rec.changesCount
+    ? `${rec.hardware} — ${plural(rec.changesCount, "suggested change", "suggested changes")}.`
+    : `${rec.hardware} — your current settings already match the suggestions.`;
+  listEl.innerHTML = rec.items.map((item) => `
+    <tr>
+      <th scope="row">${escapeHtml(item.label)}</th>
+      <td>${escapeHtml(item.valueLabel)}${item.changed ? ` <span class="muted">(now ${escapeHtml(item.currentLabel)})</span>` : ""}</td>
+      <td class="muted">${escapeHtml(item.reason)}</td>
+    </tr>`).join("");
+  tableEl.hidden = !rec.items.length;
+  btn.hidden = rec.changesCount === 0;
+  btn.disabled = rec.changesCount === 0;
+}
+
+function applyHardwareRecommendation() {
+  if (!state.draft) return;
+  const rec = hardwareRecommendation(state.setup, state.diagnostics, state.draft);
+  if (!rec.ready || !rec.changesCount) return;
+  const p = rec.patch;
+  if (p.profile) state.draft.profile = p.profile;
+  if (p.upscale_mode) state.draft.upscale_mode = p.upscale_mode;
+  if (typeof p.e_cores_only === "boolean") state.draft.e_cores_only = p.e_cores_only;
+  if (p.defaults) {
+    const nextDefs = { ...(state.draft.defaults || defaultScalesFor(state.draft)) };
+    for (const [k, v] of Object.entries(p.defaults)) {
+      if (k === "attachment_scale" && v === 2 && state.savedConfig?.defaults?.attachment_scale == null) {
+        delete nextDefs.attachment_scale;
+      } else {
+        nextDefs[k] = v;
+      }
+    }
+    state.draft.defaults = nextDefs;
+    if (state.camoScaleOverride == null && nextDefs.camo_scale) {
+      state.camoScale = nextDefs.camo_scale;
+    }
+  }
+  renderSettingsAndGit();
+  updateCamoControls();
+  updateApplyArea();
+  toast(`Applied ${plural(rec.changesCount, "recommended setting", "recommended settings")} to your draft.`, "ok");
 }
 
 // The detected card, and the video memory choice that fits it.
@@ -1002,6 +1061,7 @@ export function bindSettings() {
   $("btnPruneUnusedCache").addEventListener("click", pruneUnusedCache);
   $("btnScanTankCache").addEventListener("click", scanTankCache);
   $("btnClearSoldCache")?.addEventListener("click", clearSoldTankCaches);
+  $("btnApplyHardwareRec")?.addEventListener("click", applyHardwareRecommendation);
   $("tankCacheList").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-clear-tank]");
     if (btn) clearTankCache(btn);

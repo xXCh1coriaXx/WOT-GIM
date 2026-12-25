@@ -900,6 +900,16 @@
               <p class="muted">Choose the default detail for tanks and camouflages.</p>
               <p class="muted" id="cfgQualityScope"></p>
 
+              <section class="card" id="hardwareRecCard" aria-labelledby="hardwareRecTitle">
+                <div class="storage-head">
+                  <h3 class="card-title" id="hardwareRecTitle">Recommended for this PC</h3>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btnApplyHardwareRec" hidden>Apply to draft</button>
+                </div>
+                <p class="muted" id="hardwareRecSummary" role="status">Checking detected hardware…</p>
+                <table class="check-table" id="hardwareRecTable" hidden><caption class="sr-only">Recommended settings for detected hardware</caption><tbody id="hardwareRecList"></tbody></table>
+                <p class="field-hint">Rule-of-thumb suggestions based on detected hardware. Draft only; nothing changes in the game until Apply.</p>
+              </section>
+
               <section class="card" aria-labelledby="cfgUpscaleModeTitle">
                 <h3 class="card-title" id="cfgUpscaleModeTitle">Upscaling mode</h3>
                 <div class="choice-row" role="radiogroup" aria-labelledby="cfgUpscaleModeTitle" id="cfgUpscaleMode">

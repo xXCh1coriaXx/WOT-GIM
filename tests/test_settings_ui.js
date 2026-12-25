@@ -25,7 +25,7 @@ const source = bundle(files) + `
     setLoadSetup: (fn) => { loadSetup = fn; }, setTrigger: (fn) => { triggerAction = fn; },
     showSettingsSection, syncSettingsFormToDraft, renderSettingsAndGit, renderSettingsSectionDots, renderTabDots, renderSetup,
     nextSettingsSection, setupSummary, setupAllLabel, tabDotStates, settingsSectionDots, effectiveComputeMode, computeModeSummary,
-    shortCardName, videoMemoryInfo, storageRows, storageFree, runSetupSteps, resolveDoneWaiters, trackFirstStart,
+    shortCardName, videoMemoryInfo, hardwareRecommendation, storageRows, storageFree, runSetupSteps, resolveDoneWaiters, trackFirstStart,
     cleanStaleVersions, pruneUnusedCache, moveStorage, loadStorage, bindSettings, setRadio, radioValue, SETTINGS_SECTIONS,
     scanTankCache, clearTankCache, exportDiagnostics, tankCacheRows, soldVehicleCacheSummary,
     applyPreset, presetValue, renderTierBadges, renderShadowFeatureChips, GAME_PROGRAM_OPTIONS,
@@ -453,6 +453,41 @@ test("FEATURE_COSTS reports sourced measurements with scope and keeps unmeasured
   assert.equal(unmeasured.measured, false);
   assert.deepEqual([...unmeasured.parts], ["Cost not measured"]);
   assert.equal(ui.FEATURE_COSTS.water_effects, undefined);
+});
+
+test("hardwareRecommendation produces draft-only suggestions from VRAM, DirectML, and hybrid CPU", () => {
+  const GIB = 1024 ** 3;
+  const { ui } = load();
+  assert.equal(ui.hardwareRecommendation(null, null, {}).ready, false);
+
+  const high = JSON.parse(JSON.stringify(ui.hardwareRecommendation(
+    { gpus: [{ name: "AMD Radeon RX 9070 XT", vram_bytes: 16 * GIB }], streaming_profile: "enthusiast" },
+    { compute: { directml: { ready: true }, hybrid: true, e_cores: [12, 13, 14, 15] } },
+    { profile: "midrange", upscale_mode: "fast", e_cores_only: false, defaults: { tank_am_scale: 2, tank_anm_scale: 1, camo_scale: 2, attachment_scale: 2 } },
+  )));
+  assert.equal(high.ready, true);
+  assert.equal(high.patch.profile, "enthusiast");
+  assert.equal(high.patch.upscale_mode, "ai");
+  assert.equal(high.patch.e_cores_only, true);
+  assert.deepEqual(high.patch.defaults, { tank_am_scale: 4, tank_anm_scale: 2, camo_scale: 4 });
+  assert.equal(high.patch.shadows, undefined);
+
+  const low = JSON.parse(JSON.stringify(ui.hardwareRecommendation(
+    { gpus: [{ name: "GTX 1060", vram_bytes: 6 * GIB }], streaming_profile: "stock" },
+    { compute: { directml: { ready: false }, hybrid: false, total_cores: 6 } },
+    { profile: "enthusiast", upscale_mode: "ai", defaults: { tank_am_scale: 4, tank_anm_scale: 2, camo_scale: 4, attachment_scale: 2 } },
+  )));
+  assert.equal(low.patch.profile, "stock");
+  assert.equal(low.patch.upscale_mode, "fast");
+  assert.deepEqual(low.patch.defaults, { tank_am_scale: 2, tank_anm_scale: 1, camo_scale: 2 });
+
+  const noDml = ui.hardwareRecommendation(
+    { gpus: [{ name: "RTX 3080", vram_bytes: 10 * GIB }], streaming_profile: "midrange" },
+    null,
+    { profile: "midrange", upscale_mode: "ai", defaults: { tank_am_scale: 4, tank_anm_scale: 2, camo_scale: 2, attachment_scale: 2 } },
+  );
+  assert.equal(noDml.changesCount, 0);
+  assert.equal(noDml.patch.upscale_mode, undefined);
 });
 
 test("export diagnostics saves one zip and says where, and what was missing", async () => {
