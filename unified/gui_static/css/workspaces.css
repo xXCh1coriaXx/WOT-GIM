@@ -103,7 +103,7 @@
   #battleDetails { grid-row:auto; position:sticky; top:104px; max-height:calc(100vh - 260px); }
   .battle-library > div { max-height:none; overflow:visible; }
   .battle-library .replay-art { display:none; }
-  .battle-library .replay-row { flex-wrap:wrap; }
+  .battle-library .replay-row { flex-wrap:wrap; padding-left:var(--space-3); }
 }
 
 /* Checkpoint 3: EU account bar, discovery prompt, new-vehicle notice, and Activity centre */

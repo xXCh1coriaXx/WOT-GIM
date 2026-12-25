@@ -257,7 +257,7 @@ def run_capture(client: Path, replay: Path, output: Path, mod_out: Path, folder:
         if staging != folder and frames:
             if _spawn_background_move(staging, folder, prefix, about):
                 _status(output, "finished" if restored_ok else "error",
-                        f"Moving {len(frames)} frame{'s' * (len(frames) != 1)} to {folder} in the background. "
+                        f"Saved {len(frames)} frame{'s' * (len(frames) != 1)}. They go to {folder} in the background. "
                         f"Your files were restored — you can launch the next replay now."
                         if restored_ok else
                         "The replay closed. Files changed outside this capture and those edits were preserved.",
