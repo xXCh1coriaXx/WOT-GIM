@@ -184,9 +184,13 @@ class GameUpdateTests(ClientFixture):
         with ZipFile(old / "wotgim_attachments.wotmod", "w") as archive:
             archive.write(self.root / "meta.xml", "meta.xml")
         (old / "other.wotmod").write_bytes(b"someone else's")
+        locked = bytearray((old / "wotgim_attachments.wotmod").read_bytes())
+        locked[6] |= 1  # The "encrypted" flag, in the file header and in the directory.
+        locked[locked.index(b"PK\x01\x02") + 8] |= 1
+        (old / "a_locked.wotmod").write_bytes(locked)
         result = self.restore()
         self.assertTrue(result["ok"], result["errors"])
-        self.assertEqual([p.name for p in old.iterdir()], ["other.wotmod"])
+        self.assertEqual(sorted(p.name for p in old.iterdir()), ["a_locked.wotmod", "other.wotmod"])
         self.assertIn(f"0.9/{core.CORE_WOTMOD}", result["removed_mods"])
 
     def test_restore_lists_what_it_left_on_an_updated_client(self):

@@ -1040,7 +1040,7 @@ fn other_client_build(game_dir: &str, manifest: &ClientManifestInfo) -> Option<S
     let expected = manifest.build.as_ref()?;
     let xml = fs::read_to_string(Path::new(game_dir).join("version.xml")).ok()?;
     let found = ["version", "client", "realm"].map(|tag| xml_text(&xml, tag));
-    (found != expected.each_ref().map(String::as_str)).then(|| found[0].to_owned())
+    (found != expected.each_ref().map(String::as_str)).then(|| format!("{} ({})", found[0], found[2]))
 }
 
 /// Proxy builds from before the DLL carried its INI name. Same list as LEGACY_PROXY_SHA256 in shadows/exe_patches.py.
@@ -1065,8 +1065,9 @@ fn is_our_dll(path: &Path, ini_name: &str) -> bool {
             return *ours;
         }
     }
+    let Ok(bytes) = fs::read(path) else { return false }; // Not cached: the file may only be locked for now.
     let marker: Vec<u8> = ini_name.encode_utf16().flat_map(u16::to_le_bytes).collect();
-    let ours = fs::read(path).is_ok_and(|bytes| bytes.windows(marker.len()).any(|part| part == marker))
+    let ours = bytes.windows(marker.len()).any(|part| part == marker)
         || sha256_file_cached(path).is_some_and(|hash| LEGACY_PROXY_SHA256.contains(&hash.as_str()));
     CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(path.to_path_buf(), (stat, ours));
     ours

@@ -263,7 +263,9 @@ def _other_client_build(game_dir: str) -> str:
     try:
         check_client(Path(game_dir))
     except ValueError:
-        return (ET.parse(Path(game_dir) / "version.xml").getroot().findtext("version") or "unknown").strip()
+        root = ET.parse(Path(game_dir) / "version.xml").getroot()
+        version, realm = ((root.findtext(path) or "").strip() for path in ("version", "meta/realm"))
+        return f"{version} ({realm})"
     except (OSError, SyntaxError):  # ElementTree.ParseError is a SyntaxError
         pass
     return ""

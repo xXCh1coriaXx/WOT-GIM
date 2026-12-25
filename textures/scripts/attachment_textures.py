@@ -346,7 +346,7 @@ def is_attachment_archive(path):
             return (root.findtext("id") == "wotgim_attachments" and
                     any(child.tag is ET.Comment and (child.text or "").startswith(_PREFIX)
                         for child in root))
-    except (OSError, KeyError, ET.ParseError, BadZipFile):
+    except (OSError, KeyError, ET.ParseError, BadZipFile, RuntimeError):  # RuntimeError: password-protected
         return False
 
 
