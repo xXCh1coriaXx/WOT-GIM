@@ -353,7 +353,8 @@ bool Pass::EnsureResources(
     };
 
     bool ok =
-        create2d(m_tiles, tileW, tileH, 3, DXGI_FORMAT_R32G32_FLOAT, false, true, true) &&
+        // Whole coarse tiles: mip 2 rounds down, and a missing last row reads as "nothing here".
+        create2d(m_tiles, coarseW * 4, coarseH * 4, 3, DXGI_FORMAT_R32G32_FLOAT, false, true, true) &&
         create2d(m_crossings, crossW, crossH, 1, DXGI_FORMAT_R16G16B16A16_UNORM, false, true, false) &&
         create2d(m_kept[0], halfW, halfH, 1, DXGI_FORMAT_R16G16B16A16_FLOAT, true, true, false) &&
         create2d(m_kept[1], halfW, halfH, 1, DXGI_FORMAT_R16G16B16A16_FLOAT, true, true, false) &&

@@ -311,7 +311,11 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateTexture2D(
                              mod.Width, mod.Height, static_cast<unsigned>(mod.Format),
                              scale, wantUpgrade32 ? 1u : 0u, static_cast<unsigned>(pDesc->BindFlags));
                 }
-                return hr;
+                if (SUCCEEDED(hr)) {
+                    return hr;
+                }
+                ProxyLog(0, "Shadow atlas kind=%u: %ux%u failed (0x%08lx), using the game's size",
+                         kind, mod.Width, mod.Height, static_cast<unsigned long>(hr));
             }
             if (kind == 1) {
                 HRESULT hr = m_real->CreateTexture2D(pDesc, pInitialData, ppTexture2D);

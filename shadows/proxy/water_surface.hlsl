@@ -60,7 +60,7 @@ float2 mapOf(float3 c){return c.xy/c.z*float2(.5,-.5)+.5;}
 float3 worldAt(float2 ray,float2 uv){float4 p=ray.x*cb3[60]+ray.y*cb3[61]+rcp(abs(tDepth.SampleLevel(sPoint,uv,0).x))*cb3[62]+cb3[63];return p.xyz/p.w;}
 float heightAt(float2 uv){float2 ray=uv/texScale-cb1[3].xy,p=ray.x*cb3[60].yw+ray.y*cb3[61].yw+rcp(abs(tDepth.SampleLevel(sPoint,uv,0).x))*cb3[62].yw+cb3[63].yw;return p.x/p.y;}
 float smooth01(float x){return x*x*(3-2*x);}
-float3 unpack(float2 n){n=n*2-1;return float3(n,sqrt(1-dot(n,n)));}
+float3 unpack(float2 n){n=n*2-1;return float3(n,sqrt(saturate(1-dot(n,n))));}
 
 // One wave layer: two animation frames, read once or twice along the flow, turned about the vertical axis.
 struct Layer {float2 turn,scroll,flow;float phase,mixing;};
