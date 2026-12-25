@@ -983,4 +983,5 @@ test("WoT radio buttons, Garage bulk controls, toast dedup, and provider DOM con
   assert.match(pages, /\.toast-container\s*\{[^}]*top:\s*72px;/);
   assert.match(stateJs, /dataset\.toastKey/);
   assert.match(shellJs, /no active job/);
+  assert.match(readGui("js/core.js"), /function sanitizeJobs\(/);
 });

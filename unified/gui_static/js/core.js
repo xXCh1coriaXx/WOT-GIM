@@ -556,7 +556,7 @@ export function connectSSE() {
     }
     state.eventRevision = -1;
     acceptEvent(snapshot);
-    state.jobs = snapshot.jobs || [];
+    state.jobs = sanitizeJobs(snapshot.jobs, Boolean(snapshot.running));
     const watched = state.jobRunning;
     setJobRunning(snapshot.running);
     // The server remembers how the last run ended, so a failure survives a page reload.
@@ -731,13 +731,21 @@ export function setReloading(on, detail = "") {
   }
 }
 
+function sanitizeJobs(jobs, running) {
+  const list = Array.isArray(jobs) ? jobs : [];
+  if (running) return list;
+  return list.map((j) => (j && (j.status === "running" || j.status === "queued") ? { ...j, status: "cancelled" } : j));
+}
+
 export async function refreshStatus({ rescan = false } = {}) {
   try {
     state.status = await apiFetch(`/api/status?diagnostics=0${rescan ? "&rescan=1" : ""}`);
     if (state.status.job_revision < state.eventRevision) {
       state.status.job_running = state.jobRunning;
     } else if (Array.isArray(state.status.jobs)) {
-      state.jobs = state.status.jobs;
+      const running = Boolean(state.status.job_running);
+      state.jobs = sanitizeJobs(state.status.jobs, running);
+      if (!running && state.jobRunning) setJobRunning(false);
     }
     renderAll();
     pollGameRunning();
