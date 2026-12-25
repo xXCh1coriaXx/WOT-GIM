@@ -423,6 +423,7 @@ function currentApplyState() {
     gameRunning: state.gameRunning, lastOutcome: state.lastOutcome, setup: state.setup, setupNote: state.setupNote,
     setupRunning: state.setupRunning, firstStart: state.firstStart,
     saving: state.savingAll, tankNames, shadows: state.draft?.shadows,
+    graphicsSchema: state.graphicsSchema,
   });
   if (diff.hasChanges && !model.groups.length) model.groups.push({ label: "Your edits", items: diff.items });
   if (model.groups.length && !model.buttons.some(b => b.id === "details")) {

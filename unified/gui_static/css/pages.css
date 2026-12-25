@@ -1374,7 +1374,6 @@
   .reload-overlay,
   .startup-overlay,
   .app-shell { transition: none; }
-  .reloading .reload-mark::before,
   .booting .startup-bar::after { animation: none; }
   .startup-bar-fill { transition: none; }
 }
