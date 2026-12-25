@@ -39,6 +39,8 @@ Game program options go beyond what Wargaming officially allows for mods. All of
 
 If a step fails, the PC loses power or you cancel, the journal is used to put the previous files back before the next Apply or **Remove everything**.
 
+If another package has taken the same filename, recovery keeps the conflicting file and the backup. Move the conflicting file to a safe folder before retrying. Leave the recovery folder intact. New journals identify installed files by content. Older journals can only check package ownership.
+
 ## What the graphics proxy does
 
 The game asks `d3d11.dll` for its graphics device. The proxy passes those calls to the real Direct3D and steps in only where an option needs it:
