@@ -228,21 +228,21 @@ import { bindComparisonDialog } from "/static/comparison.js";
       syncAmbience();
       renderSetup({ skipApply: true });
       renderAll();
-      renderAccountsUI();
-      renderAutomationSettings();
-      syncAccounts();
-      loadAutomation();
       bindWorkspaces(boot.uiState || {});
-      bindContextMenu();
       replaceHistoryState();
       setBootStep("render", "done");
+      // Defer non-first-paint listeners and background refreshes until after paint.
+      const defer = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (fn) => setTimeout(fn, 0);
+      defer(() => {
+        renderAccountsUI();
+        renderAutomationSettings();
+        bindContextMenu();
+        syncAccounts();
+        loadAutomation();
+      });
     } finally {
       setReloading(false);
       if (document.documentElement.classList.contains("booting")) {
-        const remaining = Math.max(0, 100 - (Date.now() - bootStart));
-        if (remaining > 0) {
-          await new Promise((resolve) => setTimeout(resolve, remaining));
-        }
         document.documentElement.classList.remove("booting");
         if (startupOverlay) startupOverlay.setAttribute("aria-hidden", "true");
       }

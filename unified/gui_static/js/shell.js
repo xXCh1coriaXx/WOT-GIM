@@ -46,6 +46,9 @@ export function pushHistoryState() {
 }
 
 let garageScrollY = 0;
+let uiStateTabTimer = null;
+let cachedTabBtns = null;
+let cachedTabPanels = null;
 
 export function showPage(page, { restoring = false, focusBack = false, fromHistory = false, skipApplyRender = false } = {}) {
   if (page === "inspector" && !state.developerMode) page = "replays";
@@ -58,23 +61,26 @@ export function showPage(page, { restoring = false, focusBack = false, fromHisto
     garageScrollY = 0;
   }
   const top = PAGE_TAB[page];
-  document.querySelectorAll("[data-tab]").forEach((btn) => {
+  if (!cachedTabBtns) cachedTabBtns = [...document.querySelectorAll("[data-tab]")];
+  if (!cachedTabPanels) cachedTabPanels = [...document.querySelectorAll(".tab-panel")];
+  for (const btn of cachedTabBtns) {
     const active = btn.dataset.tab === top;
     btn.classList.toggle("active", active);
     btn.setAttribute("aria-selected", String(active));
     btn.tabIndex = active ? 0 : -1;
-  });
-  document.querySelectorAll(".tab-panel").forEach((panel) => {
+  }
+  for (const panel of cachedTabPanels) {
     const active = panel.id === `panel-${page}`;
     panel.classList.toggle("active", active);
     panel.hidden = !active;
-  });
+  }
   state.page = page;
   if (page !== "replays" && typeof pauseF10Polling === "function") pauseF10Polling();
   syncAmbience();
   const renderedPending = renderPendingPage(page);
   if (page === "tanks" && !renderedPending && !restoring && !skipApplyRender && state.config && typeof renderMyTanks === "function") {
-    renderMyTanks();
+    const mutatedSubpage = prevPage === "vehicles" || prevPage === "camos" || prevPage === "attachments";
+    renderMyTanks({ force: mutatedSubpage });
   }
   if (page === "tanks" && (prevPage === "vehicles" || prevPage === "camos" || prevPage === "attachments") && garageScrollY > 0) {
     const y = garageScrollY;
@@ -95,10 +101,13 @@ export function showPage(page, { restoring = false, focusBack = false, fromHisto
   if (!skipApplyRender) renderApplyArea();
   if (focusBack) document.querySelector(`#panel-${page} [data-back-to]`)?.focus();
   if (!restoring && !fromHistory) pushHistoryState();
-  // Remember the page so the next launch (or a reload) reopens it.
+  // Remember the page so the next launch (or a reload) reopens it (debounced to avoid spamming POSTs on rapid tab flips).
   if (!restoring && page !== "development") {
     state.userSwitchedTab = true;
-    apiFetch("/api/ui-state", { method: "POST", body: JSON.stringify({ tab: page }) }).catch(() => {});
+    clearTimeout(uiStateTabTimer);
+    uiStateTabTimer = setTimeout(() => {
+      apiFetch("/api/ui-state", { method: "POST", body: JSON.stringify({ tab: state.page }) }).catch(() => {});
+    }, 120);
   }
 }
 

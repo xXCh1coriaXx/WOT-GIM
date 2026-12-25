@@ -472,7 +472,7 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     $("btnShowOutdated").textContent = onlyOutdated ? "Show all tanks" : "Show them";
   }
 
-  function renderGarageCards() {
+  function renderGarageCards(precomputedCustomByTank = null) {
     const tanks = state.config?.tanks || [];
     const query = normalizeSearch($("garageSearch").value);
     const pending = $("garagePending").checked;
@@ -549,7 +549,7 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     const count = rows.length === tanks.length ? tanks.length : rows.length + " of " + tanks.length;
     $("garageSummary").textContent = tanks.length
       ? count + (tanks.length === 1 ? " tank" : " tanks") + (totalBytes ? " · " + formatBytes(totalBytes) + (rows.length === tanks.length ? "" : " total") : "") : "";
-    const { byTank: customByTank } = customizationAlerts(state.config);
+    const customByTank = precomputedCustomByTank || customizationAlerts(state.config).byTank;
     stageRows = rows;
     showOnStage(stageKey || state.activeVehicle);
     const grid = $("myTanksGrid");
@@ -572,7 +572,9 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     $("garageMore").textContent = "Show more (" + Math.max(0, rows.length - garageLimit) + ")";
   }
 
-  export function renderMyTanks() {
+  let lastGarageStateKey = "";
+
+  export function renderMyTanks({ force = true } = {}) {
     if (state.page !== "tanks") {
       if (state.page === "vehicles") {
         syncVehicleSelectors();
@@ -581,19 +583,35 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
       }
       return;
     }
-    renderCoreSummary();
-    renderWotmodInventory();
     const cfg = state.config;
     const grid = $("myTanksGrid");
     if (!cfg) {
+      lastGarageStateKey = "";
       grid._cards = null;
       grid.innerHTML = `<p class="muted">Loading your tanks…</p>`;
       return;
     }
+    const stateKey = JSON.stringify([
+      cfg.tanks?.length || 0,
+      cfg.defaults?.tank_am_scale,
+      cfg.include_camos,
+      cfg.camo_mark_badges,
+      cfg.replay_cam_enabled,
+      cfg.shadows,
+      state.favoriteVehicles?.size || 0,
+      state.accounts?.active_account || "",
+      Boolean(state.status),
+      Boolean(state.garage?.available),
+    ]);
+    if (!force && grid._cards != null && lastGarageStateKey === stateKey) return;
+    lastGarageStateKey = stateKey;
+    renderCoreSummary();
+    renderWotmodInventory();
     renderGarageTiles(cfg);
+    const customAlerts = customizationAlerts(cfg);
     const customEl = $("customizationNotice");
     if (customEl) {
-      const { list } = customizationAlerts(cfg);
+      const { list } = customAlerts;
       customEl.hidden = list.length === 0;
       if (list.length) {
         const attTotal = new Set(list.flatMap((x) => x.attIds)).size;
@@ -606,7 +624,7 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
       }
     }
 
-    renderGarageCards();
+    renderGarageCards(customAlerts.byTank);
     renderUpdateNotice();
     const reminder = sizeLabelReminderInfo(
       cfg.tanks,

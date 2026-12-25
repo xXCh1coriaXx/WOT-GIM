@@ -548,9 +548,16 @@
   outline: none;
 }
 
+.vehicle-card,
 .catalog-card {
   content-visibility: auto;
   contain-intrinsic-size: 260px 210px;
+}
+
+.replay-row,
+.dev-task-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
 }
 
 #catalogSearch,
