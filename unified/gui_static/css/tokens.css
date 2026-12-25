@@ -55,7 +55,7 @@
   --text-md: 14px;
   --text-lg: 18px;
   --text-xl: 24px;
-  --gutter: clamp(18px, 3vw, 82px);
+  --gutter: clamp(14px, 2.2vw, 44px);
   /* WoT skin materials: bevel light/shade, gold hairline, panel grain. */
   --bevel-light: rgba(255, 244, 210, 0.09);
   --bevel-dark: rgba(0, 0, 0, 0.55);

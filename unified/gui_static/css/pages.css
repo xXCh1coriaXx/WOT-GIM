@@ -73,6 +73,26 @@
   margin-top: 0;
 }
 
+@media (min-width: 1400px) {
+  .settings-section {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+  }
+  .settings-section > h2,
+  .settings-section > .muted,
+  .settings-section > .fold,
+  .settings-section > .card:has(table, .choice-row, .storage-table, .check-table),
+  .settings-section > #appAudioCard {
+    grid-column: 1 / -1;
+  }
+}
+@media (min-width: 2200px) {
+  .settings-section {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 560px), 1fr));
+  }
+}
+
 .card .muted {
   margin: 0;
 }
@@ -508,21 +528,19 @@
     bottom: 0;
     display: flex;
     flex-direction: column;
-    width: 420px;
+    width: clamp(320px, 24vw, 440px);
     border-left: 1px solid var(--border-strong);
     box-shadow: -14px 0 30px var(--bevel-dark);
   }
   .activity-drawer:not(.collapsed) .drawer-body { flex: 1; min-height: 0; }
   .activity-drawer:not(.collapsed) .activity-queue { max-height: min(28vh, 340px); }
   .activity-drawer:not(.collapsed) .activity-centre { grid-template-columns: 1fr; }
-  .app-shell:has(.activity-drawer:not(.collapsed)) .main-content { width: calc(100% - 420px); margin-inline: 0 auto; }
-  .bottom-dock:has(.activity-drawer:not(.collapsed)) .apply-bar { padding-right: 440px; }
+  .app-shell:has(.activity-drawer:not(.collapsed)) .main-content { width: calc(100% - clamp(320px, 24vw, 440px)); margin-inline: 0 auto; }
+  .bottom-dock:has(.activity-drawer:not(.collapsed)) .apply-bar { padding-right: calc(clamp(320px, 24vw, 440px) + var(--space-4)); }
 }
 
-@media (min-width: 1051px) and (max-width: 1280px) {
-  .activity-drawer:not(.collapsed) { width: 340px; }
-  .app-shell:has(.activity-drawer:not(.collapsed)) .main-content { width: calc(100% - 340px); }
-  .bottom-dock:has(.activity-drawer:not(.collapsed)) .apply-bar { padding-right: 360px; }
+@media (max-width: 1050px) {
+  .activity-drawer .drawer-body { max-height: min(42vh, 320px); }
 }
 
 .activity-drawer.collapsed .drawer-body {
@@ -653,6 +671,12 @@
   display: flex;
   flex-direction: column;
   box-shadow: 0 20px 50px var(--shade);
+}
+
+@media (min-width: 1800px) {
+  .modal {
+    width: min(1180px, 92vw);
+  }
 }
 
 .modal:not([open]) {
@@ -1009,9 +1033,8 @@
 }
 
 .vehicle-equipment .catalog-grid {
-  max-width: 46rem;
   margin-top: 10px;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
 }
 
 @media (max-width: 640px) {
@@ -1123,7 +1146,7 @@
 
 .replay-guide-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
   gap: 16px;
 }
 
@@ -1363,7 +1386,7 @@
 
 .insp-card { display: grid; gap: 14px; }
 
-.insp-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.insp-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; }
 
 .insp-section { display: grid; align-content: start; gap: 9px; min-width: 0; padding: 12px; background: var(--bg-base); border: 1px solid var(--border); border-radius: var(--radius); }
 
@@ -2126,6 +2149,9 @@ button.tank-card:hover,
 
 #myTanksGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 #myTanksGrid.compact { grid-template-columns: 1fr; gap: var(--space-1); }
+@media (min-width: 1400px) {
+  #myTanksGrid.compact { grid-template-columns: repeat(auto-fill, minmax(min(100%, 560px), 1fr)); }
+}
 @media (min-width: 901px) {
   #garageList { margin-left: auto; }
 }

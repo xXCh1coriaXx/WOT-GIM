@@ -32,7 +32,7 @@
 .graphics-nav button[aria-selected="true"] .nav-count { border-color:var(--accent); color:var(--text-main); }
 .graphics-options .option { border-left:3px solid transparent; padding-inline:12px; }
 .graphics-options .inspected { border-left-color:var(--accent); background:linear-gradient(90deg,var(--accent-soft),transparent); }
-.graphics-side { position:sticky; top:82px; }
+.graphics-side { position:sticky; top:82px; max-height:calc(100vh - 130px); overflow-y:auto; scrollbar-width:thin; }
 .feature-panel h3, #battleDetails h3 { font:700 26px var(--font-heading); margin:10px 0; }
 .feature-panel p, #battleDetails p { margin-block:12px; }
 /* Status text beside a heading needs its own backing over bright art. */
@@ -55,7 +55,7 @@
 .settings-page, .studio-line { margin-top:18px; }
 .battle-library { display:grid; grid-template-columns:minmax(0,1.8fr) minmax(325px,1fr); align-items:start; gap:20px; }
 .battle-library:has(#battleDetails[hidden]) { grid-template-columns:1fr; }
-#battleDetails { position:sticky; top:100px; max-height:calc(100vh - 220px); overflow:auto; }
+#battleDetails { position:sticky; top:100px; max-height:calc(100vh - 165px); overflow:auto; }
 .battle-map-frame { background:var(--recess); border:1px solid var(--border); border-radius:var(--radius); overflow:hidden; margin-bottom:10px; width:100%; height:136px; }
 .battle-map-frame.is-empty, .battle-map-frame:has(img[hidden]) { display:none; }
 .battle-map { display:block; width:100%; height:100%; object-fit:cover; margin:0; max-height:none; aspect-ratio:auto; }
@@ -102,8 +102,20 @@
 #textureComparison.expanded .comparison-viewport { max-height:calc(100vh - 200px); }
 #featureMedia { min-width:0; }
 .feature-panel { display:block; }
+@media(min-width:1800px) {
+  .graphics-page { grid-template-columns:clamp(190px, 12vw, 240px) minmax(0,1fr); }
+}
 @media(max-height:820px) {
   .workspace-banner, .graphics-page > .page-head { padding-block:14px; }
+}
+@media(max-height:760px) {
+  .workspace-banner, .graphics-page > .page-head, .dev-banner { padding-block:10px; }
+  .workspace-banner h2, .graphics-page > .page-head h2, .dev-banner h2 { font-size:clamp(22px, 2.4vw, 34px); }
+  #welcome { padding-top:48px; }
+}
+@media(max-height:660px) {
+  .workspace-banner, .graphics-page > .page-head, .dev-banner { padding-block:8px; }
+  .workspace-banner h2, .graphics-page > .page-head h2, .dev-banner h2 { font-size:clamp(20px, 2.1vw, 30px); }
 }
 
 #setupTrack { flex-direction:row; }
@@ -198,7 +210,7 @@
 #devTaskControls { display:flex; flex-wrap:wrap; gap:10px; margin-bottom:12px; }
 #devTaskSearch { flex:1 1 240px; max-width:460px; }
 .dev-split { display:grid; grid-template-columns:minmax(0,1fr) minmax(320px,1.2fr); gap:16px; align-items:start; }
-.dev-task-list { display:flex; flex-direction:column; gap:8px; max-height:62vh; overflow-y:auto; padding-right:4px; }
+.dev-task-list { display:flex; flex-direction:column; gap:8px; max-height:clamp(240px, calc(100vh - 290px), 78vh); overflow-y:auto; padding-right:4px; }
 .dev-task-row {
   text-align:left; padding:10px 12px; background:var(--bg-surface); border:1px solid var(--border);
   border-left:3px solid transparent; color:var(--text-main); cursor:pointer;

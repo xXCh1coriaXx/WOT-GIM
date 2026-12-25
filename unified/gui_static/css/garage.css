@@ -139,6 +139,30 @@ html { scroll-padding-block: 120px 190px; }
   .garage-scene { padding-top: 14px; }
   .garage-scene .tile-grid { margin-top: 10px; }
 }
+@media (max-height: 760px) {
+  .top-header { min-height: 54px; }
+  .garage-scene { padding-top: 10px; }
+  .garage-scene .tile-grid { margin-top: 8px; }
+  #garageTitle { font-size: clamp(32px, 3.2vw, 52px); }
+}
+@media (max-height: 660px) {
+  .top-header { min-height: 48px; }
+  .garage-scene { padding-top: 8px; }
+  .garage-scene .tile-grid { margin-top: 6px; }
+  #garageTitle { font-size: clamp(28px, 2.8vw, 44px); }
+}
+@media (min-width: 1800px) {
+  .garage-scene:has(.hangar-stage:not([hidden])) { --stage: clamp(380px, 34vw, 820px); }
+  .garage-scene #applyHero,
+  .garage-scene .tile-grid,
+  .garage-scene:has(.hangar-stage:not([hidden])) > :not(.hangar-stage) {
+    max-width: min(1280px, 100% - var(--stage, 0px));
+  }
+  .garage-scene > .hangar-stage:not([hidden]) {
+    width: max(var(--stage), 100% - 1280px - var(--gutter) - var(--space-5));
+    max-width: 820px;
+  }
+}
 /* With the activity panel open there is no room beside the column, so the scene is only as tall as its content. */
 .app-shell:has(.activity-drawer:not(.collapsed)) .garage-scene { min-height: 0; }
 .app-shell:has(.activity-drawer:not(.collapsed)) .garage-scene > :not(.hangar-stage) { max-width: 1030px; }
