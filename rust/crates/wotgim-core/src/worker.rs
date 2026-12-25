@@ -970,7 +970,14 @@ mod tests {
 
     #[test]
     fn sync_worker_kills_on_timeout_and_avoids_stdin_deadlock() {
-        let py = find_python_executable(Path::new("."));
+        let mut py = find_python_executable(Path::new("."));
+        if py == "python" {
+            let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("..")
+                .join("..")
+                .join("..");
+            py = find_python_executable(&repo_root);
+        }
         let mut sleep_cmd = Command::new(&py);
         sleep_cmd
             .args(["-c", "import time; time.sleep(30)"])

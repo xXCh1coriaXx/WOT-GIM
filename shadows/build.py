@@ -3,6 +3,7 @@
 import argparse
 import json
 from collections.abc import Callable, Collection, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from hashlib import sha256
 from io import BytesIO
@@ -37,6 +38,7 @@ from shadows.validate_shader import (
 
 
 _CLIENT_MANIFEST = json.loads((Path(__file__).resolve().parents[1] / "client_manifest.json").read_text(encoding="utf-8"))
+_PARALLEL_PATCH_FNS = frozenset((patch_asm_dxbc, patch_dynamic_dxbc, patch_taa_dxbc, patch_volumetric_dxbc))
 CLIENT_VERSION = _CLIENT_MANIFEST["CLIENT_VERSION"]
 CLIENT_BUILD = _CLIENT_MANIFEST["CLIENT_BUILD"]
 MOD_DIRECTORY = _CLIENT_MANIFEST["MOD_DIRECTORY"]
@@ -176,7 +178,14 @@ def build_effect(spec: EffectSpec, stock_fxo: bytes, *, probe: bool = False) -> 
 
         indices = spec.probe_indices if probe else spec.patched_indices
         patch = spec.probe_fn if probe else spec.patch_fn
-        replacements = {index: patch(stages[index], index) for index in sorted(indices)}
+        ordered_indices = sorted(indices)
+        # D3DCompile releases the GIL and asm_kernel._compile's lru_cache is thread-safe.
+        if len(ordered_indices) > 1 and patch in _PARALLEL_PATCH_FNS:
+            with ThreadPoolExecutor(max_workers=min(len(ordered_indices), 6)) as pool:
+                patched = list(pool.map(lambda index: patch(stages[index], index), ordered_indices))
+            replacements = dict(zip(ordered_indices, patched))
+        else:
+            replacements = {index: patch(stages[index], index) for index in ordered_indices}
         modified = replace_stages(original, replacements)
         expected = [replacements.get(index, stage) for index, stage in enumerate(stages)]
         if extract_stages(modified) != expected:
@@ -228,22 +237,51 @@ def _check_recipe() -> None:
         raise RuntimeError("TankPort shader sources changed since this process started; restart WOT G.I.M")
 
 
-def make_soft_scenery_shadows(client: Path) -> dict[str, bytes]:
+def make_soft_scenery_shadows(client: Path, *, reuse_verified: bool = True) -> dict[str, bytes]:
     """Build the scenery shadow shaders that soften with distance as {member: contents}."""
     check_client(client)
     _check_recipe()
-    return _build_members(client, SCENERY_SHADOW_SPECS)
+    specs = SCENERY_SHADOW_SPECS
+    expected_members = [f"res/{spec.path}" for spec in specs]
+    with ZipFile(client / "res/packages/shaders.pkg") as stock:
+        inputs = [stock.read(spec.path) for spec in specs]
+    for spec, stock_fxo in zip(specs, inputs, strict=True):
+        if sha256(stock_fxo).hexdigest() != spec.sha256:
+            raise ValueError(f"Stock shader has an unexpected SHA-256 in {spec.path}")
+
+    def build_package() -> bytes:
+        built = _build_spec_members(specs, inputs)
+        output = BytesIO()
+        with ZipFile(output, "w", compression=ZIP_STORED, allowZip64=False) as mod:
+            for member in expected_members:
+                mod.writestr(ZipInfo(member), built[member])
+        return output.getvalue()
+
+    if reuse_verified:
+        archive_bytes = reuse_mod_package(
+            "shadows-scenery", inputs, expected_members, SHADOW_PACKAGE_RECIPE, build_package,
+        )
+    else:
+        archive_bytes = build_package()
+        validate_mod_package(archive_bytes, expected_members)
+    with ZipFile(BytesIO(archive_bytes)) as archive:
+        return {member: archive.read(member) for member in expected_members}
+
+
+def _build_spec_members(specs: Collection[EffectSpec], inputs: Collection[bytes]) -> dict[str, bytes]:
+    return {
+        f"res/{spec.path}": build_effect(spec, stock_fxo)
+        for spec, stock_fxo in zip(specs, inputs, strict=True)
+    }
 
 
 def _build_members(client: Path, specs: Collection[EffectSpec]) -> dict[str, bytes]:
-    members = {}
     with ZipFile(client / "res/packages/shaders.pkg") as stock:
-        for spec in specs:
-            stock_fxo = stock.read(spec.path)
-            if sha256(stock_fxo).hexdigest() != spec.sha256:
-                raise ValueError(f"Stock shader has an unexpected SHA-256 in {spec.path}")
-            members[f"res/{spec.path}"] = build_effect(spec, stock_fxo)
-    return members
+        inputs = [stock.read(spec.path) for spec in specs]
+    for spec, stock_fxo in zip(specs, inputs, strict=True):
+        if sha256(stock_fxo).hexdigest() != spec.sha256:
+            raise ValueError(f"Stock shader has an unexpected SHA-256 in {spec.path}")
+    return _build_spec_members(specs, inputs)
 
 
 def make_mod(client: Path, *, probe: bool = False, reuse_verified: bool = False,

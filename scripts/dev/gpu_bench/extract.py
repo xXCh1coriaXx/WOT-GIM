@@ -2,6 +2,7 @@
 
 import json
 import hashlib
+import math
 import os
 from pathlib import Path
 import statistics
@@ -24,6 +25,8 @@ def launch():
     parser.add_argument(
         "--renderdoc", type=Path, default=Path(__file__).resolve().parents[3] / "tools/renderdoc/qrenderdoc.exe"
     )
+    parser.add_argument("--timeout", type=float, default=600.0, help="seconds to wait for RenderDoc (default 600)")
+    parser.add_argument("--dry-run", action="store_true", help="validate inputs and print job without hashing or launching RenderDoc")
     args = parser.parse_args()
     events = {}
     for pair in args.passes + args.dispatches:
@@ -34,37 +37,75 @@ def launch():
     compute = [pair.partition("=")[0] for pair in args.dispatches]
     if not (events or args.cast or args.cost):
         parser.error("Select --pass NAME=EVENT, --dispatch NAME=EVENT, --cast or --cost")
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        parser.error("--timeout must be a finite number greater than 0")
     app = args.renderdoc.resolve(strict=True)
     capture = args.capture.resolve(strict=True)
     out = args.output.resolve()
-    out.mkdir(parents=True, exist_ok=False)
-    with capture.open("rb") as stream:
-        capture_hash = hashlib.file_digest(stream, "sha256").hexdigest()
-    job = dict(
-        capture=str(capture),
-        capture_sha256=capture_hash,
-        output=str(out),
-        passes={name: event for name, event in events.items() if name not in compute},
-        dispatches={name: events[name] for name in compute},
-        cast=args.cast,
-        cost=args.cost,
-    )
-    (out / "capture.json").write_text(json.dumps(job, indent=2), encoding="utf-8")
-    startup = subprocess.STARTUPINFO()
-    startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-    result = subprocess.run(
-        [app, "--python", Path(__file__).resolve()],
-        cwd=app.parent,
-        env=dict(os.environ, GPU_BENCH_JOB=json.dumps(job)),
-        startupinfo=startup,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-        timeout=600,
-    )
-    if result.returncode or not (out / "done").exists():
-        error = out / "error.txt"
-        raise SystemExit(
-            error.read_text(encoding="utf-8") if error.exists() else f"RenderDoc failed ({result.returncode})"
+    if out.exists():
+        parser.error(f"Output directory already exists: {out}")
+    passes = {name: event for name, event in events.items() if name not in compute}
+    dispatches = {name: events[name] for name in compute}
+    capture_mb = capture.stat().st_size / (1024 * 1024)
+    if args.dry_run:
+        print(
+            json.dumps(
+                dict(
+                    dry_run=True,
+                    renderdoc=str(app),
+                    capture=str(capture),
+                    capture_mb=round(capture_mb, 1),
+                    output=str(out),
+                    passes=passes,
+                    dispatches=dispatches,
+                    cast=args.cast,
+                    cost=args.cost,
+                    timeout=args.timeout,
+                ),
+                indent=2,
+            )
         )
+        return
+    out.mkdir(parents=True, exist_ok=False)
+    try:
+        with capture.open("rb") as stream:
+            capture_hash = hashlib.file_digest(stream, "sha256").hexdigest()
+        job = dict(
+            capture=str(capture),
+            capture_sha256=capture_hash,
+            output=str(out),
+            passes=passes,
+            dispatches=dispatches,
+            cast=args.cast,
+            cost=args.cost,
+        )
+        (out / "capture.json").write_text(json.dumps(job, indent=2), encoding="utf-8")
+        startup = subprocess.STARTUPINFO()
+        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        try:
+            result = subprocess.run(
+                [app, "--python", Path(__file__).resolve()],
+                cwd=app.parent,
+                env=dict(os.environ, GPU_BENCH_JOB=json.dumps(job)),
+                startupinfo=startup,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+                timeout=args.timeout,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise SystemExit(
+                f"RenderDoc timed out after {args.timeout:g}s on {capture.name} ({capture_mb:.1f} MiB). "
+                "Re-run with a higher --timeout or fewer modes."
+            ) from exc
+        if result.returncode or not (out / "done").exists():
+            error = out / "error.txt"
+            raise SystemExit(
+                error.read_text(encoding="utf-8") if error.exists() else f"RenderDoc failed ({result.returncode})"
+            )
+    except BaseException:
+        # Remove empty output dir on pre-launch failure; keep capture.json/error.txt for RenderDoc diagnostics.
+        if out.exists() and not any(out.iterdir()):
+            out.rmdir()
+        raise
     print(out)
 
 

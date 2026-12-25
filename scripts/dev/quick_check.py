@@ -33,6 +33,24 @@ _REQUIRED_GAME_FILES = (
     "res/packages/scripts.pkg",
 )
 _FIXTURE_DEPENDENT_TESTS = {"test_asm_kernel.py", "test_particle_kernel.py", "test_unified.py"}
+_SLOW_TEST_PRIORITY = (
+    "test_unified.py",
+    "test_particle_kernel.py",
+    "test_asm_kernel.py",
+    "test_frametime_report.py",
+    "test_settings_examples.py",
+    "test_camera_studio.py",
+    "test_replay_lab.py",
+    "test_host_contracts.py",
+    "test_frame_inspector.py",
+    "test_quick_check.py",
+)
+_SERIAL_TIMING_TESTS = {"test_server_enhancements.py"}
+
+
+def _order_python_tests(files: list[Path]) -> list[Path]:
+    rank = {name: i for i, name in enumerate(_SLOW_TEST_PRIORITY)}
+    return sorted(files, key=lambda p: (rank.get(p.name, len(rank)), p.name))
 
 
 def _is_reparse_or_link(path: Path) -> bool:
@@ -383,9 +401,9 @@ def sources():
     return ok
 
 
-def run(label, *cmd):
+def run(label, *cmd, env=None):
     start = time.monotonic()
-    proc = subprocess.run(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    proc = subprocess.run(cmd, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           encoding="utf-8", errors="replace")
     lines = proc.stdout.splitlines()
     print(f"{label} exit={proc.returncode} ({time.monotonic()-start:.2f}s)",
@@ -400,8 +418,8 @@ def ruff_command() -> list[str] | None:
     return [sys.executable, "-m", "ruff", "check", "."]
 
 
-def run_python_tests(files: list[Path], data_dir: Path) -> bool:
-    """Run each test file in its own process and data folder, a few at a time. They only read the game folder."""
+def run_python_tests(files: list[Path], data_dir: Path, max_workers: int | None = None, label: str = "Python tests") -> bool:
+    """Run each test file in its own process and data folder, parallelized (LPT order)."""
     start = time.monotonic()
 
     def one(path: Path) -> subprocess.CompletedProcess:
@@ -411,14 +429,19 @@ def run_python_tests(files: list[Path], data_dir: Path) -> bool:
                               cwd=ROOT, env={**os.environ, "WOT_GIM_DATA_DIR": str(own_data)}, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
 
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(zip(files, pool.map(one, files)))
+    ordered = _order_python_tests(files)
+    workers = max_workers if max_workers is not None else min(12, max(4, os.cpu_count() or 4))
+    if workers <= 1 or len(ordered) <= 1:
+        results = [(path, one(path)) for path in ordered]
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(zip(ordered, pool.map(one, ordered)))
     failed = [(path, proc) for path, proc in results if proc.returncode]
     for path, proc in failed:
         print(f"{path.name} exit={proc.returncode}", *proc.stdout.splitlines()[-35:], sep="\n", flush=True)
     ran, skipped = (sum(int(n) for _, proc in results for n in re.findall(pattern, proc.stdout, re.M))
                     for pattern in (r"^Ran (\d+) tests?", r"^(?:OK|FAILED) \(.*?skipped=(\d+)"))
-    print(f"Python tests exit={int(bool(failed))} ({time.monotonic() - start:.2f}s): {len(files)} files, {ran} tests, "
+    print(f"{label} exit={int(bool(failed))} ({time.monotonic() - start:.2f}s): {len(files)} files, {ran} tests, "
           f"{len(failed)} files failed, {skipped} skipped", flush=True)
     return not failed
 
@@ -501,6 +524,7 @@ def main():
     if not js:
         parser.error("No JS suites found")
 
+    serial_py_files: list[Path] = []
     with ThreadPoolExecutor(max_workers=6) as pool:
         jobs = [pool.submit(doc_budgets), pool.submit(sources), pool.submit(run, "Settings schema", sys.executable, "scripts/dev/graphics_schema.py", "--check"),
                 pool.submit(run, f"JS ({len(js)} files)", node, "--test", *js)]
@@ -514,14 +538,22 @@ def main():
                 blocked_suites = [pf.name for pf in py_files if pf.name in _FIXTURE_DEPENDENT_TESTS]
                 py_files = [pf for pf in py_files if pf.name not in _FIXTURE_DEPENDENT_TESTS]
                 print(f"BLOCKED {', '.join(blocked_suites)} (missing/invalid fixture: {', '.join(missing_inputs)})", flush=True)
-            jobs.append(pool.submit(run_python_tests, py_files, data_dir))
+            serial_py_files = [pf for pf in py_files if pf.name in _SERIAL_TIMING_TESTS]
+            parallel_py_files = [pf for pf in py_files if pf.name not in _SERIAL_TIMING_TESTS]
+            jobs.append(pool.submit(run_python_tests, parallel_py_files, data_dir))
         if not args.fast and shutil.which("cargo"):
-            jobs.append(pool.submit(run, "cargo test", "cargo", "test", "--manifest-path", "rust/Cargo.toml", "--quiet"))
+            cargo_env = {**os.environ, "WOT_GIM_PYTHON": sys.executable}
+            jobs.append(pool.submit(run, "cargo test", "cargo", "test", "--manifest-path", "rust/Cargo.toml", "--quiet",
+                                    env=cargo_env))
         if ruff := ruff_command():
             jobs.append(pool.submit(run, "ruff", *ruff))
         else:
             print("Ruff unavailable (optional)")
         ok = all([job.result() for job in jobs])
+
+    if serial_py_files:
+        # Run latency-sensitive suites only after cargo/ruff/JS/parallel Python have all finished.
+        ok = run_python_tests(serial_py_files, data_dir, max_workers=1, label="Timing tests") and ok
 
     elapsed = time.monotonic() - start
     budget = 10 if args.fast else 45
