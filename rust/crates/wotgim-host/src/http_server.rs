@@ -42,7 +42,7 @@ use wotgim_core::paths::{
 };
 use wotgim_core::pkg_index::{
     classify_tank_texture, clear_all_pkg_caches, game_art, is_camo_entry, is_hd_vehicle_pkg,
-    map_icon, map_screen_icon, resolve_attachment_assets, resolve_tank_textures, scan_camo_catalog,
+    map_icon, map_icon_absent, map_screen_icon, resolve_attachment_assets, resolve_tank_textures, scan_camo_catalog,
     scan_vehicle_catalog, vehicle_icon, vehicle_icon_big, CAMO_ENCODINGS,
 };
 use wotgim_core::replays::{
@@ -1484,6 +1484,9 @@ fn handle_get(
                 if let Ok(png) = cached_archive_png(&pkg, &entry) {
                     return send_bytes(stream, 200, "image/png", &png, Some("private, max-age=3600"), None, false, close);
                 }
+            }
+            if map_icon_absent(game_dir, q("map")) {
+                return send_bytes(stream, 204, "image/png", &[], None, None, false, close);
             }
             send_json(stream, 404, &json!({"error": "Map preview unavailable"}), false, close)
         }

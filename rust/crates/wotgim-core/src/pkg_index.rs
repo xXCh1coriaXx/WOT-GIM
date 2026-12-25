@@ -1101,6 +1101,19 @@ pub fn map_icon(game_dir: &str, map_name: &str) -> Option<(String, String)> {
         .cloned()
 }
 
+/// True when the game's packages were read and hold no icon for this map, as with some event maps.
+pub fn map_icon_absent(game_dir: &str, map_name: &str) -> bool {
+    let key = map_name.trim().to_ascii_lowercase();
+    let index = get_gui_art_index(game_dir);
+    !key.is_empty()
+        && key
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+        && !index.maps.is_empty()
+        && !index.maps.contains_key(&key)
+        && !index.screen_maps.contains_key(&key)
+}
+
 pub fn map_screen_icon(game_dir: &str, map_name: &str) -> Option<(String, String)> {
     let clean = map_name.trim();
     if clean.is_empty()
