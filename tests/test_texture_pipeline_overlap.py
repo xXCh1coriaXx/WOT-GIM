@@ -6,7 +6,6 @@ recipe digest are all replaced with deterministic fakes.
 import contextlib
 import hashlib
 import os
-import random
 import tempfile
 import threading
 import time
@@ -14,11 +13,11 @@ import unittest
 import zipfile
 from unittest import mock
 
-from PIL import Image
 
 from textures.scripts import tank_packer as tp
 from textures.scripts.dds_pipeline import BuildCancelled
 from textures.scripts.wot_common import calc_dxt_mip_size
+from tests.test_mip_quality import _levels, fake_source
 
 SPEC_TEXTURES = [
     ('T_hull_AM', 'vehicles_level_10_hd.pkg', 32, 16, 64, 32, 'DXT1', 'AM'),
@@ -29,18 +28,6 @@ SPEC_TEXTURES = [
     ('T_track_AM', 'vehicles_level_10_hd.pkg', 16, 8, 32, 16, 'DXT1', 'AM'),
 ]
 SPEC = {'nation': 'british', 'vehicle_dir': 'GB01_Test', 'wotmod': 'test.wotmod', 'textures': SPEC_TEXTURES}
-
-
-def fake_source(**kw):
-    """Deterministic RGBA seeded by texture name and target size."""
-    w, h = kw['target_w'], kw['target_h']
-    rng = random.Random(kw['rel_base_no_ext'])
-    return Image.frombytes('RGBA', (w, h), bytes(rng.getrandbits(8) for _ in range(w * h * 4)))
-
-
-def _levels(w, h, mips_arg):
-    count = int(max(w, h)).bit_length() if str(mips_arg) == '0' else int(mips_arg)
-    return [(max(1, w >> i), max(1, h >> i)) for i in range(count)]
 
 
 def fake_encode(im, fourcc, mips_arg, *args, **kwargs):

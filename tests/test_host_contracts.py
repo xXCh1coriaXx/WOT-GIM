@@ -71,7 +71,6 @@ class HostRouteContractTests(unittest.TestCase):
     def test_safe_get_routes_return_expected_schemas(self) -> None:
         expected_keys = {
             "/api/session": ("token",),
-            "/api/schema": ("graphics", "config_and_textures"),
             "/api/bootstrap": ("config", "status", "revision"),
             "/api/status": ("sync_plan", "job_running", "config_revision"),
             "/api/config": ("config", "revision", "available_models", "fixed_models"),

@@ -1,6 +1,5 @@
 
 import os
-from unified.types import ShadowsConfig
 from unified.types import Config
 from typing import Any, Callable
 
@@ -8,7 +7,7 @@ from textures.scripts.wot_discovery import (
     DEFAULT_CONFIG_PATH,
     normalize_defaults,
 )
-from unified.core.migrations import load_and_migrate_config
+from unified.core.migrations import load_and_migrate_config, normalize_shadows as normalize_shadows
 from unified.core.schema import (
     DEFAULT_AM_MODEL as DEFAULT_AM_MODEL,
     DEFAULT_ANM_MODEL as DEFAULT_ANM_MODEL,
@@ -16,27 +15,10 @@ from unified.core.schema import (
     NATIVE_FEATURE_KEYS as NATIVE_FEATURE_KEYS,
     SCENERY_SHADOW_MEMBERS as SCENERY_SHADOW_MEMBERS,
     SHADER_MEMBERS as SHADER_MEMBERS,
-    normalize_reflections,
-    repair_shadows,
 )
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 _SHADOWS_DIR = os.path.join(REPO_ROOT, "shadows")
-
-
-def normalize_shadows(raw: Any) -> ShadowsConfig:
-    """Return the known shadow settings merged over defaults; settings from removed features are dropped
-    and values the app would not save are repaired."""
-    shadows = dict(DEFAULT_SHADOWS_CONFIG)
-    if isinstance(raw, dict):
-        shadows.update(repair_shadows(raw))
-        # Old proxy INIs implicitly enabled focus whenever the atlas was installed.
-        if "sniper_shadow_focus" not in raw:
-            shadows["sniper_shadow_focus"] = bool(shadows["universal_atlas"])
-        normalize_reflections(raw, shadows)
-        if raw.get("profile") == "stock":  # removed setting: it meant "no native features"
-            shadows.update(dict.fromkeys(NATIVE_FEATURE_KEYS, False))
-    return shadows
 
 
 def effective_compute_mode(compute_mode: str) -> str:

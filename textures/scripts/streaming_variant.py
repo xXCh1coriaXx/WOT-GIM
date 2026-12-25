@@ -11,9 +11,11 @@ the game for a live test is the user's step, and the app's Apply restores the sh
 """
 
 import argparse
+import json
 import os
 import tempfile
 import zipfile
+from typing import Any
 
 from textures.scripts.wot_common import (  # noqa: E402
     CORE_WOTMOD, TYPE_INT, TYPE_NAMES, TYPE_STRING, decode_packed_xml, encode_packed_xml, write_wotmod_stored,
@@ -100,6 +102,17 @@ def inspect_variant(baseline: str, variant: str) -> dict[str, object]:
                 "precache_type": None if mode is None else TYPE_NAMES[mode.val_type]}
 
 
+def read_config(path: str) -> dict[str, Any]:
+    """config.json as it is. Unlike load_config, never creates or rewrites it."""
+    if not os.path.isfile(path):
+        raise FileNotFoundError(f"{path} does not exist; this experiment never creates one")
+    with open(path, encoding="utf-8") as f:
+        config = json.load(f)
+    if not isinstance(config, dict) or not config.get("game_dir"):
+        raise ValueError(f"{path} has no game_dir")
+    return config
+
+
 def main() -> None:
     from textures.scripts import build_mod as b
 
@@ -118,7 +131,6 @@ def main() -> None:
         return
     if args.loadrate is None or not args.out:
         parser.error("--loadrate and --out are required unless --check is given")
-    from textures.scripts.mip_splice_experiment import read_config
     config = read_config(b.DEFAULT_CONFIG_PATH)
     game_dir = config.get("game_dir") or b.DEFAULT_GAME_DIR
     out = os.path.abspath(args.out)

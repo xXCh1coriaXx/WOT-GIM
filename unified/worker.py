@@ -732,17 +732,9 @@ def _run_migrate(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_eve
         mutation_lock,
     )
 
-    if args.paths_json:
-        raw_paths = json.loads(args.paths_json)
-        if not isinstance(raw_paths, dict):
-            raise ValueError("--paths-json must decode to a JSON object")
-    else:
-        raw_paths = {
-            "storage_root": args.storage_root or "",
-            "custom_folders": bool(args.custom_folders),
-            "cache_dir": args.cache_dir or "",
-            "out_dir": args.out_dir or "",
-        }
+    raw_paths = json.loads(args.paths_json)
+    if not isinstance(raw_paths, dict):
+        raise ValueError("--paths-json must decode to a JSON object")
     with CONFIG_IO_LOCK:
         cfg = ensure_unified_config(args.config)
         old_paths = _runtime_paths(cfg)
@@ -750,7 +742,7 @@ def _run_migrate(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_eve
         new_paths = _runtime_paths({**cfg, "paths": norm_paths})
 
     migrate_storage_folders(old_paths, new_paths, move_files=False)
-    needs_move = bool(args.move_files) and any(
+    needs_move = any(
         os.path.normcase(os.path.realpath(old_paths[k])) != os.path.normcase(os.path.realpath(new_paths[k]))
         and os.path.isdir(old_paths[k])
         for k in ("cache_dir", "out_dir")
@@ -1105,13 +1097,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_setup.add_argument("--action", required=True, choices=("tools", "directml", "models", "renderdoc"))
 
     p_mig = sub.add_parser("migrate", help="Migrate storage folders")
-    p_mig.add_argument("--paths-json", default=None)
-    p_mig.add_argument("--storage-root", default="")
-    p_mig.add_argument("--cache-dir", default="")
-    p_mig.add_argument("--out-dir", default="")
-    p_mig.add_argument("--custom-folders", action="store_true")
-    p_mig.add_argument("--move-files", dest="move_files", action="store_true", default=True)
-    p_mig.add_argument("--no-move-files", dest="move_files", action="store_false")
+    p_mig.add_argument("--paths-json", required=True)
 
     p_fsr = sub.add_parser("fsr-replay", help="Run an FSR 4.1.2 lab replay")
     p_fsr.add_argument("--replay-path", required=True)

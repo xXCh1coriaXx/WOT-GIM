@@ -69,14 +69,13 @@ class DeveloperModeTests(unittest.TestCase):
         self.assertEqual(host.request("GET", "/api/inspector")[1]["captures"][0]["name"], self.frame.name)
         self.assertFalse(host.request("GET", "/api/engineering")[1]["connected"])
         self.assertEqual(host.request("POST", "/api/engineering", {}, auth=True)[0], 404)
-        self.assertEqual(host.request("GET", "/api/engineering/ui.js")[0], 404)
         self.gui.write_text(json.dumps({"tab": "inspector", "replayF10": True, "capture": True, "window": {"x": 4}}))
         self.assertEqual(host.request("POST", "/api/developer-mode", {"enabled": False}, auth=True)[0], 200)
         self.assertEqual(json.loads(self.gui.read_text()), {"window": {"x": 4}})
         self.assertEqual(json.loads(self.cfg.read_text()), self.original)
         host.stop()
         host = self.start()
-        for path in ("/api/inspector", "/api/inspector/picture?name=sample.rdc", "/api/engineering/ui.css"):
+        for path in ("/api/inspector", "/api/inspector/picture?name=sample.rdc"):
             self.assertEqual(host.request("GET", path)[0], 404)
         for path, body in [("/api/inspector", {"action": "launch_capture", "replay": "fixture.wotreplay"}),
                            ("/api/replay-lab/fsr", {"capture": True, "replay_path": "fixture.wotreplay"}),

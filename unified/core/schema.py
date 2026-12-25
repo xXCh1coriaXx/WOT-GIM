@@ -40,11 +40,6 @@ VFS_FEATURE_KEYS: tuple[str, ...] = tuple(
 CLIENT_SPECIFIC_KEYS: tuple[str, ...] = tuple(
     opt["key"] for opt in _OPTIONS if opt["group"] == "vfs" and opt.get("client_specific")
 )
-SHADOW_DEPENDENCIES: dict[str, tuple[str, ...]] = {
-    opt["key"]: tuple(opt.get("requires", ()))
-    for opt in _OPTIONS
-    if opt.get("requires")
-}
 CORE_SIG_SHADOW_KEYS: tuple[str, ...] = tuple(
     opt["key"] for opt in _OPTIONS if opt.get("affects_core_sig")
 )
@@ -103,7 +98,6 @@ FAST_MODE_DEFAULTS: dict[str, int] = {
     k: int(v) for k, v in CONFIG_TEXTURE_SCHEMA["fast_mode_defaults"].items()
 }
 UPSCALE_MODES: tuple[str, ...] = tuple(CONFIG_TEXTURE_SCHEMA["upscale_modes"])
-COMPUTE_MODES: tuple[str, ...] = tuple(CONFIG_TEXTURE_SCHEMA["compute_modes"])
 LEGACY_CPU_COMPUTE_MODES: tuple[str, ...] = tuple(CONFIG_TEXTURE_SCHEMA["legacy_cpu_compute_modes"])
 
 _TEX = CONFIG_TEXTURE_SCHEMA["texture_rules"]
@@ -114,10 +108,6 @@ EXCLUDED_TANK_TOKENS: tuple[str, ...] = tuple(_TEX["excluded_tank_tokens"])
 HD_VEHICLE_PKG_PREFIX: str = str(_TEX["hd_vehicle_pkg_prefix"])
 HD_VEHICLE_PKG_MARKER: str = str(_TEX["hd_vehicle_pkg_marker"])
 HD_VEHICLE_EXTRA_PKGS: frozenset[str] = frozenset(_TEX["hd_vehicle_extra_pkgs"])
-SKIN_DIRS: tuple[str, ...] = tuple(_TEX["skin_dirs"])
-PART_RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = tuple(
-    (str(r["id"]), str(r["label"]), tuple(r["keywords"])) for r in _TEX["part_rules"]
-)
 
 _PKGS = CONFIG_TEXTURE_SCHEMA["packages"]
 CORE_WOTMOD: str = str(_PKGS["core"])

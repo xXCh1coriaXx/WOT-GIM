@@ -26,7 +26,7 @@ from unified.core.schema import (
 )
 
 
-def _normalize_shadows_dict(raw: Any) -> dict[str, Any]:
+def normalize_shadows(raw: Any) -> dict[str, Any]:
     shadows = dict(DEFAULT_SHADOWS_CONFIG)
     if isinstance(raw, dict):
         shadows.update(repair_shadows(raw))
@@ -74,7 +74,7 @@ def _migrate_v0_to_v1(cfg: dict[str, Any]) -> dict[str, Any]:
     out["defaults"] = _normalize_defaults_dict(raw_defaults, out["upscale_mode"])
     out["am_model"] = DEFAULT_AM_MODEL
     out["anm_model"] = DEFAULT_ANM_MODEL
-    out["shadows"] = _normalize_shadows_dict(out.get("shadows"))
+    out["shadows"] = normalize_shadows(out.get("shadows"))
 
     if not isinstance(out.get("game_dir"), str) or not out.get("game_dir"):
         from textures.scripts.wot_locate import FALLBACK_GAME_DIR

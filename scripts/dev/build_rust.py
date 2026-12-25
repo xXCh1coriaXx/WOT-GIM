@@ -18,7 +18,6 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = REPO_ROOT / "rust" / "Cargo.toml"
-RELEASE_EXE = REPO_ROOT / "rust" / "target" / "release" / "wot-gim.exe"
 
 
 def release_env() -> dict[str, str]:

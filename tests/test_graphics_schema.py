@@ -44,7 +44,7 @@ class GraphicsSchemaTests(unittest.TestCase):
         self.assertEqual(js_data["schema"], py_schema.GRAPHICS_SCHEMA)
         self.assertEqual(js_data["prog"], list(py_schema.NATIVE_FEATURE_KEYS))
 
-    def test_rust_bootstrap_and_schema_endpoint_match_json(self):
+    def test_rust_bootstrap_matches_json(self):
         import tempfile
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -54,10 +54,6 @@ class GraphicsSchemaTests(unittest.TestCase):
                 st1, boot, _ = host.request("GET", "/api/bootstrap")
                 self.assertEqual(st1, 200)
                 self.assertEqual(boot["graphics_schema"], py_schema.GRAPHICS_SCHEMA)
-                st2, schema_res, _ = host.request("GET", "/api/schema")
-                self.assertEqual(st2, 200)
-                self.assertEqual(schema_res["graphics"], py_schema.GRAPHICS_SCHEMA)
-                self.assertEqual(schema_res["config_and_textures"]["schema_version"], py_schema.CURRENT_SCHEMA_VERSION)
 
 
 class GeneratedCopiesTests(unittest.TestCase):

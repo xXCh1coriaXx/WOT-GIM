@@ -1310,37 +1310,6 @@ pub fn acknowledge_account_discovery(
     })
 }
 
-pub fn set_manual_exclusion(
-    data_root: &Path,
-    vehicle_dir: &str,
-    excluded_flag: bool,
-) -> Result<(), String> {
-    let vdir = vehicle_dir.trim();
-    if vdir.is_empty() {
-        return Err("vehicle_dir is required".to_string());
-    }
-    let _g = accounts_lock().lock().unwrap_or_else(|e| e.into_inner());
-    let mut st = load_accounts_state(data_root);
-    let mut excluded: BTreeSet<String> = st["manual_exclusions"]
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                .collect()
-        })
-        .unwrap_or_default();
-    if excluded_flag {
-        excluded.insert(vdir.to_string());
-    } else {
-        excluded.remove(vdir);
-    }
-    st.insert(
-        "manual_exclusions".into(),
-        Value::Array(excluded.into_iter().map(Value::String).collect()),
-    );
-    save_accounts_state(data_root, &st)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

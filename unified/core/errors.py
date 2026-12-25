@@ -43,15 +43,6 @@ class GimError(Exception):
             self.http_status = http_status
         self.details = details
 
-    def to_dict(self) -> dict[str, Any]:
-        payload: dict[str, Any] = {
-            "error": self.message,
-            "code": self.code,
-        }
-        if self.details:
-            payload["details"] = self.details
-        return payload
-
 
 class ValidationError(GimError, ValueError):
     code = ErrorCode.VALIDATION_ERROR

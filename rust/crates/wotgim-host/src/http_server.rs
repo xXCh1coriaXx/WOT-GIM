@@ -20,7 +20,7 @@ use wotgim_core::accounts::{
     dismiss_automation_job, load_applied_config, load_automation_state, mark_notifications_read,
     parse_account_identity, push_notification, read_automation_prefs, record_automation_job,
     record_delta_applied_tanks, recover_interrupted_automation_jobs, save_applied_config,
-    select_active_account, set_manual_exclusion, snapshot_staleness, sync_snapshot_into_accounts,
+    select_active_account, snapshot_staleness, sync_snapshot_into_accounts,
     unix_now, update_automation_job,
 };
 use wotgim_core::config::{
@@ -48,7 +48,6 @@ use wotgim_core::pkg_index::{
 use wotgim_core::replays::{
     launch_replay, list_and_enrich_replays, parse_wotreplay_metadata, replay_lab_dir,
 };
-use wotgim_core::schema::{config_texture_schema, graphics_schema_json};
 use wotgim_core::status::{
     bootstrap_payload_result, clean_stale_version_packages, equipped_styles, get_unified_status,
     git_info_fast, invalidate_garage_cache, invalidate_storage_usage_cache,
@@ -1162,31 +1161,8 @@ fn handle_get(
             "configured": std::env::var_os("WOT_GIM_ENGINEERING_CONNECTOR").is_some_and(|p| !p.is_empty())
                 && developer_enabled(state)
         }), false, close),
-        "/api/engineering/ui.js" | "/api/engineering/ui.css" => {
-            let js = req.path.ends_with(".js");
-            let op = if js { "script" } else { "style" };
-            let mime = if js { "application/javascript" } else { "text/css" };
-            if let Some(Value::String(source)) = engineering(state, &json!({"op":op})) {
-                return send_bytes(stream, 200, mime, source.as_bytes(), Some("no-store"), None, false, close);
-            }
-            send_json(stream, 404, &json!({"error":"Unavailable"}), false, close)
-        }
         "/api/inspector" | "/api/inspector/picture" if !developer_enabled(state) =>
             send_json(stream, 404, &json!({"error":"Developer mode is off"}), false, close),
-
-        "/api/schema" => send_json(
-            stream,
-            200,
-            &json!({
-                "graphics": graphics_schema_json(),
-                "config_and_textures": {
-                    "schema_version": config_texture_schema().schema_version,
-                    "fixed_models": fixed_models_json(),
-                },
-            }),
-            gzip,
-            close,
-        ),
 
         "/api/bootstrap" => {
             let rescan = q("rescan") == "1";
@@ -2315,61 +2291,6 @@ fn handle_mutating(
             send_json(stream, 200, &json!({"plan": st["sync_plan"]}), gzip, close)
         }
 
-        ("POST", "/api/camo-selection") => {
-            let _lock = config_io_lock().lock().unwrap_or_else(|e| e.into_inner());
-            let Some(paths_arr) = payload.get("camo_textures").and_then(|v| v.as_array()) else {
-                return send_json(stream, 400, &json!({"error": "A list of texture paths is required"}), false, close);
-            };
-            let current = match load_canonical_config(&state.config_path) {
-                Ok(c) => c,
-                Err(e) => return send_json(stream, 400, &json!({"error": e}), false, close),
-            };
-            let mut cfg_data = current.clone();
-            let Some(obj) = cfg_data.as_object_mut() else {
-                return send_json(stream, 500, &json!({"error": "Invalid config structure"}), false, close);
-            };
-            let scale_override = match payload.get("scale") {
-                None => current.get("camo_scale").and_then(|v| v.as_i64()).filter(|&n| n == 2 || n == 4),
-                Some(Value::Null) => {
-                    obj.remove("camo_scale");
-                    None
-                }
-                Some(Value::String(s)) if s.is_empty() || s == "default" => {
-                    obj.remove("camo_scale");
-                    None
-                }
-                Some(v) if !v.is_boolean() => match v.as_i64() {
-                    Some(s @ (2 | 4)) => {
-                        obj.insert("camo_scale".into(), Value::from(s));
-                        Some(s)
-                    }
-                    _ => return send_json(stream, 400, &json!({"error": "Upscale factor must be Default, 2×, or 4×"}), false, close),
-                },
-                _ => return send_json(stream, 400, &json!({"error": "Upscale factor must be Default, 2×, or 4×"}), false, close),
-            };
-            obj.insert("camo_textures".into(), Value::Array(paths_arr.clone()));
-            if let Err(e) = validate_and_normalize_config(&mut cfg_data, &current) {
-                return send_json(stream, 400, &json!({"error": e}), false, close);
-            }
-            if let Err(e) = save_config_atomic(&state.config_path, &cfg_data) {
-                return send_json(stream, 400, &json!({"error": e}), false, close);
-            }
-            let saved = load_canonical_config(&state.config_path).unwrap_or(cfg_data);
-            send_json(
-                stream,
-                200,
-                &json!({
-                    "camo_textures": saved.get("camo_textures").cloned().unwrap_or_else(|| json!([])),
-                    "scale": effective_camo_scale(&saved),
-                    "scale_override": scale_override,
-                    "config": saved,
-                    "revision": config_revision(&saved),
-                }),
-                gzip,
-                close,
-            )
-        }
-
         ("POST", "/api/ui-state") => {
             let Some(obj) = payload.as_object() else {
                 return send_json(stream, 400, &json!({"error": "Invalid ui-state data"}), false, close);
@@ -2616,20 +2537,6 @@ fn handle_mutating(
             )
         }
 
-        ("POST", "/api/accounts/exclude") => {
-            let vdir = payload.get("vehicle_dir").and_then(|v| v.as_str()).unwrap_or("");
-            let excl = payload.get("excluded").and_then(|v| v.as_bool()).unwrap_or(true);
-            if let Err(e) = set_manual_exclusion(&state.data_root, vdir, excl) {
-                return send_json(stream, 400, &json!({"error": e}), false, close);
-            }
-            let cfg = match load_canonical_config(&state.config_path) {
-                Ok(c) => c,
-                Err(err) => return send_json(stream, 400, &json!({"error": err}), false, close),
-            };
-            let (summary, _) = accounts_payload(state, &cfg, false);
-            send_json(stream, 200, &json!({"ok": true, "accounts": summary}), gzip, close)
-        }
-
         ("POST", "/api/automation/run") => {
             let cfg = match load_canonical_config(&state.config_path) {
                 Ok(c) => c,
@@ -2827,7 +2734,6 @@ fn handle_mutating(
                 "migrate".to_string(),
                 "--paths-json".to_string(),
                 paths_json,
-                "--move-files".to_string(),
             ];
             if state.job_mgr.start_worker_job(
                 "Moving your files".to_string(),
@@ -3662,7 +3568,7 @@ mod tests {
         assert!(setup_body["version"].is_string());
 
         // A normal session cannot list saved frames or read their thumbnails.
-        for path in ["/api/inspector", "/api/inspector/picture?name=x.png", "/api/engineering/ui.js"] {
+        for path in ["/api/inspector", "/api/inspector/picture?name=x.png"] {
             let resp = http_roundtrip(port, &format!(
                 "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"));
             assert!(resp.starts_with("HTTP/1.1 404"));

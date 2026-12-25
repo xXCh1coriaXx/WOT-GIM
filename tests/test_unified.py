@@ -243,22 +243,16 @@ class TestUnifiedWebGUI(unittest.TestCase):
                                 self.assertIn(image.mode, ("RGB", "RGBA"))
 
                 _json_hdr = _auth_headers(base)
-                request = urllib.request.Request(
-                    f"{base}/api/camo-selection",
-                    data=json.dumps({"camo_textures": [camo], "scale": 2}).encode(),
-                    headers=_json_hdr,
-                )
-                with urllib.request.urlopen(request, timeout=10) as response:
-                    camo_saved = json.load(response)
-                    self.assertEqual(camo_saved["camo_textures"], [camo])
-                    self.assertEqual(camo_saved["scale"], 2)
-                request = urllib.request.Request(
-                    f"{base}/api/config",
-                    data=json.dumps({"config": camo_saved["config"], "revision": camo_saved["revision"]}).encode(),
-                    headers=_json_hdr,
-                )
-                with urllib.request.urlopen(request, timeout=10) as response:
-                    self.assertEqual(json.load(response)["config"]["camo_textures"], [camo])
+                def save_camos(entries):
+                    with urllib.request.urlopen(f"{base}/api/config", timeout=10) as response:
+                        current = json.load(response)
+                    body = {"config": {**current["config"], "camo_textures": entries, "camo_scale": 2},
+                            "revision": current["revision"]}
+                    request = urllib.request.Request(f"{base}/api/config", data=json.dumps(body).encode(), headers=_json_hdr)
+                    with urllib.request.urlopen(request, timeout=10) as response:
+                        return json.load(response)["config"]["camo_textures"]
+
+                self.assertEqual(save_camos([camo]), [camo])
 
                 specs = wot_discovery.resolve_camo_specs(tmp, {camo}, 2)
                 self.assertEqual([spec.entry for spec in specs], [camo])
@@ -273,11 +267,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 with urllib.request.urlopen(f"{base}/api/camo-textures", timeout=10) as response:
                     camos = json.load(response)["textures"]
                 self.assertTrue(any(item["entry"] == added and not item["selected"] for item in camos))
-                request = urllib.request.Request(f"{base}/api/camo-selection",
-                                                 data=json.dumps({"camo_textures": [added]}).encode(),
-                                                 headers=_json_hdr)
-                with urllib.request.urlopen(request, timeout=10) as response:
-                    self.assertEqual(json.load(response)["camo_textures"], [added])
+                self.assertEqual(save_camos([added]), [added])
                 self.assertEqual(json.loads(cfg.read_text(encoding="utf-8"))["camo_textures"], [added])
                 original = wot_discovery.resolve_camo_specs(tmp, {added})[0]
                 with zipfile.ZipFile(packages / "patch.pkg", "w") as zf:

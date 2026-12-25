@@ -64,33 +64,27 @@ class NormalizeShadowsTests(unittest.TestCase):
             self.assertFalse(core.normalize_shadows(old)["screen_space_reflections"])
 
     def test_either_old_reflection_option_migrates_to_the_one_switch(self):
-        from unified.core.migrations import _normalize_shadows_dict
-
-        for normalize in (core.normalize_shadows, _normalize_shadows_dict):
-            for ssr in (False, True):
-                for v2 in (False, True):
-                    for v3 in (False, True):
-                        for atlas in (False, True):
-                            with self.subTest(normalize=normalize.__name__, ssr=ssr, v2=v2, v3=v3, atlas=atlas):
-                                got = normalize({"screen_space_reflections": ssr, "ssr_v2": v2, "ssr_v3": v3, "universal_atlas": atlas})
-                                self.assertEqual(got["screen_space_reflections"], (ssr or v2 or v3) and atlas)
-                                self.assertNotIn("ssr_v2", got)
-                                self.assertNotIn("ssr_v3", got)
-                                self.assertEqual(normalize(got), got)
+        for ssr in (False, True):
+            for v2 in (False, True):
+                for v3 in (False, True):
+                    for atlas in (False, True):
+                        with self.subTest(ssr=ssr, v2=v2, v3=v3, atlas=atlas):
+                            got = core.normalize_shadows({"screen_space_reflections": ssr, "ssr_v2": v2, "ssr_v3": v3, "universal_atlas": atlas})
+                            self.assertEqual(got["screen_space_reflections"], (ssr or v2 or v3) and atlas)
+                            self.assertNotIn("ssr_v2", got)
+                            self.assertNotIn("ssr_v3", got)
+                            self.assertEqual(core.normalize_shadows(got), got)
 
     def test_reflection_parts_follow_their_parent_and_old_profiles_keep_both_kinds(self):
-        from unified.core.migrations import _normalize_shadows_dict
-
         parts = ("ssr_surface_reflections", "ssr_water_reflections", "ssr_water_shader")
-        for normalize in (core.normalize_shadows, _normalize_shadows_dict):
-            old = normalize({"screen_space_reflections": True, "universal_atlas": True})
-            self.assertEqual([old[part] for part in parts], [True, True, False])
-            for parent in (False, True):
-                for values in itertools.product((False, True), repeat=3):
-                    with self.subTest(normalize=normalize.__name__, parent=parent, values=values):
-                        got = normalize({"screen_space_reflections": parent, "universal_atlas": True, **dict(zip(parts, values))})
-                        self.assertEqual(tuple(got[part] for part in parts), values if parent else (False,) * 3)
-                        self.assertEqual(normalize(got), got)
+        old = core.normalize_shadows({"screen_space_reflections": True, "universal_atlas": True})
+        self.assertEqual([old[part] for part in parts], [True, True, False])
+        for parent in (False, True):
+            for values in itertools.product((False, True), repeat=3):
+                with self.subTest(parent=parent, values=values):
+                    got = core.normalize_shadows({"screen_space_reflections": parent, "universal_atlas": True, **dict(zip(parts, values))})
+                    self.assertEqual(tuple(got[part] for part in parts), values if parent else (False,) * 3)
+                    self.assertEqual(core.normalize_shadows(got), got)
 
     def test_removed_settings_are_dropped(self):
         old = {"profile": "universal", "cpu_io_tuning": True, "frame_pacing": True, "p_cores_only": True,

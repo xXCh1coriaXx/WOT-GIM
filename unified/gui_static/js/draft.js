@@ -58,7 +58,6 @@ let lastReportedDirty = false;
     if (settingsDot) {
       const failure = Boolean(state.setupError || state.status?.client?.valid === false);
       const setupWarn = (state.setup?.items || []).some((i) => i.state === "action" || i.state === "warning");
-      const dirtySettings = Boolean(diff?.dirtyTabs?.settings);
       const kind = failure ? "error" : setupWarn ? "warning" : "edit";
       settingsDot.dataset.kind = kind;
       settingsDot.textContent = kind !== "edit" ? "!" : "";

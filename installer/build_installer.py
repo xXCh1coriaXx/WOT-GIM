@@ -24,7 +24,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALLER = ROOT / "installer"
-MANIFEST_PATH = INSTALLER / "dist_manifest.json"
 CACHE = INSTALLER / ".cache"
 BUILD = INSTALLER / "build"
 STAGE = BUILD / "stage"
