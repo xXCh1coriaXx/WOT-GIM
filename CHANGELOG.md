@@ -3,6 +3,20 @@
 ## Unreleased
 
 - **Security:** a web page open in your browser could ask the running app for a file on another computer, and Windows would then try to sign in to that computer. The app now refuses such requests before opening anything.
+- **Restore and uninstall:**
+  - Both work again after a game update. The mod's own DLL and INI files are removed, and a game program the app does not recognise is left alone.
+  - With a saved profile from before the shadow options, another tool's files or your own game configs no longer make Restore fail.
+  - Uninstall restores every game client the app applied mods to, starting with clients you Apply to from now on. A leftover folder without the game no longer blocks it.
+  - If the settings file is damaged, the uninstaller asks before it continues without restoring.
+- **Fixes:**
+  - Moving the storage folders stops before copying if a different file with the same name is already there. It used to overwrite that file.
+  - A blocked settings save now gives an error instead of possibly leaving a half-written file.
+  - A new install starts with no camouflage selected and a streaming profile that fits your graphics card.
+  - "Sharpened before" now appears for textures already in the cache.
+  - Adding, changing or removing your own camouflage image now marks the camouflage package for a rebuild. If you already use one, this happens once after the update.
+  - Work folders left behind by an interrupted build are cleaned up.
+  - Setup refuses a colour model download that does not match the expected file.
+- **CPU optimizer:** removed the custom memory allocator, which was already switched off, and `AutoExitBattleSec`, which did nothing. Installed copies show as out of date until the next Apply.
 - **Extended scenery detail** costs less processor time: the shadow index it enlarges is filled with a faster loop, with identical shadows. In two replays each way on one PC, a frame took 5.05 ms instead of 5.32 ms to prepare (4.42 ms with the option off).
 - **Development:** the spike profiler (`Profile=1`) also samples the TBB worker threads, and `ProfileFromFrame` lets it record the start of a battle.
 - **Shader fixes and speed** (not yet tried in game; measured on one saved frame at 2560×1440):
