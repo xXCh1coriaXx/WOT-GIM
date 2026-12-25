@@ -53,6 +53,18 @@ class CacheIntegrityTests(unittest.TestCase):
         self.assertEqual(len(list(Path(result["dest"]).iterdir())), 4)  # set aside, never deleted
         self.assertEqual(cache_integrity.scan([str(self.cache)])["damaged"], [])
 
+    def test_repeated_quarantine_keeps_every_copy(self):
+        from unittest import mock
+        self.cache.mkdir(exist_ok=True, parents=True)
+        source = self.cache / "same.png"
+        root = self.root / "quarantine"
+        report = {"damaged": [{"path": str(source)}], "temps": []}
+        with mock.patch.object(cache_integrity.time, "strftime", return_value="same-second"):
+            for data in (b"one", b"two", b"three"):
+                source.write_bytes(data)
+                cache_integrity.quarantine(report, str(root))
+        self.assertCountEqual([p.read_bytes() for p in root.rglob("*.png")], [b"one", b"two", b"three"])
+
     def test_missing_folder_and_clean_cache(self):
         self.png("aaaa_model_8x8.png")
         report = cache_integrity.scan([str(self.cache), str(self.root / "nope"), ""])
