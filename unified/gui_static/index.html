@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>WOT G.I.M — WoT 3.0</title>
   <link rel="icon" href="/favicon.ico" />
+  <link rel="preload" as="image" href="/api/game-art?kind=scene&name=09" />
   <link rel="stylesheet" href="/static/css/tokens.css" />
   <link rel="stylesheet" href="/static/css/base.css" />
   <link rel="stylesheet" href="/static/css/components.css" />
@@ -202,6 +203,7 @@
             <p class="muted" id="wotmodInventoryState" role="status">Checking package files…</p>
             <div class="wotmod-files" id="wotmodInventoryTable" role="region" aria-labelledby="wotmodInventoryTitle" tabindex="0" hidden>
               <table>
+                <caption class="sr-only">Installed and built package files</caption>
                 <thead>
                   <tr>
                     <th scope="col">Package</th>
@@ -879,7 +881,7 @@
                 <ul class="setup-list" id="setupItems"></ul>
                 <details class="setup-all" id="setupAll">
                   <summary id="setupAllSummary">Show all checks</summary>
-                  <table class="check-table"><tbody id="setupTable"></tbody></table>
+                  <table class="check-table"><caption class="sr-only">Setup checks</caption><tbody id="setupTable"></tbody></table>
                 </details>
               </section>
             </section>
@@ -953,7 +955,7 @@
                   <button type="button" class="btn btn-secondary btn-sm" id="btnMoveStorage" title="Move everything to another folder or drive">Move…</button>
                 </div>
                 <div class="storage-bar" id="storageBar" role="img" aria-label="Storage used"></div>
-                <table class="check-table storage-table"><tbody id="storageUsageList">
+                <table class="check-table storage-table"><caption class="sr-only">Storage usage by folder</caption><tbody id="storageUsageList">
                   <tr><td colspan="3" class="muted">Reading the folders…</td></tr>
                 </tbody></table>
                 <p class="muted" id="storageFree"></p>
@@ -988,7 +990,7 @@
                     <strong>Finished upscales per tank</strong>
                     <p class="muted">Deletes the finished upscales of one tank. Files another tank also uses stay. The tank needs them again at its next build, which can take hours.</p>
                     <p class="muted" id="tankCacheSummary" role="status">Check to see how much each tank uses.</p>
-                    <table class="check-table storage-table" id="tankCacheTable" hidden><tbody id="tankCacheList"></tbody></table>
+                    <table class="check-table storage-table" id="tankCacheTable" hidden><caption class="sr-only">Finished upscales per tank</caption><tbody id="tankCacheList"></tbody></table>
                   </div>
                   <div class="action-row">
                     <button type="button" class="btn btn-secondary btn-sm" id="btnScanTankCache">Check</button>
@@ -1072,7 +1074,7 @@
               </section>
               <section class="card" aria-labelledby="appAboutTitle">
                 <h3 class="card-title" id="appAboutTitle">About</h3>
-                <table class="check-table"><tbody>
+                <table class="check-table"><caption class="sr-only">Application information</caption><tbody>
                   <tr><th scope="row">Version</th><td id="appVersion">…</td></tr>
                   <tr><th scope="row">Data folder</th><td><span id="appDataDir">…</span> <button type="button" class="btn btn-secondary btn-xs" id="btnOpenDataDir">Open folder</button></td></tr>
                 </tbody></table>
@@ -1110,7 +1112,7 @@
               <section class="card" aria-labelledby="modelsTitle">
                 <h3 class="card-title" id="modelsTitle">AI models</h3>
                 <p class="muted">Light AI uses only the colour model. Fast mode skips all three.</p>
-                <table class="check-table"><tbody>
+                <table class="check-table"><caption class="sr-only">AI upscaling models</caption><tbody>
                   <tr><th scope="row">Colour</th><td><code>4x-PBRify_UpscalerSPANV4</code></td></tr>
                   <tr><th scope="row">Surface</th><td><code>4x-Normal-RG0-DXT5nm</code></td></tr>
                   <tr><th scope="row">Cut-outs and masks</th><td><code>4xLSDIRCompactC3</code></td></tr>
@@ -1188,7 +1190,7 @@
 
                 <section class="card" id="gitCard" aria-labelledby="gitTitle" hidden>
                   <h3 class="card-title" id="gitTitle">Source version</h3>
-                  <table class="check-table"><tbody id="gitInfoGrid"></tbody></table>
+                  <table class="check-table"><caption class="sr-only">Source version details</caption><tbody id="gitInfoGrid"></tbody></table>
                 </section>
               </div>
             </section>

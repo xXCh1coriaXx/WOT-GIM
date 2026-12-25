@@ -75,6 +75,7 @@
   .graphics-page { grid-template-columns:1fr; }
   .graphics-nav { position:static; flex-direction:row; flex-wrap:wrap; }
   .graphics-nav button { font-size:15px; padding:8px; }
+  .graphics-nav button[aria-selected="true"] { border-left-color:transparent; border-left-width:1px; border-bottom:2px solid var(--accent); }
 }
 @media(max-width:1050px) {
   .replay-toolbar, .settings-nav { position:static; }
@@ -83,8 +84,8 @@
 @media(max-width:900px) {
   .graphics-layout, .battle-library { grid-template-columns:minmax(0,1fr); }
   .graphics-side, #battleDetails { position:static; max-height:none; }
-  #battleDetails { grid-row:1; }
-  .battle-library > div { max-height:55vh; overflow:auto; }
+  #battleDetails { grid-row:1; position:static; max-height:none; }
+  .battle-map-frame { height:120px; }
   .workspace-banner { padding:16px; }
   .graphics-side .feature-panel { max-width:100%; }
 }
@@ -92,24 +93,15 @@
 #battleDetails { display:block; padding:16px; }
 #battleDetails p { margin:7px 0; }
 #battleDetails h3 { margin:6px 0; }
-#battleDetails .battle-map { aspect-ratio:500/235; margin-bottom:14px; max-height:clamp(100px,19vh,260px); }
 #battleDetails button { width:100%; margin-top:6px; }
 #textureComparison.expanded .comparison-viewport { max-height:calc(100vh - 200px); }
 #featureMedia { min-width:0; }
 .feature-panel { display:block; }
 @media(max-height:820px) {
-  #battleDetails .battle-map { max-height:100px; }
   .workspace-banner, .graphics-page > .page-head { padding-block:14px; }
 }
 
 #setupTrack { flex-direction:row; }
-@media (min-width:760px) and (max-width:900px) {
-  .battle-library { grid-template-columns:minmax(0,1.35fr) minmax(270px,1fr); gap:12px; }
-  #battleDetails { grid-row:auto; position:sticky; top:104px; max-height:calc(100vh - 260px); }
-  .battle-library > div { max-height:none; overflow:visible; }
-  .battle-library .replay-art { display:none; }
-  .battle-library .replay-row { flex-wrap:wrap; padding-left:var(--space-3); }
-}
 
 /* Checkpoint 3: EU account bar, discovery prompt, new-vehicle notice, and Activity centre */
 .account-bar {
@@ -197,7 +189,7 @@
 .dev-milestone-card.is-selected { border-color:var(--accent); background:var(--accent-soft); }
 .dev-milestone-top { display:flex; justify-content:space-between; gap:8px; font-size:13px; }
 .dev-subnav { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:12px; }
-.dev-subnav .filter-btn.active { border-color:var(--accent); color:var(--accent-hover); background:var(--accent-soft); }
+.dev-subnav .filter-btn.active { border-color:var(--gold); color:var(--gold); background:var(--gold-soft); }
 #devTaskControls { display:flex; flex-wrap:wrap; gap:10px; margin-bottom:12px; }
 #devTaskSearch { flex:1 1 240px; max-width:460px; }
 .dev-split { display:grid; grid-template-columns:minmax(0,1fr) minmax(320px,1.2fr); gap:16px; align-items:start; }
@@ -208,7 +200,7 @@
   transition:border-color 140ms ease, background-color 140ms ease;
 }
 .dev-task-row:hover { border-color:var(--border-strong); background:var(--bg-elevated); }
-.dev-task-row.is-selected { border-color:var(--accent); border-left-color:var(--accent); background:var(--accent-soft); }
+.dev-task-row.is-selected { border-color:var(--gold); border-left-color:var(--gold); background:var(--gold-soft); }
 .dev-task-row-top { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:4px; }
 .dev-task-title { font-weight:600; margin-bottom:4px; }
 .dev-task-detail { position:sticky; top:82px; padding:16px 18px; }
@@ -235,7 +227,7 @@
 .tab-panel.active { animation:panel-in 160ms ease-out; }
 @keyframes panel-in { from { opacity:.65; transform:translateY(3px); } to { opacity:1; transform:none; } }
 :is(.dev-task-row, .dev-subnav button, .audio-vol input, #accountSelect, #garageOwnership):focus-visible {
-  outline:2px solid var(--accent); outline-offset:2px;
+  outline:2px solid var(--gold); outline-offset:2px;
 }
 @media (prefers-reduced-motion: reduce) {
   .tab-panel.active, .dev-task-row { animation:none; transition:none; }
@@ -245,6 +237,10 @@
   .dev-task-detail { position:static; }
   .dev-task-list { max-height:48vh; }
   .audio-vol { width:100%; justify-content:space-between; }
+}
+@media (max-width:640px) {
+  .dev-banner { padding:14px 16px; }
+  .battle-meta { grid-template-columns:repeat(2, minmax(0, 1fr)); }
 }
 #applyDetailsDialog { width:min(640px, calc(100% - 32px)); }
 .sync-plan-fold { margin-top:6px; }

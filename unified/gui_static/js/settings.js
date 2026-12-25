@@ -502,9 +502,17 @@ export async function loadStorage() {
     if (request !== storageRequest) return;
     state.storage = result;
     renderStorage();
-  } catch {
+  } catch (err) {
     if (request !== storageRequest) return;
-    $("storageUsageList").innerHTML = '<tr><td colspan="3" class="muted">Couldn\'t read the storage folders.</td></tr>';
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 3;
+    td.className = "muted";
+    td.textContent = err?.message
+      ? `Couldn't read the storage folders: ${err.message}`
+      : "Couldn't read the storage folders.";
+    tr.appendChild(td);
+    $("storageUsageList").replaceChildren(tr);
   }
 }
 

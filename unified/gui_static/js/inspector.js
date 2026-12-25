@@ -4,12 +4,17 @@ import { showPage } from "./shell.js";
 
   // Frame Inspector page: the saved F10 frames. Frames are saved from the Replays page (js/replays.js).
   export const inspector = { data: { captures: [] }, message: "" };
+  let inspectorSeq = 0;
 
   export async function loadInspector() {
+    const seq = ++inspectorSeq;
     try {
-      inspector.data = await apiFetch("/api/inspector");
+      const data = await apiFetch("/api/inspector");
+      if (seq !== inspectorSeq) return;
+      inspector.data = data;
       inspector.message = "";
     } catch (err) {
+      if (seq !== inspectorSeq) return;
       inspector.message = `Frame Inspector: ${err.message}`;
     }
     renderInspector();
@@ -35,6 +40,7 @@ import { showPage } from "./shell.js";
   }
 
   export function clearInspector() {
+    inspectorSeq++;
     inspector.data = { captures: [] };
     inspector.message = "";
     renderInspFrames([]);
@@ -49,10 +55,14 @@ import { showPage } from "./shell.js";
   }
 
   async function showInspectorFrame(name) {
+    const seq = ++inspectorSeq;
     try {
-      inspector.data = await apiFetch("/api/inspector", { method: "POST", body: { action: "show", name } });
+      const data = await apiFetch("/api/inspector", { method: "POST", body: { action: "show", name } });
+      if (seq !== inspectorSeq) return;
+      inspector.data = data;
       inspector.message = "";
     } catch (err) {
+      if (seq !== inspectorSeq) return;
       inspector.message = err.message;
     }
     renderInspector();

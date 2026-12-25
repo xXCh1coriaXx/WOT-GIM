@@ -265,6 +265,8 @@ async function checkEngineering(epoch) {
   } catch {
     if (epoch === generation) detachEngineering();
   } finally {
+    clearTimeout(timer);
+    timer = null;
     if (retry && epoch === generation) timer = setTimeout(() => checkEngineering(epoch), 5000);
   }
 }
@@ -341,6 +343,8 @@ export function bindDeveloperMode() {
     renderDevelopmentWorkspace();
   });
   $("btnDevRefresh")?.addEventListener("click", () => {
+    clearTimeout(timer);
+    timer = null;
     if (state.developerMode) checkEngineering(generation);
   });
 }

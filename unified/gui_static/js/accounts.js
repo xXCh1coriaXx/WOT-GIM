@@ -109,11 +109,27 @@ export async function loadAutomation() {
   renderAutomationSettings();
 }
 
+const DISCOVERY_BUTTON_IDS = [
+  "btnDiscoveryReview",
+  "btnDiscoveryEnable",
+  "btnDiscoverySkip",
+  "btnNewVehReview",
+  "btnNewVehEnable",
+  "btnNewVehSkip",
+];
+let discoveryBusy = false;
+
 export async function acknowledgeDiscovery(choice, vehicleDirs = null) {
+  if (discoveryBusy) return;
   const acc = activeAccountRecord();
   const prompt = state.accounts?.discovery_prompt;
   const accountId = prompt?.account_id || acc?.account_id || "";
   if (!accountId) return;
+  discoveryBusy = true;
+  for (const id of DISCOVERY_BUTTON_IDS) {
+    const btn = $(id);
+    if (btn) btn.disabled = true;
+  }
   const seq = ++accountsSeq;
   try {
     const body = { account_id: accountId, choice };
@@ -149,7 +165,14 @@ export async function acknowledgeDiscovery(choice, vehicleDirs = null) {
       else switchVehicleView("catalog");
     }
   } catch (err) {
+    if (seq !== accountsSeq) return;
     toast(`Could not update discovery choice: ${err.message}`, "err");
+  } finally {
+    discoveryBusy = false;
+    for (const id of DISCOVERY_BUTTON_IDS) {
+      const btn = $(id);
+      if (btn) btn.disabled = false;
+    }
   }
 }
 
@@ -393,11 +416,13 @@ export function bindAccountsAndAutomation() {
   $("btnDiscoveryEnable")?.addEventListener("click", () => acknowledgeDiscovery("enable"));
   $("btnDiscoverySkip")?.addEventListener("click", () => acknowledgeDiscovery("skip"));
 
-  $("btnNewVehReview")?.addEventListener("click", () => {
+  $("btnNewVehReview")?.addEventListener("click", async () => {
     state.catalogReturnTo = "tanks";
     state.catalogGarageOnly = true;
     state.vehicleView = "catalog";
     showPage("vehicles");
+    if (!state.catalogLoaded) await loadCatalog();
+    else switchVehicleView("catalog");
   });
   $("btnNewVehEnable")?.addEventListener("click", () => {
     const dirs = (state.accounts?.new_observations || []).map((v) => v.vehicle_dir);
@@ -437,8 +462,8 @@ export function bindAccountsAndAutomation() {
     try {
       await apiFetch("/api/automation/notifications/read", { method: "POST", body: {} });
       await loadAutomation();
-    } catch {
-      // ignore
+    } catch (err) {
+      toast(`Couldn't mark notifications as read: ${err.message}`, "err");
     }
   });
 

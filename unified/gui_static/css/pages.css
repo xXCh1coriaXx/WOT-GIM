@@ -2141,6 +2141,9 @@ button.tank-card:hover,
 
 @media (max-width: 640px) {
   #myTanksGrid { grid-template-columns: 1fr; }
+  .tank-slot, .tank-card-add { min-height: 188px; }
+  .tank-card-add { contain-intrinsic-size: 280px 188px; }
+  .vehicle-slot { height: auto; min-height: 76px; }
   .compact .tank-card { padding-left: 100px; flex-wrap: wrap; gap: var(--space-1); }
   .compact .tank-flag, .compact .tank-art { width: 96px; }
   .compact .tank-card-status { width: 100%; }
@@ -2311,6 +2314,10 @@ button.tank-card:hover,
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: var(--space-3);
   margin-top: var(--space-3);
+}
+
+@media (max-width: 900px) {
+  .choice-row { grid-template-columns: 1fr; }
 }
 
 .choice {

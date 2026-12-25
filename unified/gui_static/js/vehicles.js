@@ -220,16 +220,16 @@ import { openTextureComparison } from "../comparison.js";
     const skinsToggles = $("vehSkinsToggles");
     if (skinDirs.length > 0) {
       const enabledSkins = new Set(tank.include_skins_chassis || []);
-      skinsToggles.innerHTML = skinDirs.map((skin) => `
+      setHtml(skinsToggles, skinDirs.map((skin) => `
         <label class="toggle-row">
           <input type="checkbox" data-veh-skin-chassis="${escapeHtml(skin)}" ${enabledSkins.has(skin) ? "checked" : ""} />
           <span>${escapeHtml(styleNames.get(skin) || skin)}</span>
           <span class="pill pill-accent">Equipped</span>
         </label>
-      `).join("");
+      `).join(""));
       skinsRow.hidden = false;
     } else {
-      skinsToggles.innerHTML = "";
+      setHtml(skinsToggles, "");
       skinsRow.hidden = true;
     }
 
@@ -560,8 +560,8 @@ import { openTextureComparison } from "../comparison.js";
     const vehState = getVehicleState(key);
     renderVehicleHeader(tank);
     if (!force && vehState.loading && activeTexLoad?.key === key) {
-      // Another tank took the request number meanwhile; take it back so the reply is not thrown away.
-      vehicleTexRequest = activeTexLoad.request;
+      // Keep the sequence number strictly monotonic while adopting the in-flight request.
+      activeTexLoad.request = ++vehicleTexRequest;
       renderActiveVehicleTextures();
       return activeTexLoad.promise;
     }
@@ -572,7 +572,8 @@ import { openTextureComparison } from "../comparison.js";
     }
     vehState.loading = true;
     renderActiveVehicleTextures();
-    const promise = (async () => {
+    const load = { key, request, promise: null };
+    load.promise = (async () => {
       try {
         const { amScale, anmScale } = tankEffectiveScales(tank);
         const qs = new URLSearchParams({
@@ -584,24 +585,24 @@ import { openTextureComparison } from "../comparison.js";
           anm_scale: String(anmScale),
         });
         const data = await apiFetch(`/api/tank-textures?${qs}`);
-        if (request !== vehicleTexRequest) return;
+        if (load.request !== vehicleTexRequest) return;
         vehState.textures = data.textures || [];
         vehState.skinDirs = data.skin_dirs || [];
         vehState.includeSkinsChassis = data.include_skins_chassis || [];
         vehState.loaded = true;
         vehState.error = "";
       } catch (err) {
-        if (request !== vehicleTexRequest) return;
+        if (load.request !== vehicleTexRequest) return;
         vehState.error = err.message;
         $("vehTexSummary").textContent = `Could not read the textures: ${err.message}`;
       } finally {
-        if (request === vehicleTexRequest || state.activeVehicle !== key) vehState.loading = false;
-        if (activeTexLoad?.request === request) activeTexLoad = null;
-        if (request === vehicleTexRequest) renderActiveVehicleTextures();
+        if (load.request === vehicleTexRequest || state.activeVehicle !== key) vehState.loading = false;
+        if (activeTexLoad === load) activeTexLoad = null;
+        if (load.request === vehicleTexRequest) renderActiveVehicleTextures();
       }
     })();
-    activeTexLoad = { key, request, promise };
-    return promise;
+    activeTexLoad = load;
+    return load.promise;
   }
 
   let catalogRequest = 0;
