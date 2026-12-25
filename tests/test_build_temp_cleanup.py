@@ -17,6 +17,28 @@ KEEP = ("zzz_wotgim_core.wotmod", ".tank-ab12.wotmod", ".tank-ab12.tmp", "tank-a
 
 
 class BuildTempCleanupTests(unittest.TestCase):
+    def test_build_respects_shared_cache_before_sweeping_or_starting_jobs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            out = root / "out"
+            out.mkdir()
+            self._make(out)
+            paths = {"out_dir": str(out), "cache_dir": str(root / "cache"),
+                     "attachment_cache_dir": str(root / "cache" / "attachments")}
+            cfg = {"game_dir": str(root / "game")}
+            with mock.patch.object(core, "ensure_unified_config", return_value=cfg), \
+                    mock.patch.object(core.ClientDeploymentTarget, "capture", return_value=mock.Mock(mods_dir=None)), \
+                    mock.patch.object(worker, "_build_runtime", return_value={"build_attachments": None}), \
+                    mock.patch.object(worker, "_runtime_paths", return_value=paths), \
+                    mock.patch.object(worker, "_run_subjobs") as run:
+                for target, key in (("tank", "cache_dir"), ("attachments", "attachment_cache_dir")):
+                    args = argparse.Namespace(target=target, config="unused", mark=False)
+                    with self.subTest(target=target), mutation_lock(str(root / "other"), paths[key]):
+                        with self.assertRaises(BusyError):
+                            worker._run_build(args, mock.Mock(), threading.Event())
+                        run.assert_not_called()
+                        self.assertTrue((out / OURS[0]).exists())
+
     def _make(self, out):
         for name in OURS + KEEP:
             Path(out, name).write_bytes(b"x")

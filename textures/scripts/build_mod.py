@@ -571,7 +571,8 @@ def main():
     gpu_id = args.gpu_id if args.gpu_id is not None else configured_gpu_id(config or {})
     mark_badges = args.mark or (bool(config.get("mark_badges", False)) if config and not args.mark else False)
 
-    with mutation_lock(game_dir, args.out_dir):
+    caches = (DEFAULT_CACHE_DIR,) if args.all or args.textures or args.patch_sync else ()
+    with mutation_lock(game_dir, args.out_dir, *caches):
         remove_stale_build_temp_files(args.out_dir)
         if args.patch_sync:
             cfg_for_sync = config if config is not None else load_config(cfg_path)

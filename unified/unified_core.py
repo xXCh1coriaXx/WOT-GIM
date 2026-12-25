@@ -1,3 +1,4 @@
+import os
 import shutil as shutil
 from textures.scripts.wot_common import CAMOS_WOTMOD as CAMOS_WOTMOD
 from textures.scripts.wot_common import CORE_META_ID as CORE_META_ID
@@ -163,13 +164,11 @@ def main() -> None:
         with mutation_lock(game_dir, out_dir):
             build_unified_core_wotmod(game_dir, cfg, out_dir=out_dir)
         return
-    if args.apply:
-        with mutation_lock(game_dir, out_dir):
-            apply_unified(game_dir, cfg, out_dir=out_dir, build_missing_textures=True, apply_native=True)
-        return
-    if args.patch_sync:
-        with mutation_lock(game_dir, out_dir):
-            apply_unified(game_dir, cfg, out_dir=out_dir, build_missing_textures=True, apply_native=False)
+    if args.apply or args.patch_sync:
+        # The CLI deployer uses the texture packers' default cache paths.
+        cache = app_paths.CACHE_DIR
+        with mutation_lock(game_dir, out_dir, cache, os.path.join(cache, "attachments")):
+            apply_unified(game_dir, cfg, out_dir=out_dir, build_missing_textures=True, apply_native=args.apply)
         return
 
     parser.print_help()

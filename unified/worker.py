@@ -583,7 +583,7 @@ def _run_apply_core(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_
 
         subjobs.append(("Blocked changes", None, _report_blocked, {"exclusive": True}))
 
-    with mutation_lock(cfg["game_dir"], out_dir):
+    with mutation_lock(cfg["game_dir"], out_dir, paths["cache_dir"], paths.get("attachment_cache_dir", "")):
         remove_stale_build_temp_files(out_dir)
         res = _run_subjobs(subjobs, emitter, cancel_event)
 
@@ -661,7 +661,8 @@ def _run_build(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_event
         subjobs.append(deploy_subjob(deployment, out_dir, packages, depends_on=sorted(built),
                                      force_refresh=(target == "all")))
 
-    with mutation_lock(cfg["game_dir"], out_dir):
+    caches = () if target in ("core", "replay_studio") else (paths["cache_dir"], paths.get("attachment_cache_dir", ""))
+    with mutation_lock(cfg["game_dir"], out_dir, *caches):
         remove_stale_build_temp_files(out_dir)
         res = _run_subjobs(subjobs, emitter, cancel_event)
 
@@ -1010,7 +1011,7 @@ def _run_delta_job(
             native=None,
         ))
 
-    with mutation_lock(game_dir, out_dir):
+    with mutation_lock(game_dir, out_dir, paths["cache_dir"]):
         remove_stale_build_temp_files(out_dir)
         res = _run_subjobs(subjobs, emitter, cancel_event)
 
