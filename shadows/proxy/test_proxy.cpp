@@ -1646,6 +1646,12 @@ int CheckOwnTankSss(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DComp
     CHECK(lit(px[3]), "OBB: back-facing own-tank pixel darkened");
     CHECK(lit(px[4]), "OBB: unoccluded own-tank pixel darkened");
 
+    // Caught in the middle of a write: the last stable pose is used, not a frame without the pass.
+    shm->seq += 1;
+    CHECK(RunSssFrame(rig, SssEnd::TargetChange, probes, 5, px), "Read failed");
+    CHECK(shadowed(px[0]) && lit(px[1]), "A write in progress dropped the own-tank pass");
+    shm->seq += 1;
+
     // Fresh memory with no own tank skips the pass; stale memory falls back to close range.
     publish(0, 0);
     CHECK(RunSssFrame(rig, SssEnd::TargetChange, probes, 5, px), "Read failed");

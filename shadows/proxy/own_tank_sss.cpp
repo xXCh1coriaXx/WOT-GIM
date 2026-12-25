@@ -174,11 +174,14 @@ Pass::ShmState Pass::ReadShm(ULONGLONG nowMs, uint32_t* outObbCount, OwnTankObb 
             break;
         }
     }
-    if (!stable) {
+    // The game's Python takes far longer to write than these retries: skipping the pass here made the
+    // shadows blink for a frame. The last stable pose is about a frame old, which the box padding covers.
+    if (stable) {
+        memcpy(&m_lastShm, words, sizeof(m_lastShm));
+    } else if (m_lastShm.magic == 0u) {
         return ShmState::Skip;
     }
-    OwnTankShm snap;
-    memcpy(&snap, words, sizeof(snap));
+    const OwnTankShm& snap = m_lastShm;
 
     if (snap.magic != kShmMagic || snap.version != kShmVersion || snap.pid != m_pid) {
         return ShmState::Fallback;

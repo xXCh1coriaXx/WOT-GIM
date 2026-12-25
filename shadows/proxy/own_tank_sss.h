@@ -79,6 +79,7 @@ private:
     // Shared memory reader (zero syscalls per frame once mapped)
     HANDLE m_shmHandle = nullptr;
     const volatile uint8_t* m_shmView = nullptr;
+    OwnTankShm m_lastShm = {};  // last stable read, used when the game is caught writing
     ULONGLONG m_nextOpenMs = 0;
     uint32_t m_pid = 0;
 
