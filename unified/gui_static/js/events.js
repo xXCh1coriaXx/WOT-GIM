@@ -33,6 +33,13 @@ import { openTextureComparison } from "../comparison.js";
         return;
       }
       if (!event.target.matches?.(".vehicle-preview-image, .catalog-preview-image")) return;
+      // One retry: the app may just be busy or restarting.
+      const image = event.target;
+      if (!image.dataset.retried) {
+        image.dataset.retried = "1";
+        setTimeout(() => { image.src = image.src; }, 5000);
+        return;
+      }
       const previewBtn = event.target.closest("button.camo-card-preview");
       if (previewBtn) {
         previewBtn.disabled = true;

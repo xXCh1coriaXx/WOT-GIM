@@ -138,7 +138,7 @@
 #activityNotifBadge { cursor:pointer; }
 .activity-centre {
   display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:14px;
-  flex:0 1 auto; min-height:0; overflow-y:auto; scrollbar-width:thin;
+  flex:0 1 auto; min-height:80px; overflow-y:auto; scrollbar-width:thin;
   padding-bottom:10px; border-bottom:1px solid var(--border);
 }
 .activity-col h4 { margin:0 0 8px; font:700 12px var(--font-heading); text-transform:uppercase; letter-spacing:.09em; color:var(--text-muted); }
@@ -159,6 +159,7 @@
 .auto-notif-row:last-child { margin-bottom:0; }
 .auto-notif-row.is-read { border-left-color:var(--border-strong); opacity:.78; }
 #activityModeBadge, #activityNotifBadge { margin-left:6px; }
+@media (max-width:1050px) { .activity-centre { min-height:0; } }
 @media (max-width:700px) {
   .account-bar, .new-vehicles-notice { padding:10px; }
   .account-bar .select { width:100%; max-width:none; }

@@ -513,7 +513,7 @@
     box-shadow: -14px 0 30px rgba(0, 0, 0, 0.55);
   }
   .activity-drawer:not(.collapsed) .drawer-body { flex: 1; min-height: 0; }
-  .activity-drawer:not(.collapsed) .activity-queue { max-height: min(40vh, 340px); }
+  .activity-drawer:not(.collapsed) .activity-queue { max-height: min(28vh, 340px); }
   .activity-drawer:not(.collapsed) .activity-centre { grid-template-columns: 1fr; }
   .app-shell:has(.activity-drawer:not(.collapsed)) .main-content { width: calc(100% - 420px); margin-inline: 0 auto; }
   .bottom-dock:has(.activity-drawer:not(.collapsed)) .apply-bar { padding-right: 440px; }
@@ -535,6 +535,7 @@
 }
 
 .queue-row {
+  position: relative;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
@@ -594,7 +595,7 @@
 
 .log-tail {
   flex: 1 1 0;
-  min-height: max(140px, 35%);
+  min-height: max(110px, 35%);
   overflow-y: auto;
   scrollbar-width: thin;
   font-family: var(--font-mono);

@@ -133,6 +133,7 @@ let lastReportedDirty = false;
         row.querySelector(".queue-fill").style.width = pct + "%";
         row.title = tooltip(j);
         row.querySelector(".queue-status").textContent = statusText(j);
+        row.querySelector(".visually-hidden").textContent = j.detail || "";
       });
       return;
     }
@@ -144,6 +145,7 @@ let lastReportedDirty = false;
           <span class="queue-dot ${escapeHtml(j.status)}" aria-hidden="true"></span>
           <span class="queue-name">${escapeHtml(j.label)}</span>
           <span class="queue-status">${escapeHtml(statusText(j))}</span>
+          <span class="visually-hidden">${escapeHtml(j.detail || "")}</span>
           <div class="queue-bar"><div class="queue-fill ${escapeHtml(j.status)}" style="width: ${pct}%"></div></div>
         </div>`;
     }).join("");

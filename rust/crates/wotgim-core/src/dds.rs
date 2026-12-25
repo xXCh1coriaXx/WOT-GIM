@@ -503,14 +503,18 @@ pub fn apply_camo_palette_rgb(img: &RgbaImage, palette: &[[u8; 4]]) -> Vec<u8> {
 }
 
 pub fn encode_rgb_png(width: u32, height: u32, rgb: &[u8]) -> Result<Vec<u8>, String> {
+    encode_png(width, height, png::ColorType::Rgb, rgb)
+}
+
+fn encode_png(width: u32, height: u32, color: png::ColorType, pixels: &[u8]) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     {
         let mut encoder = png::Encoder::new(Cursor::new(&mut out), width, height);
-        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_color(color);
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_compression(png::Compression::Fast);
         let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
-        writer.write_image_data(rgb).map_err(|e| e.to_string())?;
+        writer.write_image_data(pixels).map_err(|e| e.to_string())?;
     }
     Ok(out)
 }
@@ -697,7 +701,17 @@ pub fn fitted_png_file(path: &Path, palette: &[[u8; 4]]) -> Result<FittedPng, St
     let (sz, mt) = crate::paths::file_stat_token(path).ok_or_else(|| "Preview file not found".to_string())?;
     cached_fitted(format!("png|{}|{sz}|{mt}|{palette:?}", path.display()), || {
         let raw = fs::read(path).map_err(|e| e.to_string())?;
-        fit_rgba(decode_png_to_rgba(&raw)?, false, palette)
+        let img = decode_png_to_rgba(&raw)?;
+        if !palette.is_empty() {
+            return fit_rgba(img, false, palette);
+        }
+        // Full detail serves this file as it is, so the reduced copy keeps its alpha too.
+        let full = (img.width, img.height);
+        if full.0.max(full.1) <= FITTED_MAX_EDGE {
+            return Ok(FittedPng { png: raw, full });
+        }
+        let small = downscale_rgba(&img, FITTED_MAX_EDGE);
+        Ok(FittedPng { png: encode_png(small.width, small.height, png::ColorType::Rgba, &small.data)?, full })
     })
 }
 
@@ -1010,6 +1024,20 @@ mod tests {
             let img = decode_png_to_rgba(&out.png).unwrap();
             assert_eq!((img.width, img.height), (2048, 4));
             assert_eq!(img.data[..3], first_pixel);
+        }
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn fitted_png_keeps_alpha_like_the_full_file() {
+        let path = std::env::temp_dir().join(format!("wotgim_fitted_{}.png", std::process::id()));
+        for (width, fitted) in [(4096u32, 2048), (16, 16)] {
+            let pixels = [10, 20, 30, 0].repeat(width as usize * 8);
+            fs::write(&path, encode_png(width, 8, png::ColorType::Rgba, &pixels).unwrap()).unwrap();
+            let out = fitted_png_file(&path, &[]).unwrap();
+            let img = decode_png_to_rgba(&out.png).unwrap();
+            assert_eq!((out.full, img.width), ((width, 8), fitted));
+            assert_eq!(img.data[..4], [10, 20, 30, 0]);
         }
         let _ = fs::remove_file(&path);
     }

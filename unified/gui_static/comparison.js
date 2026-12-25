@@ -54,6 +54,8 @@ async function loadFullDetail(images) {
     image.replaceWith(full);
   }));
   if (signal.aborted) return;
+  // The next zoom or resize tries again.
+  loads.forEach((load, i) => { if (load.status === "rejected") images[i].fullUrl = urls[i]; });
   showDetails(loads.some((load) => load.status === "rejected") ? "Full detail couldn't be loaded" : "");
 }
 
@@ -370,6 +372,9 @@ export function bindComparisonDialog() {
   $("comparisonView").addEventListener("change", updateComparisonView);
   $("comparisonPrevious").addEventListener("click", () => navigateComparison(-1));
   $("comparisonNext").addEventListener("click", () => navigateComparison(1));
+
+  // Fullscreen, or a window resize can enlarge the picture past its reduced copy.
+  new ResizeObserver(() => syncDetail($("comparisonStage"))).observe($("comparisonStage"));
 
   const viewport = $("comparisonViewport");
   const applyZoomFactor = (next, anchor = null) => {

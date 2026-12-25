@@ -208,3 +208,22 @@ test("Garage controls reflect live inheritance and keep a staged update visible 
   ui.renderMyTanks();
   assert.match(cards(), /No tanks match/);
 });
+
+test("Build queue keeps a failed job's reason readable without a mouse", () => {
+  const { ui, element } = load();
+  ui.state.drawerCollapsed = false;
+  ui.state.jobRunning = true;
+  ui.state.jobs = [{ id: 1, label: "Tiger", status: "error", detail: "Disk <full>" }, { id: 2, label: "E50", status: "queued" }];
+  ui.renderActivityQueue();
+  assert.match(element("activityQueue").innerHTML, /class="visually-hidden">Disk &lt;full&gt;</);
+
+  // Progress updates the existing row in place.
+  ui.state.jobs = [{ id: 1, label: "Tiger", status: "running", percent: 5, detail: "Reading" }, { id: 2, label: "E50", status: "queued" }];
+  ui.renderActivityQueue();
+  const parts = { ".queue-fill": { style: {} }, ".queue-status": {}, ".visually-hidden": {} };
+  Object.assign(element("activityQueue"), { childElementCount: 2, children: [{ querySelector: (sel) => parts[sel] }, {}] });
+  Object.assign(ui.state.jobs[0], { percent: 40, detail: "Upscaling" });
+  ui.renderActivityQueue();
+  assert.equal(parts[".queue-status"].textContent, "40%");
+  assert.equal(parts[".visually-hidden"].textContent, "Upscaling");
+});

@@ -235,9 +235,12 @@ class TestUnifiedWebGUI(unittest.TestCase):
                     ("/api/texture-image?" + urlencode({"entry": camo, "variant": "built"}), (2048, 2048)),
                     (f"/api/preview?file={cache}&full=1", (4096, 2048)),
                     (f"/api/preview?file={cache}", (112, 56)),
+                    ("/api/texture-image?" + urlencode({"entry": entry, "variant": "built", "fit": "1"}), (2048, 1024)),
+                    (f"/api/preview?file={cache}&full=1&fit=1", (2048, 1024)),
                 ):
                     with self.subTest(endpoint=endpoint):
                         with urllib.request.urlopen(base + endpoint, timeout=10) as response:
+                            self.assertEqual(response.headers.get("X-Full-Size"), "4096x2048" if "fit=1" in endpoint else None)
                             with Image.open(io.BytesIO(response.read())) as image:
                                 self.assertEqual(image.size, size)
                                 self.assertIn(image.mode, ("RGB", "RGBA"))

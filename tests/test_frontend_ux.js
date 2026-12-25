@@ -171,13 +171,17 @@ test("comparison.js has no window globals, separates vanilla/upscaled layers, cy
       },
     },
     window: {},
+    ResizeObserver: class {
+      constructor(fn) { this.fn = fn; }
+      observe(target) { target.resized = this.fn; }
+    },
     requestAnimationFrame: (fn) => frames.push(fn),
     URLSearchParams,
     console,
   };
   const stripped = compSrc
     .replace(/^(\s*)export\s+/gm, "$1")
-    + "\nglobalThis.testCmp = { bindComparisonDialog, openComparisonModal, finalizeComparisonImages };\n";
+    + "\nglobalThis.testCmp = { bindComparisonDialog, openComparisonModal, finalizeComparisonImages,\n  setController: (c) => { comparison.controller = c; } };\n";
   vm.runInNewContext(stripped, context);
 
   get("comparisonZoom").options = [{ value: "fit", dataset: {} }, { value: "1", dataset: {} }, { value: "2", dataset: {} }];
@@ -199,6 +203,15 @@ test("comparison.js has no window globals, separates vanilla/upscaled layers, cy
   assert.equal(left.className, "comparison-vanilla");
   assert.equal(right.className, "comparison-upscaled");
   assert.ok(ui.stage.children.some((c) => c.className === "comparison-handle"));
+  // A larger window asks for the full picture.
+  const { clientWidth } = ui.stage;
+  Object.assign(left, { fullUrl: "/full", naturalWidth: 100 });
+  context.testCmp.setController({ signal: { aborted: true } });
+  ui.stage.clientWidth = 500;
+  ui.stage.resized();
+  assert.equal(left.fullUrl, "");
+  assert.match(ui.details.textContent, /Loading full detail/);
+  ui.stage.clientWidth = clientWidth;
 
   const pressV = () => {
     for (const fn of docListeners.get("keydown") || []) {
@@ -262,7 +275,10 @@ test("comparison zoom swaps the reduced picture for full detail only when it is 
       return Object.assign(makeDomElement("", "img"), {
         naturalWidth: 8192,
         naturalHeight: 8192,
-        async decode() { loaded.push(this.src); },
+        async decode() {
+          loaded.push(this.src);
+          if (loaded.length === 1) throw new Error("server busy");
+        },
       });
     },
     console,
@@ -285,10 +301,67 @@ test("comparison zoom swaps the reduced picture for full detail only when it is 
   assert.equal(shown, small);
   assert.match(get("comparisonDetails").textContent, /Loading full detail/);
   await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(loaded, ["/full"]);
+  assert.equal(shown, small);
+  assert.match(get("comparisonDetails").textContent, /couldn't be loaded/);
+  // A failed load is tried again.
+  context.testCmp.syncDetail({ clientWidth: 8192, children: [small] });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(loaded, ["/full", "/full"]);
   assert.equal(shown.naturalWidth, 8192);
   assert.equal(shown.className, "comparison-upscaled");
   assert.equal(get("comparisonDetails").textContent, "Sharper 8192×8192");
+});
+
+test("comparison reads the texture's real size from the reduced copy's response", async () => {
+  const requested = [];
+  const revoked = [];
+  const context = {
+    document: {}, window: {}, console, Number,
+    fetch: async (url) => {
+      requested.push(url);
+      return { ok: true, blob: async () => ({}), headers: { get: () => (url.includes("small") ? "1024x512" : "8192x4096") } };
+    },
+    URL: { createObjectURL: () => "blob:1", revokeObjectURL: (url) => revoked.push(url) },
+    Image: function Image() {
+      return Object.assign(makeDomElement("", "img"), { naturalWidth: 1024, naturalHeight: 512, async decode() {} });
+    },
+  };
+  vm.runInNewContext(readGui("comparison.js").replace(/^(\s*)export\s+/gm, "$1")
+    + "\nglobalThis.testCmp = { loadFittedImage };\n", context);
+  const { signal } = new AbortController();
+  const big = await context.testCmp.loadFittedImage("/x?big", "", signal);
+  assert.deepEqual([big.fullWidth, big.fullHeight, big.fullUrl], [8192, 4096, "/x?big"]);
+  const small = await context.testCmp.loadFittedImage("/x?small", "", signal);
+  assert.equal(small.fullUrl, undefined);
+  assert.deepEqual(requested, ["/x?big&fit=1", "/x?small&fit=1"]);
+  assert.deepEqual(revoked, ["blob:1", "blob:1"]);
+});
+
+test("status redraws keep loaded pictures, and the log follows only from its end", () => {
+  const source = bundle(["state", "api", "core", "graphics_schema", "apply", "tanks", "draft", "shell", "dashboard", "vehicles"])
+    + "\nglobalThis.testParts = { setHtml, appendLogNodes };\n";
+  const context = {
+    document: { getElementById: () => null, querySelectorAll: () => [], querySelector: () => null },
+    window: {}, URLSearchParams, console, setTimeout, clearTimeout,
+  };
+  vm.runInNewContext(source, context);
+  let writes = 0;
+  const box = { checked: true, defaultChecked: false };
+  const list = { childElementCount: 1, querySelectorAll: () => [box], set innerHTML(_) { writes += 1; } };
+  context.testParts.setHtml(list, "<img>");
+  context.testParts.setHtml(list, "<img>");
+  assert.equal(writes, 1);
+  assert.equal(box.checked, false);
+  context.testParts.setHtml(list, "<b>");
+  assert.equal(writes, 2);
+
+  const log = (scrollTop) => {
+    const tail = { scrollTop, scrollHeight: 1000, clientHeight: 200, childElementCount: 1, appendChild() { this.scrollHeight += 20; } };
+    context.testParts.appendLogNodes(tail, {});
+    return tail.scrollTop;
+  };
+  assert.equal(log(800), 1020);
+  assert.equal(log(300), 300);
 });
 
 test("vehCategoryBar supports Arrow/Home/End roving tabindex and broken preview image disables button", () => {
@@ -364,14 +437,20 @@ test("vehCategoryBar supports Arrow/Home/End roving tabindex and broken preview 
   const previewBtn = makeDomElement("", "button");
   previewBtn.disabled = false;
   let replacedNode = null;
+  const retries = [];
+  context.setTimeout = (fn) => retries.push(fn);
   const imgTarget = {
+    dataset: {},
     matches: (sel) => sel.includes(".catalog-preview-image"),
     closest: (sel) => (sel === "button.camo-card-preview" ? previewBtn : null),
     replaceWith: (node) => { replacedNode = node; },
   };
-  for (const fn of docListeners.get("error") || []) {
-    fn({ target: imgTarget });
-  }
+  const failImage = () => { for (const fn of docListeners.get("error") || []) fn({ target: imgTarget }); };
+  failImage();
+  assert.equal(retries.length, 1);
+  assert.equal(replacedNode, null);
+  failImage();
+  assert.equal(retries.length, 1);
   assert.equal(previewBtn.disabled, true);
   assert.equal(previewBtn.title, "Preview unavailable");
   assert.equal(replacedNode.textContent, "Preview unavailable");

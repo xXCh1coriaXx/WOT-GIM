@@ -19,7 +19,7 @@ const source = bundle(files) + `
     globalThis[name] = () => {};
   }
   refreshStatus = async () => {};
-  scheduleRefreshStatus = () => {};
+  scheduleRefreshStatus = () => { globalThis.statusRefreshes += 1; };
   scheduleRefreshStorage = () => {};
   toast = (message, kind) => globalThis.toasts.push([message, kind]);
   showVerifyResults = (checks) => globalThis.verifyShown.push(checks);
@@ -61,7 +61,7 @@ function load() {
     document: { getElementById: element, querySelectorAll: () => [], querySelector: () => null },
     window: {}, URLSearchParams, EventSource: FakeEventSource, console, setTimeout, clearTimeout,
     setInterval: () => 0, clearInterval: () => {},
-    toasts: [], verifyShown: [], confirms: [], confirmAnswer: true, conflictAnswer: "keep",
+    toasts: [], verifyShown: [], confirms: [], confirmAnswer: true, conflictAnswer: "keep", statusRefreshes: 0,
   };
   vm.runInNewContext(source, context);
   const ui = context.testUI;
@@ -178,6 +178,19 @@ test("the just-applied message is retired for a run this page did not watch, and
   ui.state.lastOutcome.played = true;
   es.emit("state", { jobs: [], running: false, revision: 4, last_outcome: applied });
   assert.equal(ui.state.lastOutcome.played, true);
+});
+
+test("one finished step of a longer run refreshes the tank status", () => {
+  const { ui, context } = load();
+  ui.connectSSE();
+  const es = FakeEventSource.latest;
+  const jobs = (first) => [{ id: 1, status: first, label: "Tiger" }, { id: 2, status: "queued", label: "E50" }];
+  es.emit("queue", { jobs: jobs("running"), revision: 5 });
+  assert.equal(context.statusRefreshes, 0);
+  es.emit("queue", { jobs: jobs("done"), revision: 6 });
+  assert.equal(context.statusRefreshes, 1);
+  es.emit("queue", { jobs: jobs("done"), revision: 7 });
+  assert.equal(context.statusRefreshes, 1);
 });
 
 test("the done event records failure, cancel and success; verify results open the dialog", () => {
