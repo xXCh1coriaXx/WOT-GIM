@@ -1,17 +1,44 @@
 """Tests for configuration schema migrations (v0 -> v1), one-time backups, and Rust/Python parity."""
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from unified.core.errors import ConfigVersionError
-from unified.core.migrations import load_and_migrate_config, migrate_config_dict
+from unified.core.migrations import backup_config_file, load_and_migrate_config, migrate_config_dict
 from unified.core.schema import CURRENT_SCHEMA_VERSION
 from tests._rust_host import RustHostServer
 
 
 class ConfigMigrationTests(unittest.TestCase):
+    def test_competing_backup_published_during_flush_wins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "config.json"
+            src.write_bytes(b"second")
+            backup = src.with_name("config.v0.bak.json")
+            sync = os.fsync
+
+            def competing_writer(fd):
+                sync(fd)
+                backup.write_bytes(b"first")
+
+            with mock.patch("os.fsync", side_effect=competing_writer):
+                self.assertEqual(backup_config_file(str(src), 0), str(backup))
+            self.assertEqual(backup.read_bytes(), b"first")
+            self.assertEqual(set(src.parent.iterdir()), {backup, src})
+
+    def test_directory_is_not_a_backup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "config.json"
+            src.write_bytes(b"{}")
+            src.with_name("config.v0.bak.json").mkdir()
+            with self.assertRaises(OSError):
+                load_and_migrate_config(str(src))
+            self.assertEqual(src.read_bytes(), b"{}")
+
     def test_v0_migrates_to_v1_with_one_time_backup_and_preserves_omitted_camos(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = Path(tmp) / "config.json"

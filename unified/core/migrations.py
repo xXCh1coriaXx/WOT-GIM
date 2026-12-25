@@ -181,7 +181,7 @@ def backup_config_file(config_path: str, from_version: int) -> str | None:
         return None
     root, _ext = os.path.splitext(abs_path)
     bak_path = f"{root}.v{from_version}.bak.json"
-    if os.path.exists(bak_path):
+    if os.path.isfile(bak_path) and not os.path.islink(bak_path):
         return bak_path
     with open(abs_path, "rb") as src:
         raw_bytes = src.read()
@@ -192,14 +192,20 @@ def backup_config_file(config_path: str, from_version: int) -> str | None:
             dst.write(raw_bytes)
             dst.flush()
             os.fsync(dst.fileno())
-        os.replace(tmp_path, bak_path)
-    except Exception:
-        if os.path.exists(tmp_path):
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
-        raise
+        # Windows rename refuses an existing destination. POSIX rename replaces it.
+        try:
+            if os.name == "nt":
+                os.rename(tmp_path, bak_path)
+            else:
+                os.link(tmp_path, bak_path)
+        except FileExistsError:
+            if not os.path.isfile(bak_path) or os.path.islink(bak_path):
+                raise
+    finally:
+        try:
+            os.unlink(tmp_path)
+        except FileNotFoundError:
+            pass
     return bak_path
 
 
