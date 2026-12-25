@@ -1,4 +1,4 @@
-"""Compiled pixel shaders for scenery shadows, shadow resolve, and TAA experiments.
+"""Compiled pixel shaders for scenery shadows and shadow resolve.
 
 Stages 13-18 of ``shadow/asm.{10,11}.dx11.fxo`` resolve the scenery shadow atlas at the highest
 shadow quality, with zero to two cloud layers. The stock filter reaches about one texel however
@@ -18,8 +18,6 @@ from struct import unpack_from
 from shadows import shadow_kernel
 from shadows.shadow_kernel import _read_chunks, _write_chunks
 
-# TSSAA: #1 resolve, #10 output + sharpen. Identical stages in taa.10 and taa.11.
-TAA_SOURCES = {1: Path(__file__).with_name("taa_resolve.hlsl"), 10: Path(__file__).with_name("taa_post.hlsl")}
 ASM_SOURCE = Path(__file__).with_name("asm_soft.hlsl")
 # Same picture as the bytecode they replace, for less GPU time. Stage 1 of volumetric_shadows is guarded by
 # its effect digest, the dynamic_shadows stages by the program digests of shadow_kernel.
@@ -127,13 +125,6 @@ def patch_asm_dxbc(stock: bytes, stage_index: int, overrides: dict[str, str] | N
     defines = _defines(chunks[b"RDEF"], stage_index) | (overrides or {})
     header = "".join(f"#define {name} {value}\n" for name, value in defines.items())
     return replace_program(chunks, header.encode("ascii") + ASM_SOURCE.read_bytes(), b"ps_5_0")
-
-
-def patch_taa_dxbc(stock: bytes, stage_index: int) -> bytes:
-    """EU taa.10/.11 stages 1 and 10 have fixed offsets and slots, guarded by the effect digest."""
-    if stage_index not in TAA_SOURCES:
-        raise ValueError(f"TAA stage {stage_index} has no anti-aliasing patch")
-    return replace_program(_read_chunks(stock), TAA_SOURCES[stage_index].read_bytes(), b"ps_4_0")
 
 
 def _resolve_defines(stage_index: int) -> dict[str, str]:

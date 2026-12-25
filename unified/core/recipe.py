@@ -259,7 +259,6 @@ def _core_config_signature(game_dir: str, config: dict[str, Any]) -> str:
                      "unified/garage_sync/py27_pyc.py",
                      "shadows/asm_kernel.py", "shadows/asm_soft.hlsl", "shadows/build.py", "shadows/effect.py",
                      "shadows/particle_kernel.py", "shadows/shadow_kernel.py", "shadows/shadow_resolve.hlsl",
-                     "shadows/taa_resolve.hlsl", "shadows/taa_post.hlsl",
                      "shadows/foam_textures.py",
                      "shadows/patch_water_effects.py", "shadows/patch_xml_optimizations.py",
                      "textures/scripts/wot_common.py", "textures/scripts/packed_xml.py"):

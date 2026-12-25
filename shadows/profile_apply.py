@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 
 from shadows.build import (
-    CLIENT_VERSION, EFFECT_SPECS, TAA_EXPERIMENT_SPECS, MOD_DIRECTORY, MOD_NAME, PROJECT_DIR, PROFILE_STATE,
+    CLIENT_VERSION, EFFECT_SPECS, MOD_DIRECTORY, MOD_NAME, PROJECT_DIR, PROFILE_STATE,
     ModPackageIndex, check_client, index_mod_packages, make_mod, scan_resource_conflicts, validate_mod_package,
 )
 from shadows.resource_probe import MOD_RESOURCE
@@ -71,6 +71,7 @@ PROXY_INI_MARKER = "eu_shadow_proxy.ini".encode("utf-16-le")
 CPU_OPT_INI_MARKER = "wot_cpu_opt.ini".encode("utf-16-le")
 
 OLD_CONTACT_RESOURCES = {f"res/shaders/std_effects/ss_shadows.{level}.dx11.fxo" for level in (10, 11)}
+OLD_TAA_RESOURCES = frozenset(f"res/shaders/anti_aliasing/taa.{level}.dx11.fxo" for level in (10, 11))
 OLD_SSR_RESOURCES = {"res/shaders/std_effects/ssr.10.dx11.fxo"}
 
 def shader_resources(probe: bool = False) -> set[str]:
@@ -88,9 +89,8 @@ def shader_variant(path: Path) -> tuple[str, set[str]]:
         probe = MOD_RESOURCE in members
         expected = shader_resources(probe) | ((OLD_CONTACT_RESOURCES | OLD_SSR_RESOURCES) & members)
         # Recognize the complete previous standalone layout during upgrade/removal.
-        old_taa = {f"res/{spec.path}" for spec in TAA_EXPERIMENT_SPECS}
-        if old_taa <= members:
-            expected |= old_taa
+        if OLD_TAA_RESOURCES <= members:
+            expected |= OLD_TAA_RESOURCES
         validate_mod_package(path.read_bytes(), expected)
     except (BadZipFile, OSError, ValueError):
         return "Unrecognized package", set()

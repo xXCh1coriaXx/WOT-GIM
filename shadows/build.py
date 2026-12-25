@@ -17,11 +17,9 @@ from zlib import crc32
 from shadows.asm_kernel import (
     ASM_STAGES,
     DYNAMIC_RESOLVE_STAGES,
-    TAA_SOURCES,
     VOLUMETRIC_RESOLVE_STAGE,
     patch_asm_dxbc,
     patch_dynamic_dxbc,
-    patch_taa_dxbc,
     patch_volumetric_dxbc,
 )
 from shadows.effect import extract_stages, replace_stages
@@ -38,7 +36,7 @@ from shadows.validate_shader import (
 
 
 _CLIENT_MANIFEST = json.loads((Path(__file__).resolve().parents[1] / "client_manifest.json").read_text(encoding="utf-8"))
-_PARALLEL_PATCH_FNS = frozenset((patch_asm_dxbc, patch_dynamic_dxbc, patch_taa_dxbc, patch_volumetric_dxbc))
+_PARALLEL_PATCH_FNS = frozenset((patch_asm_dxbc, patch_dynamic_dxbc, patch_volumetric_dxbc))
 CLIENT_VERSION = _CLIENT_MANIFEST["CLIENT_VERSION"]
 CLIENT_BUILD = _CLIENT_MANIFEST["CLIENT_BUILD"]
 MOD_DIRECTORY = _CLIENT_MANIFEST["MOD_DIRECTORY"]
@@ -64,7 +62,7 @@ def package_recipe(*source_files: str) -> bytes:
 
 
 SHADOW_RECIPE_SOURCES = (
-    "asm_kernel.py", "asm_soft.hlsl", "shadow_resolve.hlsl", "taa_resolve.hlsl", "taa_post.hlsl",
+    "asm_kernel.py", "asm_soft.hlsl", "shadow_resolve.hlsl",
     "build.py", "effect.py", "particle_kernel.py", "shadow_kernel.py", "validate_shader.py",
 )
 SHADOW_PACKAGE_RECIPE = package_recipe(*SHADOW_RECIPE_SOURCES)
@@ -119,20 +117,6 @@ EFFECT_SPECS: tuple[EffectSpec, ...] = (
     ),
 )
 
-
-# Offline experiments only. Both standalone and Apply retain the game TAA shaders.
-TAA_EXPERIMENT_SPECS = tuple(
-    EffectSpec(
-        path=f"shaders/anti_aliasing/taa.{level}.dx11.fxo",
-        sha256=_CLIENT_MANIFEST["fxo_sha256"][index],
-        stage_count=11,
-        patched_indices=frozenset(TAA_SOURCES),
-        probe_indices=frozenset(TAA_SOURCES),
-        patch_fn=patch_taa_dxbc,
-        probe_fn=patch_taa_dxbc,
-    )
-    for level, index in (("10", 6), ("11", 7))
-)
 
 # Opt-in: only an explicit member list selects them, so default and standalone builds are unchanged.
 PARTICLE_SPECS = particle_specs(EffectSpec)
