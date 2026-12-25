@@ -264,6 +264,16 @@ def plan_tiling(model_name: str, width: int, height: int, vram_bytes: int) -> tu
     return 256, 1
 
 
+def _forget_shapes(session_id: int) -> None:
+    _WARM_SHAPES.difference_update([shape for shape in _WARM_SHAPES if shape[0] == session_id])
+
+
+def _evict(key: tuple) -> None:
+    session_id = id(_SESSIONS.pop(key))
+    if session_id not in _USERS:
+        _forget_shapes(session_id)
+
+
 def _end_use(session_id: int) -> None:
     """Ends one use from _session(). Drop your own reference first, under the same _LOCK (ids are reused)."""
     with _LOCK:
@@ -271,6 +281,8 @@ def _end_use(session_id: int) -> None:
             _USERS[session_id] -= 1
         else:
             _USERS.pop(session_id, None)
+            if all(id(s) != session_id for s in _SESSIONS.values()):
+                _forget_shapes(session_id)
             _SLOT_FREE.notify_all()
 
 
@@ -299,11 +311,11 @@ def _session(path: str, device_id: int, cancel_event: threading.Event | None = N
                 return sess
             with _GPU_LOCK:
                 for old in [k for k in _SESSIONS if k[:2] == key[:2]]:
-                    del _SESSIONS[old]
+                    _evict(old)
                 for old in [k for k, s in _SESSIONS.items() if id(s) not in _USERS]:
                     if len({*map(id, _SESSIONS.values()), *_USERS}) < limit:
                         break
-                    del _SESSIONS[old]
+                    _evict(old)
             if len({*map(id, _SESSIONS.values()), *_USERS}) < limit:
                 break
             _SLOT_FREE.wait(0.5)  # wakes by itself to see a cancel
@@ -316,7 +328,7 @@ def _session(path: str, device_id: int, cancel_event: threading.Event | None = N
             sess = ort.InferenceSession(path, opts, providers=[("DmlExecutionProvider", {"device_id": device_id})])
             if "DmlExecutionProvider" not in sess.get_providers():
                 raise RuntimeError("DirectML provider unavailable")
-            _WARM_SHAPES.difference_update([s for s in _WARM_SHAPES if s[0] == id(sess)])  # ids are reused
+            _forget_shapes(id(sess))  # ids are reused
             _SESSIONS[key] = sess
             _USERS[id(sess)] = 1
             return sess
@@ -327,9 +339,12 @@ def _cpu_session(model_name, models_dir, e_cores_only=True):
     from textures.scripts.hw_compute import detect_cpu_topology
 
     path = model_path(model_name, models_dir)
-    key = (path, e_cores_only, os.stat(path).st_mtime_ns)
     with _LOCK:
+        key = (path, e_cores_only, os.stat(path).st_mtime_ns)
         if key not in _CPU_SESSIONS:
+            for old in list(_CPU_SESSIONS):
+                if old[0] == path and old[2] != key[2]:
+                    del _CPU_SESSIONS[old]
             opts = ort.SessionOptions()
             cores = detect_cpu_topology()["e_cores"] if e_cores_only else []
             opts.intra_op_num_threads = min(8, len(cores) or os.cpu_count() or 1)
@@ -426,6 +441,8 @@ def _run_tiles(
         slowest = max(slowest, secs or 0.0)
         for i, (y, x, vh, vw) in enumerate(chunk):
             out_arr[y * SCALE : (y + vh) * SCALE, x * SCALE : (x + vw) * SCALE] = res[i, p : p + vh * SCALE, p : p + vw * SCALE]
+        # Release this batch before allocating the next input and 4x output.
+        del res, inp
     return slowest
 
 
@@ -442,7 +459,9 @@ def _tiles(arr, tile, pad, wrap):
     if mode == "reflect" and pad_eff >= min(h, w):
         mode = "edge"
     ny, nx = -(-h // th), -(-w // tw)
-    padded = np.pad(arr, ((pad_eff, pad_eff + ny * th - h), (pad_eff, pad_eff + nx * tw - w), (0, 0)), mode=mode)
+    padded = arr
+    if pad_eff or ny * th != h or nx * tw != w:
+        padded = np.pad(arr, ((pad_eff, pad_eff + ny * th - h), (pad_eff, pad_eff + nx * tw - w), (0, 0)), mode=mode)
     tasks = [(y, x, min(th, h - y), min(tw, w - x)) for y in range(0, h, th) for x in range(0, w, tw)]
     return padded, tasks, th, tw, pad_eff
 

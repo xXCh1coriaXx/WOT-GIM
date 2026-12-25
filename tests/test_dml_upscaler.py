@@ -24,6 +24,22 @@ PAD = 8
 VRAM_16G = {"index": 0, "vram_bytes": 16 * 2**30}
 
 
+class AdapterLifetimeTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "DXGI only")
+    def test_refresh_reuses_native_types_even_when_factory_fails(self):
+        from textures.scripts import hw_compute
+        native_types = []
+        def capture(value):
+            native_types.append(type(value))
+            return value
+        with mock.patch.object(hw_compute.ctypes, "WinDLL") as dll, \
+                mock.patch.object(hw_compute.ctypes, "byref", side_effect=capture):
+            dll.return_value.CreateDXGIFactory1.return_value = -1
+            for _ in range(3):
+                self.assertEqual(hw_compute.list_gpu_adapters.__wrapped__(), [])
+        self.assertEqual(len(set(native_types)), 2)  # GUID and factory pointer
+
+
 class FakeOrt:
     """Stands in for an onnxruntime InferenceSession (uint8 NHWC in/out). mode: nearest | flat."""
 
@@ -300,6 +316,39 @@ class TestSessionSlots(DmlTestBase):
 
     def limit(self, count):
         mock.patch.object(dml_upscaler, "max_sessions", return_value=count).start()
+
+    def test_cpu_model_replacement_releases_obsolete_versions(self):
+        with mock.patch.dict(dml_upscaler._CPU_SESSIONS, clear=True):
+            for stamp in range(3):
+                os.utime(self.paths[0], (1700000000 + stamp,) * 2)
+                dml_upscaler._cpu_session("a", self.dir, e_cores_only=False)
+            self.assertEqual(self.created, 3)
+            self.assertEqual(self.live, 1)
+
+    def test_eviction_discards_warm_shapes(self):
+        self.limit(1)
+        with mock.patch.object(dml_upscaler, "_WARM_SHAPES", set()):
+            first = dml_upscaler._session(self.paths[0], 0)
+            dml_upscaler._WARM_SHAPES.add((id(first), (1, 8, 8, 3)))
+            dml_upscaler._end_use(id(first))
+            second = dml_upscaler._session(self.paths[1], 0)
+            dml_upscaler._end_use(id(second))
+            self.assertFalse(dml_upscaler._WARM_SHAPES)
+
+    def test_previous_tile_result_released_before_next_inference(self):
+        import weakref
+        previous = []
+        def run(_, inputs):
+            if previous:
+                self.assertIsNone(previous.pop()())
+            output = np.repeat(np.repeat(inputs["input"], 4, axis=1), 4, axis=2)
+            previous.append(weakref.ref(output))
+            return [output]
+        source = np.arange(24, dtype=np.uint8).reshape(2, 4, 3)
+        padded, tasks, th, tw, pad = dml_upscaler._tiles(source, 2, 0, False)
+        output = np.empty((8, 16, 3), dtype=np.uint8)
+        dml_upscaler._run_tiles(mock.Mock(run=run), padded, output, tasks, (th, tw), pad, 1, None, None)
+        np.testing.assert_array_equal(output, source.repeat(4, axis=0).repeat(4, axis=1))
 
     def test_new_model_waits_for_the_one_in_use(self):
         self.limit(1)
