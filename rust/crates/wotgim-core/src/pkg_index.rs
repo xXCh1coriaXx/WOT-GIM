@@ -175,12 +175,8 @@ fn save_persisted<T: Serialize>(name: &str, fp: &str, version: u32, data: &T) {
         data,
     };
     if let Ok(bytes) = serde_json::to_vec(&wrapper) {
-        let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
-        if fs::write(&tmp, bytes).is_ok() {
-            if fs::rename(&tmp, &path).is_err() {
-                let _ = fs::copy(&tmp, &path);
-                let _ = fs::remove_file(&tmp);
-            }
+        if let Err(err) = crate::paths::write_bytes_atomic(&path, &bytes) {
+            eprintln!("[WOT-GIM] Failed to persist index {}: {err}", path.display());
         }
     }
 }

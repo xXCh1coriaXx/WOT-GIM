@@ -68,21 +68,14 @@ fn ensure_sha256_disk_loaded() {
 
 fn persist_sha256_cache(map: &HashMap<(String, u64, u128), String>) {
     let path = sha256_cache_file();
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
     let flat: HashMap<String, (u64, u128, String)> = map
         .iter()
         .take(512)
         .map(|((p, sz, mt), h)| (p.clone(), (*sz, *mt, h.clone())))
         .collect();
     if let Ok(bytes) = serde_json::to_vec(&flat) {
-        let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
-        if fs::write(&tmp, bytes).is_ok() {
-            if fs::rename(&tmp, &path).is_err() {
-                let _ = fs::copy(&tmp, &path);
-                let _ = fs::remove_file(&tmp);
-            }
+        if let Err(err) = crate::paths::write_bytes_atomic(&path, &bytes) {
+            eprintln!("[WOT-GIM] Failed to persist SHA256 cache: {err}");
         }
     }
 }
@@ -761,10 +754,14 @@ fn check_game_log_precache(game_dir: &str) -> Value {
     let read_len = len.min(128 * 1024);
     if len > read_len {
         use std::io::{Seek, SeekFrom};
-        let _ = f.seek(SeekFrom::End(-(read_len as i64)));
+        if f.seek(SeekFrom::End(-(read_len as i64))).is_err() {
+            return json!({"checked": true, "enabled_zero": Value::Null, "line": Value::Null});
+        }
     }
     let mut buf = Vec::with_capacity(read_len as usize);
-    let _ = f.read_to_end(&mut buf);
+    if f.read_to_end(&mut buf).is_err() {
+        return json!({"checked": true, "enabled_zero": Value::Null, "line": Value::Null});
+    }
     let text = String::from_utf8_lossy(&buf);
     for line in text.lines().rev() {
         if line.contains("StreamedTexturePrecache") || line.contains("TexturePrecache") {

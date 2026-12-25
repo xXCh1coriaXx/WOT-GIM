@@ -72,8 +72,7 @@ def _rva_to_offset(rva: int, sections: list[tuple[int, int, int, int]]) -> int:
     for virt_addr, virt_size, raw_ptr, raw_size in sections:
         span = max(virt_size, raw_size)
         if virt_addr <= rva < virt_addr + span:
-            off = rva - virt_addr + raw_ptr
-            return off
+            return rva - virt_addr + raw_ptr
     raise ValueError(f"RVA {rva:#x} does not map to any PE section")
 
 

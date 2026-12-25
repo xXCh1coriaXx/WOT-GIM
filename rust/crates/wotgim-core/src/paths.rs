@@ -6,8 +6,9 @@ use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 pub const FALLBACK_GAME_DIR: &str = r"C:\Games\World_of_Tanks_EU";
 pub const VALID_STARTUP_TABS: &[&str] = &["tanks", "vehicles", "shadows", "replays"];
@@ -233,20 +234,51 @@ pub fn update_gui_state(changes: Map<String, Value>) {
     write_gui_state(&path, data);
 }
 
-fn write_gui_state(path: &Path, data: Map<String, Value>) {
+static ATOMIC_WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Atomically write `bytes` to `path` using a unique per-write temp file and bounded rename retries.
+pub(crate) fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
-    if let Ok(serialized) = serde_json::to_string_pretty(&Value::Object(data)) {
-        if fs::write(&tmp, serialized).is_ok() {
-            if fs::rename(&tmp, &path).is_err() {
-                let _ = fs::copy(&tmp, &path);
-                let _ = fs::remove_file(&tmp);
-            }
-        } else {
-            let _ = fs::remove_file(&tmp);
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Could not create directory {}: {e}", parent.display()))?;
         }
+    }
+    let seq = ATOMIC_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let tmp = path.with_file_name(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
+    if let Err(e) = fs::write(&tmp, bytes) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("Could not write {}: {e}", tmp.display()));
+    }
+    let mut last_err = None;
+    for attempt in 0..4 {
+        match fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                last_err = Some(e);
+                if attempt < 3 {
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+            }
+        }
+    }
+    let _ = fs::remove_file(&tmp);
+    Err(format!(
+        "Could not replace {}: {}",
+        path.display(),
+        last_err.map(|e| e.to_string()).unwrap_or_default()
+    ))
+}
+
+fn write_gui_state(path: &Path, data: Map<String, Value>) {
+    match serde_json::to_string_pretty(&Value::Object(data)) {
+        Ok(serialized) => {
+            if let Err(err) = write_bytes_atomic(path, serialized.as_bytes()) {
+                eprintln!("[WOT-GIM] Failed to save GUI state: {err}");
+            }
+        }
+        Err(err) => eprintln!("[WOT-GIM] Failed to serialize GUI state: {err}"),
     }
 }
 
@@ -675,10 +707,10 @@ pub fn file_stat_token(path: &Path) -> Option<(u64, u128)> {
     Some((meta.len(), mtime))
 }
 
-#[allow(clippy::type_complexity)]
-static CLIENT_PATHS_CACHE: OnceLock<
-    Mutex<HashMap<(String, Option<(u64, u128)>, Option<(u64, u128)>), ClientPaths>>,
-> = OnceLock::new();
+type FileStamp = Option<(u64, u128)>;
+type ClientPathsCache = HashMap<(String, FileStamp, FileStamp), ClientPaths>;
+
+static CLIENT_PATHS_CACHE: OnceLock<Mutex<ClientPathsCache>> = OnceLock::new();
 
 pub fn clear_client_paths_cache() {
     if let Some(m) = CLIENT_PATHS_CACHE.get() {

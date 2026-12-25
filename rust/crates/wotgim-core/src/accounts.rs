@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const STALE_SNAPSHOT_SECONDS: i64 = 90 * 24 * 60 * 60;
 pub const FUTURE_CLOCK_SKEW_SECONDS: i64 = 24 * 60 * 60;
@@ -244,33 +244,9 @@ pub fn read_automation_prefs(cfg: &Value) -> (String, String, bool) {
 }
 
 fn write_json_atomic(path: &Path, value: &Value) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("Could not create directory {}: {e}", parent.display()))?;
-    }
     let serialized = serde_json::to_string_pretty(value)
         .map_err(|e| format!("Could not serialize JSON: {e}"))?;
-    let tmp = path.with_extension(format!("json.{}.{}.tmp", std::process::id(), next_id_seq()));
-    fs::write(&tmp, serialized.as_bytes())
-        .map_err(|e| format!("Could not write {}: {e}", tmp.display()))?;
-    let mut last_err = None;
-    for attempt in 0..4 {
-        match fs::rename(&tmp, path) {
-            Ok(()) => return Ok(()),
-            Err(e) => {
-                last_err = Some(e);
-                if attempt < 3 {
-                    std::thread::sleep(Duration::from_millis(15));
-                }
-            }
-        }
-    }
-    let _ = fs::remove_file(&tmp);
-    Err(format!(
-        "Could not replace {}: {}",
-        path.display(),
-        last_err.map(|e| e.to_string()).unwrap_or_default()
-    ))
+    crate::paths::write_bytes_atomic(path, serialized.as_bytes())
 }
 
 fn load_json_object(path: &Path) -> Option<Map<String, Value>> {
@@ -377,7 +353,9 @@ pub fn recover_interrupted_automation_jobs(data_root: &Path) -> bool {
         }
     }
     if changed {
-        let _ = save_automation_state(data_root, &state);
+        if let Err(err) = save_automation_state(data_root, &state) {
+            eprintln!("[WOT-GIM] Failed to save automation state (interrupted pause): {err}");
+        }
     }
     changed
 }
@@ -409,7 +387,9 @@ pub fn push_notification(
     if arr.len() > 40 {
         arr.truncate(40);
     }
-    let _ = save_automation_state(data_root, &state);
+    if let Err(err) = save_automation_state(data_root, &state) {
+        eprintln!("[WOT-GIM] Failed to save automation state (notification): {err}");
+    }
     Some(item)
 }
 
@@ -471,7 +451,9 @@ pub fn update_automation_job(
         }
     }
     if updated.is_some() {
-        let _ = save_automation_state(data_root, &state);
+        if let Err(err) = save_automation_state(data_root, &state) {
+            eprintln!("[WOT-GIM] Failed to save automation state (job update): {err}");
+        }
     }
     updated
 }
@@ -485,7 +467,9 @@ pub fn dismiss_automation_job(data_root: &Path, id: &str) -> bool {
     }
     let after = state["jobs"].as_array().map(|a| a.len()).unwrap_or(0);
     if after != before {
-        let _ = save_automation_state(data_root, &state);
+        if let Err(err) = save_automation_state(data_root, &state) {
+            eprintln!("[WOT-GIM] Failed to save automation state (dismiss job): {err}");
+        }
         return true;
     }
     false
@@ -709,7 +693,7 @@ pub fn sync_snapshot_into_accounts(
     global_cfg: &Value,
 ) -> SnapshotSyncResult {
     let now = unix_now();
-    if snapshot_status != "ok" || snapshot.is_none() {
+    let Some(snap) = snapshot.filter(|_| snapshot_status == "ok") else {
         return SnapshotSyncResult {
             newly_seen_dirs: Vec::new(),
             identity: parse_account_identity(None),
@@ -717,8 +701,7 @@ pub fn sync_snapshot_into_accounts(
             stale_reason: String::new(),
             snapshot_status: snapshot_status.to_string(),
         };
-    }
-    let snap = snapshot.unwrap();
+    };
     let identity = parse_account_identity(Some(snap));
     let (stale, stale_reason) = snapshot_staleness(snap.get("updated_at"), now);
     if !identity.reliable {
@@ -733,7 +716,9 @@ pub fn sync_snapshot_into_accounts(
                 "at": now,
             }),
         );
-        let _ = save_accounts_state(data_root, &st);
+        if let Err(err) = save_accounts_state(data_root, &st) {
+            eprintln!("[WOT-GIM] Failed to save accounts state (identity warning): {err}");
+        }
         return SnapshotSyncResult {
             newly_seen_dirs: Vec::new(),
             identity,
@@ -817,11 +802,11 @@ pub fn sync_snapshot_into_accounts(
         })
         .unwrap_or_default();
 
-    let accounts = st
-        .get_mut("accounts")
-        .and_then(|v| v.as_object_mut())
-        .unwrap();
-    let entry = accounts
+    let mut accounts_map = match st.remove("accounts") {
+        Some(Value::Object(m)) => m,
+        _ => Map::new(),
+    };
+    let entry = accounts_map
         .entry(identity.account_id.clone())
         .or_insert_with(|| {
             json!({
@@ -915,6 +900,8 @@ pub fn sync_snapshot_into_accounts(
         }
     }
 
+    st.insert("accounts".into(), Value::Object(accounts_map));
+
     if st
         .get("active_account_id")
         .and_then(|v| v.as_str())
@@ -926,7 +913,9 @@ pub fn sync_snapshot_into_accounts(
             Value::String(identity.account_id.clone()),
         );
     }
-    let _ = save_accounts_state(data_root, &st);
+    if let Err(err) = save_accounts_state(data_root, &st) {
+        eprintln!("[WOT-GIM] Failed to save accounts state: {err}");
+    }
 
     SnapshotSyncResult {
         newly_seen_dirs,
@@ -1070,7 +1059,7 @@ pub fn build_accounts_summary(
         }));
     }
 
-    let ownership_state = if active_id.is_some() && accounts_map.contains_key(active_id.as_deref().unwrap()) {
+    let ownership_state = if active_id.as_deref().is_some_and(|id| accounts_map.contains_key(id)) {
         "known"
     } else {
         "unknown"
@@ -1253,7 +1242,9 @@ pub fn acknowledge_account_discovery(
                 "mark_badges": false,
             });
             if tier > 0 {
-                entry.as_object_mut().unwrap().insert("tier".into(), json!(tier));
+                if let Some(obj) = entry.as_object_mut() {
+                    obj.insert("tier".into(), json!(tier));
+                }
             }
             tanks.push(entry);
             added_tank_keys.push(key);

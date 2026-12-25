@@ -14,6 +14,7 @@ from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 import struct
+import sys
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -96,10 +97,6 @@ def _encode_int(val: int) -> bytes:
     if -32768 <= val <= 32767:
         return struct.pack("<h", val)
     return struct.pack("<i", val)
-
-
-def _encode_bool(val: bool) -> bytes:
-    return b"\x01" if val else b""
 
 
 def _encode_float_like(orig_ctype: int, val: float) -> tuple[int, bytes]:
@@ -573,13 +570,15 @@ def verify_visual_wotmod_bytes(client: Path, contents: bytes) -> dict[str, bool]
             or abs(float(_decode_leaf(leaf.ctype, leaf.own_data)) - 1.0) > 1e-4
         ):
             return {"valid": False, "up_to_date": False}
-    except Exception:
+    except Exception as exc:
+        print(f"[patch_xml_optimizations] Failed to inspect terrain2 package: {exc}", file=sys.stderr)
         return {"valid": False, "up_to_date": False}
 
     try:
         with zipfile.ZipFile(client / "res/packages/misc.pkg", "r") as zin:
             expected, _ = _patch_terrain2_bytes(zin.read(TERRAIN2_PKG_MEMBER))
-    except Exception:
+    except Exception as exc:
+        print(f"[patch_xml_optimizations] Failed to read stock terrain2.xml from misc.pkg: {exc}", file=sys.stderr)
         return {"valid": True, "up_to_date": False}
     return {"valid": True, "up_to_date": not outdated and terrain_bytes == expected}
 

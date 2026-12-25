@@ -320,9 +320,6 @@ fn ensure_replay_cache_loaded() {
 
 fn persist_replay_cache(entries: &HashMap<String, CachedReplayRow>) {
     let path = replay_cache_file();
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
     let trimmed: HashMap<String, CachedReplayRow> = if entries.len() > 8192 {
         entries.iter().take(8192).map(|(k, v)| (k.clone(), v.clone())).collect()
     } else {
@@ -333,12 +330,8 @@ fn persist_replay_cache(entries: &HashMap<String, CachedReplayRow>) {
         entries: trimmed,
     };
     if let Ok(bytes) = serde_json::to_vec(&payload) {
-        let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
-        if fs::write(&tmp, bytes).is_ok() {
-            if fs::rename(&tmp, &path).is_err() {
-                let _ = fs::copy(&tmp, &path);
-                let _ = fs::remove_file(&tmp);
-            }
+        if let Err(err) = crate::paths::write_bytes_atomic(&path, &bytes) {
+            eprintln!("[WOT-GIM] Failed to persist replay cache: {err}");
         }
     }
 }

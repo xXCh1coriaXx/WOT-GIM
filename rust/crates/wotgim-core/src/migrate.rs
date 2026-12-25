@@ -186,12 +186,7 @@ pub fn backup_config_file(config_path: &Path, from_version: i64) -> AppResult<Op
         return Ok(Some(bak));
     }
     let raw = fs::read(config_path)?;
-    let tmp = bak.with_extension(format!("tmp.{}", std::process::id()));
-    fs::write(&tmp, &raw)?;
-    if fs::rename(&tmp, &bak).is_err() {
-        fs::copy(&tmp, &bak)?;
-        let _ = fs::remove_file(&tmp);
-    }
+    crate::paths::write_bytes_atomic(&bak, &raw).map_err(std::io::Error::other)?;
     Ok(Some(bak))
 }
 

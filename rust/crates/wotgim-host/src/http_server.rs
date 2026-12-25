@@ -1076,7 +1076,9 @@ fn start_or_pause_delta_job(
         Some(Arc::new(move |ok: bool, cancelled: bool, msg: &str| {
             let _ = fs::remove_file(&hook_tmp);
             if ok && is_auto {
-                let _ = record_delta_applied_tanks(&hook_state.data_root, &hook_iso, &hook_keys);
+                if let Err(err) = record_delta_applied_tanks(&hook_state.data_root, &hook_iso, &hook_keys) {
+                    eprintln!("[WOT-GIM] Failed to record delta applied tanks: {err}");
+                }
             }
             let updated = update_automation_job(&hook_state.data_root, &hook_job_id, |obj| {
                 if ok {
@@ -2454,7 +2456,9 @@ fn handle_mutating(
                 let total = st["sync_plan"]["total_actions"].as_u64().unwrap_or(1);
                 let force = payload.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
                 if total == 0 && !force {
-                    let _ = save_applied_config(&state.data_root, cfg);
+                    if let Err(err) = save_applied_config(&state.data_root, cfg) {
+                        eprintln!("[WOT-GIM] Failed to save applied config snapshot: {err}");
+                    }
                     return send_json(stream, 200, &json!({"ok": true, "already_synced": true}), false, close);
                 }
             }
@@ -2476,7 +2480,9 @@ fn handle_mutating(
                 Some(Arc::new(move |ok: bool, cancelled: bool, msg: &str| {
                     if ok {
                         if let Some(ref c) = hook_cfg {
-                            let _ = save_applied_config(&hook_state.data_root, c);
+                            if let Err(err) = save_applied_config(&hook_state.data_root, c) {
+                                eprintln!("[WOT-GIM] Failed to save applied config snapshot: {err}");
+                            }
                         }
                         emit_notification(&hook_state, "ok", "Apply finished", "Your changes are now in World of Tanks.", notify_on);
                     } else if !cancelled {

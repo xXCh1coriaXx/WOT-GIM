@@ -271,8 +271,7 @@ def _np_span_forward(sd: dict[str, np.ndarray], x: np.ndarray) -> np.ndarray:
     # PixelShuffle(4) CRD
     n, c, h, w = up.shape
     r = 4
-    up = up.reshape(n, c // (r * r), r, r, h, w).transpose(0, 1, 4, 2, 5, 3).reshape(n, c // (r * r), h * r, w * r)
-    return up
+    return up.reshape(n, c // (r * r), r, r, h, w).transpose(0, 1, 4, 2, 5, 3).reshape(n, c // (r * r), h * r, w * r)
 
 
 def _read_ncnn_weight_array(f: io.BufferedReader, count: int) -> np.ndarray:

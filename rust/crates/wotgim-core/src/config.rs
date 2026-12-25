@@ -381,21 +381,9 @@ pub fn load_canonical_config(config_path: &Path) -> Result<Value, String> {
 }
 
 pub fn save_config_atomic(config_path: &Path, cfg: &Value) -> Result<(), String> {
-    if let Some(parent) = config_path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("Could not create config directory: {e}"))?;
-    }
     let serialized = serde_json::to_string_pretty(cfg)
         .map_err(|e| format!("Could not serialize config: {e}"))?;
-    let tmp = config_path.with_extension(format!("json.{}.tmp", std::process::id()));
-    fs::write(&tmp, serialized.as_bytes())
-        .map_err(|e| format!("Could not write temporary config: {e}"))?;
-    if let Err(_rename_err) = fs::rename(&tmp, config_path) {
-        fs::copy(&tmp, config_path)
-            .map_err(|e| format!("Could not save config to {}: {e}", config_path.display()))?;
-        let _ = fs::remove_file(&tmp);
-    }
-    Ok(())
+    crate::paths::write_bytes_atomic(config_path, serialized.as_bytes())
 }
 
 pub fn effective_tank_am_scale(tank: &Map<String, Value>, cfg: &Value) -> i64 {

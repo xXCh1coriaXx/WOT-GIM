@@ -567,7 +567,9 @@ fn main() {
             return;
         }
     };
-    let _ = fs::write(&port_file, server.port.to_string());
+    if let Err(err) = fs::write(&port_file, server.port.to_string()) {
+        eprintln!("[WOT-GIM] Failed to write single-instance port file {}: {err}", port_file.display());
+    }
     let app_url = format!("http://127.0.0.1:{}/", server.port);
 
     // Pre-warm startup caches concurrently while WebView2 & tray initialize.
