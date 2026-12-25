@@ -1198,33 +1198,34 @@
       <section id="panel-development" class="tab-panel" role="tabpanel" aria-labelledby="tab-development" hidden>
         <div class="dev-banner">
           <div>
-            <div class="garage-kicker">Developer mode &nbsp; / &nbsp; Read-only board monitor</div>
+            <div class="garage-kicker">Developer mode</div>
             <h2>Development</h2>
             <p id="monitorStatus" role="status"></p>
           </div>
           <div class="dev-banner-actions">
-            <span class="pill-badge pill-neutral">Read-only · MCP authoritative</span>
+            <span class="pill-badge pill-neutral">Read-only</span>
             <span class="muted" id="devSnapshotTime"></span>
-            <button type="button" class="btn btn-secondary btn-sm" id="btnDevRefresh">Refresh snapshot</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnDevRefresh">Refresh</button>
           </div>
         </div>
-        <p class="dev-legend muted">Recorded owners reflect board history, not live presence. Completed status is separate from technical outcome. Preview checks are never gameplay evidence.</p>
-        <div class="dev-milestones" id="devMilestones" aria-label="Milestone summary"></div>
+        <div class="dev-milestones" id="devMilestones" aria-label="Project areas"></div>
         <div class="dev-subnav" id="devSubNav" role="tablist" aria-label="Development views">
-          <button type="button" class="filter-btn active" role="tab" aria-selected="true" tabindex="0" data-dev-view="roadmap">Roadmap &amp; tasks</button>
-          <button type="button" class="filter-btn" role="tab" aria-selected="false" tabindex="-1" data-dev-view="research">Research</button>
+          <button type="button" class="filter-btn active" role="tab" aria-selected="true" tabindex="0" data-dev-view="roadmap">Board</button>
+          <button type="button" class="filter-btn" role="tab" aria-selected="false" tabindex="-1" data-dev-view="research">Experiments</button>
           <button type="button" class="filter-btn" role="tab" aria-selected="false" tabindex="-1" data-dev-view="benchmarks">Benchmarks</button>
-          <button type="button" class="filter-btn" role="tab" aria-selected="false" tabindex="-1" data-dev-view="handoffs">Activity &amp; handoffs</button>
+          <button type="button" class="filter-btn" role="tab" aria-selected="false" tabindex="-1" data-dev-view="handoffs">Recent updates</button>
         </div>
         <div class="filter-bar" id="devTaskControls">
-          <input id="devTaskSearch" type="search" class="input" placeholder="Search task ID, title, owner or milestone" aria-label="Search development tasks">
-          <select id="devTaskFilter" class="select select-sm" aria-label="Filter development tasks">
-            <option value="active">Active &amp; unfinished</option>
-            <option value="all">All tasks</option>
-            <option value="testing">Testing</option>
-            <option value="blocked">Blocked</option>
-            <option value="paused">Paused</option>
-            <option value="completed">Completed</option>
+          <input id="devTaskSearch" type="search" class="input" placeholder="Search tasks, notes, or people" aria-label="Search development tasks">
+          <select id="devTaskFilter" class="select select-sm" aria-label="Show tasks">
+            <option value="now">Right now</option>
+            <option value="working">Working &amp; blocked</option>
+            <option value="testing">Needs testing</option>
+            <option value="planned">Next up</option>
+            <option value="parked">Parked ideas</option>
+            <option value="completed">Done</option>
+            <option value="archived">Rejected &amp; old</option>
+            <option value="all">Everything</option>
           </select>
         </div>
         <div id="monitorTasks"></div>

@@ -4,7 +4,9 @@ import fs from "node:fs";
 import vm from "node:vm";
 import path from "node:path";
 import { DEFAULT_AUDIO_PREFS, normalizeAudioPrefs, shouldPlayAmbience } from "../unified/gui_static/js/audio.js";
-import { classifyEvidenceKind, summarizeBoardSnapshot } from "../unified/gui_static/js/developer.js";
+import {
+  classifyEvidenceKind, parseTaskTitle, summarizeBoardSnapshot, taskArea, taskBucket,
+} from "../unified/gui_static/js/developer.js";
 
 test("audio defaults: mute off, Garage ambience OFF, volume clamped", () => {
   assert.equal(DEFAULT_AUDIO_PREFS.muted, false);
@@ -43,6 +45,40 @@ test("development workspace summarizes milestones and separates preview vs gamep
   assert.equal(classifyEvidenceKind(snap.tasks[0].evidence), "preview");
   assert.equal(classifyEvidenceKind(snap.tasks[1].evidence), "gameplay");
   assert.equal(classifyEvidenceKind(""), "none");
+});
+
+test("development workspace groups tasks by human area, strips bracket tags, and hides rejected/superseded from Right now", () => {
+  assert.equal(taskArea({ id: "GAR-006", phase: "1.5 Garage and interface" }), "Garage & UI");
+  assert.equal(taskArea({ id: "SSR-021", phase: "1.8 Graphics overhaul" }), "Graphics & Effects");
+  assert.equal(taskArea({ id: "TEX-010", phase: "1.6 Texture overhaul" }), "Textures");
+  assert.equal(taskArea({ id: "CPU-012", phase: "1.7 Performance" }), "Performance");
+  assert.equal(taskArea({ id: "CAM-001", phase: "CAM Camera Studio" }), "Camera Studio");
+  assert.equal(taskArea({ id: "MAINT-005", phase: "1.4 Foundation" }), "App & Tools");
+
+  assert.deepEqual(parseTaskTitle("[REJECTED] Improve contact shadows"), { title: "Improve contact shadows", tag: "rejected" });
+  assert.deepEqual(parseTaskTitle("[SUPERSEDED] TAA V7"), { title: "TAA V7", tag: "superseded" });
+  assert.deepEqual(parseTaskTitle("[FAILED] SSR v3.2"), { title: "SSR v3.2", tag: "failed" });
+  assert.deepEqual(parseTaskTitle("Add favorites"), { title: "Add favorites", tag: "" });
+
+  assert.equal(taskBucket({ status: "In progress", title: "Work" }), "working");
+  assert.equal(taskBucket({ status: "Blocked", title: "Wait" }), "working");
+  assert.equal(taskBucket({ status: "Testing", title: "Check" }), "testing");
+  assert.equal(taskBucket({ status: "Planned", title: "Soon" }), "planned");
+  assert.equal(taskBucket({ status: "Paused", title: "Idea" }), "parked");
+  assert.equal(taskBucket({ status: "Paused", title: "[REJECTED] Dead idea" }), "archived");
+  assert.equal(taskBucket({ status: "Completed", title: "Shipped" }), "done");
+
+  const sum = summarizeBoardSnapshot({
+    tasks: [
+      { id: "GAR-006", title: "Styles", status: "Completed" },
+      { id: "SHD-003", title: "[REJECTED] Contact shadows", status: "Paused" },
+      { id: "DEV-013", title: "TAA V8", status: "Testing" },
+    ],
+  });
+  assert.equal(sum.counts.done, 1);
+  assert.equal(sum.counts.archived, 1);
+  assert.equal(sum.counts.testing, 1);
+  assert.equal(sum.areas.length, 3);
 });
 
 test("developer.js contains zero board mutation operations and wires roving tab keys", () => {
