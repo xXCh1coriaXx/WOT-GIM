@@ -47,8 +47,24 @@ export function pushHistoryState() {
 
 let garageScrollY = 0;
 let uiStateTabTimer = null;
+let pendingUiStateTab = null;
 let cachedTabBtns = null;
 let cachedTabPanels = null;
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("pagehide", () => {
+    if (!pendingUiStateTab) return;
+    clearTimeout(uiStateTabTimer);
+    uiStateTabTimer = null;
+    const tab = pendingUiStateTab;
+    pendingUiStateTab = null;
+    if (navigator?.sendBeacon) {
+      navigator.sendBeacon("/api/ui-state", new Blob([JSON.stringify({ tab })], { type: "application/json" }));
+    } else {
+      apiFetch("/api/ui-state", { method: "POST", body: JSON.stringify({ tab }) }).catch(() => {});
+    }
+  });
+}
 
 export function showPage(page, { restoring = false, focusBack = false, fromHistory = false, skipApplyRender = false } = {}) {
   if (page === "inspector" && !state.developerMode) page = "replays";
@@ -61,8 +77,8 @@ export function showPage(page, { restoring = false, focusBack = false, fromHisto
     garageScrollY = 0;
   }
   const top = PAGE_TAB[page];
-  if (!cachedTabBtns) cachedTabBtns = [...document.querySelectorAll("[data-tab]")];
-  if (!cachedTabPanels) cachedTabPanels = [...document.querySelectorAll(".tab-panel")];
+  if (!cachedTabBtns || !cachedTabBtns.length) cachedTabBtns = [...document.querySelectorAll("[data-tab]")];
+  if (!cachedTabPanels || !cachedTabPanels.length) cachedTabPanels = [...document.querySelectorAll(".tab-panel")];
   for (const btn of cachedTabBtns) {
     const active = btn.dataset.tab === top;
     btn.classList.toggle("active", active);
@@ -104,9 +120,13 @@ export function showPage(page, { restoring = false, focusBack = false, fromHisto
   // Remember the page so the next launch (or a reload) reopens it (debounced to avoid spamming POSTs on rapid tab flips).
   if (!restoring && page !== "development") {
     state.userSwitchedTab = true;
+    pendingUiStateTab = page;
     clearTimeout(uiStateTabTimer);
     uiStateTabTimer = setTimeout(() => {
-      apiFetch("/api/ui-state", { method: "POST", body: JSON.stringify({ tab: state.page }) }).catch(() => {});
+      const tab = pendingUiStateTab;
+      pendingUiStateTab = null;
+      uiStateTabTimer = null;
+      if (tab) apiFetch("/api/ui-state", { method: "POST", body: JSON.stringify({ tab }) }).catch(() => {});
     }, 120);
   }
 }

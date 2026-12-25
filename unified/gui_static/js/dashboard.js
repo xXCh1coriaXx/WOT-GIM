@@ -573,6 +573,7 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
   }
 
   let lastGarageStateKey = "";
+  let lastGarageRefs = null;
 
   export function renderMyTanks({ force = true } = {}) {
     if (state.page !== "tanks") {
@@ -587,23 +588,38 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     const grid = $("myTanksGrid");
     if (!cfg) {
       lastGarageStateKey = "";
+      lastGarageRefs = null;
       grid._cards = null;
       grid.innerHTML = `<p class="muted">Loading your tanks…</p>`;
       return;
     }
+    const refsMatch = Boolean(
+      lastGarageRefs
+      && lastGarageRefs.cfg === cfg
+      && lastGarageRefs.saved === state.savedConfig
+      && lastGarageRefs.status === state.status
+      && lastGarageRefs.garage === state.garage
+      && lastGarageRefs.accounts === state.accounts
+      && lastGarageRefs.facts === state.vehicleFacts
+    );
     const stateKey = JSON.stringify([
-      cfg.tanks?.length || 0,
-      cfg.defaults?.tank_am_scale,
+      cfg.tanks,
+      cfg.defaults,
       cfg.include_camos,
       cfg.camo_mark_badges,
       cfg.replay_cam_enabled,
       cfg.shadows,
-      state.favoriteVehicles?.size || 0,
-      state.accounts?.active_account || "",
-      Boolean(state.status),
-      Boolean(state.garage?.available),
+      [...(state.favoriteVehicles || [])],
     ]);
-    if (!force && grid._cards != null && lastGarageStateKey === stateKey) return;
+    if (!force && refsMatch && grid._cards != null && lastGarageStateKey === stateKey) return;
+    lastGarageRefs = {
+      cfg,
+      saved: state.savedConfig,
+      status: state.status,
+      garage: state.garage,
+      accounts: state.accounts,
+      facts: state.vehicleFacts,
+    };
     lastGarageStateKey = stateKey;
     renderCoreSummary();
     renderWotmodInventory();

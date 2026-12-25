@@ -228,15 +228,15 @@ import { bindComparisonDialog } from "/static/comparison.js";
       syncAmbience();
       renderSetup({ skipApply: true });
       renderAll();
+      renderAccountsUI();
+      renderAutomationSettings();
       bindWorkspaces(boot.uiState || {});
+      bindContextMenu();
       replaceHistoryState();
       setBootStep("render", "done");
-      // Defer non-first-paint listeners and background refreshes until after paint.
+      // Defer background network refreshes until after first paint.
       const defer = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (fn) => setTimeout(fn, 0);
       defer(() => {
-        renderAccountsUI();
-        renderAutomationSettings();
-        bindContextMenu();
         syncAccounts();
         loadAutomation();
       });
