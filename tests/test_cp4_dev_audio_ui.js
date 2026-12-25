@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs";
+import vm from "node:vm";
 import path from "node:path";
 import { DEFAULT_AUDIO_PREFS, normalizeAudioPrefs, shouldPlayAmbience, shouldPlayNotification, shouldPlaySfx } from "../unified/gui_static/js/audio.js";
 import { classifyEvidenceKind, summarizeBoardSnapshot } from "../unified/gui_static/js/developer.js";
@@ -94,4 +95,45 @@ test("GAR-007: Garage customization notice and card tag markup exist", () => {
   const dash = fs.readFileSync(path.join(import.meta.dirname, "..", "unified", "gui_static", "js", "dashboard.js"), "utf8");
   assert.equal(dash.includes("customizationAlerts"), true);
   assert.equal(dash.includes("tank-custom-tag"), true);
+});
+
+// Evaluate page modules as one scope, imports and `export` stripped, so private functions can be called.
+const bundle = (files, tail) => '"use strict";\n' + files.map((file) => fs.readFileSync(path.join(import.meta.dirname, "..", "unified", "gui_static", "js", file + ".js"), "utf8")
+  .replace(/^import\s[^;]*;\r?\n/gm, "").replace(/^(\s*)export\s+/gm, "$1")).join("\n") + tail;
+
+test("notifications chime even with no sound file installed", async () => {
+  let oscillators = 0;
+  const node = () => ({ connect() {}, start() {}, stop() {}, frequency: { setValueAtTime() {} },
+    gain: { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} } });
+  class AudioContext {
+    state = "running";
+    currentTime = 0;
+    destination = {};
+    createOscillator() { oscillators += 1; return node(); }
+    createGain() { return node(); }
+    createBufferSource() { return node(); }
+  }
+  const context = { window: { AudioContext }, fetch: async () => ({ status: 204 }), console };
+  vm.runInNewContext(bundle(["state", "api", "audio"], "\nglobalThis.chime = playNotificationChime;"), context);
+  context.chime("ok");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(oscillators, 2);
+});
+
+test("the task list keeps its scroll position across a refresh", () => {
+  let list = { scrollTop: 0 };
+  const elements = new Map();
+  const get = (id) => {
+    if (!elements.has(id)) elements.set(id, { textContent: "", innerHTML: "", hidden: false, querySelector: () => null });
+    return elements.get(id);
+  };
+  Object.defineProperty(get("monitorTasks"), "innerHTML", { set() { list = { scrollTop: 0 }; }, get: () => "" });
+  get("monitorTasks").querySelector = (selector) => (selector === ".dev-task-list" ? list : null);
+  const context = { document: { getElementById: get, querySelectorAll: () => [] }, console };
+  vm.runInNewContext(bundle(["state", "developer"], `
+    globalThis.render = () => { latestSnapshot = { tasks: [{ id: "A-1", title: "t", status: "Testing" }] }; renderDevelopmentWorkspace(); };`), context);
+  context.render();
+  list.scrollTop = 120;
+  context.render();
+  assert.equal(list.scrollTop, 120);
 });

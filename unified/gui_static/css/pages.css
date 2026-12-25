@@ -2863,7 +2863,7 @@ button.tank-card:hover,
 
 .result-win { color: var(--green); }
 
-.result-loss { color: var(--red); }
+.result-loss { color: var(--err-text); }
 
 .result-draw { color: var(--text-muted); }
 

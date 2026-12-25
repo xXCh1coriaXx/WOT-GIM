@@ -116,7 +116,7 @@ test("CSS removes fixed background, per-card drop-shadow, dead rules, and restor
   assert.doesNotMatch(baseCss, /background:[^;]*\bfixed\b/);
   assert.doesNotMatch(compCss, /\.input:focus,\s*\.select:focus\s*\{[^}]*outline:\s*none/);
   assert.match(compCss, /:focus:not\(:focus-visible\)/);
-  assert.match(compCss, /\.catalog-card,\s*\.tex-card\s*\{[^}]*content-visibility:\s*auto/);
+  assert.match(compCss, /\.catalog-card\s*\{[^}]*content-visibility:\s*auto/);
   assert.doesNotMatch(pagesCss, /drop-shadow/);
   assert.doesNotMatch(pagesCss, /\.tank-card::before/);
   assert.doesNotMatch(pagesCss, /\.replay-row::before/);
@@ -645,4 +645,11 @@ test("startup splash overlay is wired before first paint and clears in init fina
 test("skin.css takes every colour from tokens.css", () => {
   const skin = fs.readFileSync(path.join(import.meta.dirname, "..", "unified", "gui_static", "css", "skin.css"), "utf8");
   assert.deepEqual(skin.match(/#[0-9a-fA-F]{3,8}\b|rgba?\([^)]*\)/g), null);
+});
+
+test("Defeat text is readable, and the page's sound and optimizer wording is true", () => {
+  assert.match(readGui("css/pages.css"), /\.result-loss\s*\{\s*color:\s*var\(--err-text\)/);
+  const html = readGui("index.html");
+  assert.match(html, /Background music needs your own file/);
+  assert.doesNotMatch(html, /efficiency cores/);
 });
