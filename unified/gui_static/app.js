@@ -99,8 +99,9 @@ import { bindComparisonDialog } from "/static/comparison.js";
   const LOADING_TIPS = [
     "Nothing changes in the game until you press Apply.",
     "With Camera Studio on, press F4 in a replay to open it.",
+    "Star favorite tanks in the Garage to find them fast.",
     "Tools → Check installation looks over your packages and game files.",
-      "The app can stay in the tray when you close its window. See Settings.",
+    "The app can stay in the tray when you close its window. See Settings.",
   ];
 
   async function init() {

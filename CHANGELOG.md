@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Garage, Graphics & Settings QoL (`GAR-004`, `GAR-006`, `GAR-012`, `GUI-008`, `GUI-009`, `GUI-034`):**
+  - **Style names (`GAR-006`):** fixed `outfit.id` lookup in `mod_wotgim_garage.py` and added `scripts.pkg` + `lc_messages/*.mo` style resolution so Garage cards and tank headers show real equipped style names instead of legacy corrupt item names.
+  - **Favorites & recently played (`GAR-004`):** star favorite tanks (persisted in `gui_state.json` via `/api/ui-state`), filter by **Favorites** or **Recently played** (30 days from `.wotreplay` timestamps), sort by recently played, and search by equipped style name.
+  - **Not-in-garage storage recovery (`GAR-012`):** **Settings → Storage → Finished upscales per tank** highlights configured vehicles absent from your active EU Garage snapshot, totals exclusive reclaimable bytes (shared files stay), warns on stale snapshots, and offers confirmed per-tank or batch cleanup.
+  - **Measured cost chips (`GUI-008`):** **Graphics** options show sourced VRAM/GPU measurements with hardware and saved-frame scope; unmeasured options are labeled **Cost not measured**.
+  - **Hardware recommendations (`GUI-009`):** **Settings → Quality → Recommended for this PC** suggests draft-only profile, detail scales, upscaling mode, and hybrid E-core settings based on detected VRAM, DirectML readiness, and CPU topology.
+  - **Single Gunmetal theme (`GUI-034`) & Development tab:** removed extra accent palettes; reorganized the read-only **Development** tab into 6 plain-English areas with a grouped **Right now** view that hides parked/rejected/superseded noise by default.
+  - **UX polish:** added Garage **Clear** filter button (and inline empty-state clear), tightened narrow-width filter wrapping, updated loading tips, and only says "once installed" for Camera Studio when it isn't installed yet.
+
 - **GUI polish and stability (`GUI-025`–`GUI-033`):**
   - Fixed SSE, audio, replay, subpage and modal edge cases, and added a TOCTOU guard in `publish.py`.
   - Refined sober classic WoT styling, dynamic Graphics counters, metallic replay ribbons/dates, `.wipe-bar` comparison bar and clickable alert badge.

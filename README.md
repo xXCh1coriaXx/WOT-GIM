@@ -43,8 +43,8 @@ Sharper tank textures, deeper shadows, cleaner reflections, smoother frame times
       Pick only the tanks you actually drive and upscale their hull, turret, gun, and tracks locally on your GPU or CPU — no bloated all-game texture packs.
     </td>
     <td width="50%" valign="top">
-      <strong>🎨 Camouflages &amp; 3D Attachments</strong><br />
-      Reads what is equipped in your in-game Garage so you can sharpen shared camo patterns and 3D attachments per tank with before/after previews.
+      <strong>🎨 Camouflages, Styles &amp; 3D Attachments</strong><br />
+      Reads your in-game Garage to show equipped style names, sharpen shared camo patterns and 3D attachments per tank, and flag caches for vehicles no longer in your garage.
     </td>
   </tr>
   <tr>
@@ -247,7 +247,7 @@ Make sure in-game **Texture Quality** is set to **Maximum** (WOT G.I.M warns you
 <details>
 <summary><strong>How can I prove upscaling is actually loaded in game?</strong></summary>
 
-Open the tank page → **Advanced** → turn on **Size labels**, click **Apply to game**, inspect the coloured mip labels in-game (e.g. `4Kx2K MIP0`), then switch **Size labels** back off and apply.
+Open the tank page → **Advanced** → turn on **Size labels**, click **Apply to game**, inspect the colored mip labels in-game (e.g. `4Kx2K MIP0`), then switch **Size labels** back off and apply.
 
 </details>
 

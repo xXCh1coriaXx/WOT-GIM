@@ -100,6 +100,9 @@ html { scroll-padding-block: 120px 190px; }
   .tab-btn { min-height:40px; }
   .garage-scene .tile-grid { grid-template-columns:repeat(4,minmax(0,1fr)); }
 }
+@media (max-width: 900px) {
+  #garageList { margin-left: 0; }
+}
 @media (max-width: 760px) {
   .garage-scene .tile-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .compact .vehicle-card { flex-direction:column; }

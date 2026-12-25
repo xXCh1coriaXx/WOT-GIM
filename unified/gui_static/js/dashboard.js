@@ -329,6 +329,23 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
       garageLimit = PAGE_SIZE;
       renderGarageCards();
     };
+    const clearGarageFilters = () => {
+      onlyOutdated = false;
+      garageLimit = PAGE_SIZE;
+      for (const id of ["garageSearch", "garageNation", "garageTier", "garageClass", "garageOwnership"]) {
+        if ($(id)) $(id).value = "";
+      }
+      for (const id of ["garagePending", "garageFavorites", "garageRecent"]) {
+        if ($(id)) $(id).checked = false;
+      }
+      renderGarageCards();
+      renderUpdateNotice();
+      $("garageSearch")?.focus({ preventScroll: true });
+    };
+    $("btnGarageClear")?.addEventListener("click", clearGarageFilters);
+    $("myTanksGrid").addEventListener("click", (e) => {
+      if (e.target.closest("[data-garage-clear]")) clearGarageFilters();
+    });
     const followCard = (event) => {
       const key = event.target.closest?.(".vehicle-card")?.querySelector("[data-tank-key]")?.getAttribute("data-tank-key");
       if (key && key !== stageKey) showOnStage(key);
@@ -516,9 +533,15 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
       if (ownedSet && ownershipFilter === "not_owned" && ownedSet.has(t.vehicle_dir)) continue;
       const info = facts[index];
       if ((nation && nation !== nationLabel(info.nation)) || (cls && cls !== info.classLabel) || (tier && tier !== info.roman)) continue;
-      if (query && !normalizeSearch([info.name, info.short, nationLabel(info.nation), t.vehicle_dir].join(" ")).includes(query)) continue;
+      if (query) {
+        const gVeh = state.garage?.available ? state.garage.vehicles?.[t.vehicle_dir] : null;
+        const styleNames = equippedStyleSummary(gVeh).styles.map((s) => s.name).join(" ");
+        if (!normalizeSearch([info.name, info.short, nationLabel(info.nation), t.vehicle_dir, styleNames].join(" ")).includes(query)) continue;
+      }
       rows.push({ t, info, size, changed, lastPlayed });
     }
+    const anyFilter = Boolean(query || nation || cls || tier || ownershipFilter || onlyFav || onlyRecent || pending || outdated);
+    if ($("btnGarageClear")) $("btnGarageClear").hidden = !anyFilter;
     rows.sort((a, b) => sort === "name" ? a.info.name.localeCompare(b.info.name)
       : sort === "recent" ? (b.lastPlayed - a.lastPlayed) || compareTanks(a.info, b.info)
       : (sort === "size" && b.size - a.size) || compareTanks(a.info, b.info));
@@ -536,7 +559,7 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     const html = rows.length ? rows.slice(0, garageLimit).map(({ t, info, changed }, i) =>
       tankCardHtml(t, info, changed, i, ownedSet, customByTank.get(t.key)?.tag || "")).join("")
       + (rows.length === tanks.length && rows.length <= garageLimit ? slot : "")
-      : tanks.length ? '<p class="muted">No tanks match these filters.</p>' : slot;
+      : tanks.length ? '<p class="muted">No tanks match these filters. <button type="button" class="link-button" data-garage-clear="1">Clear filters</button></p>' : slot;
     if (grid._cards !== html) {
       const active = document.activeElement;
       const attr = ["data-tank-key", "data-upscale", "data-favorite", "data-quality"].find(a => active?.hasAttribute?.(a));
