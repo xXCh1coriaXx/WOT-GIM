@@ -95,11 +95,11 @@ Click any image to inspect at full resolution. Interactive split sliders for tex
 
 <sub>Rendered offline from a captured <strong>Cliff</strong> frame with all three reflection parts on, including the new water surface, which is <strong>off by default</strong>.</sub>
 
-### Dynamic Tank Shadows (Stock vs. Modded In-Game)
+### Tank Shadows (Stock vs. Modded In-Game)
 
-<img src="docs/images/compare-shadows-airfield.jpg" alt="Side-by-side in-game comparison on Airfield: stock EU v2.4.2.2 vs WOT G.I.M modded (3x D32 shadow atlas and full graphics pack) showing tank and canyon shadows" width="100%" />
+<img src="docs/images/compare-shadows-steppes.jpg" alt="Side-by-side in-game comparison on Steppes: the tank's shadow edge and thin gun shadow are blurred on the stock client and sharper with WOT G.I.M" width="100%" />
 
-<sub>Captured in-game on <strong>Airfield</strong> (<code>v2.4.2.2</code>) — Stock client vs. WOT G.I.M modded (<strong>3× D32</strong> shadow atlas, extended dynamic shadow distance, and full graphics pack).</sub>
+<sub>The same replay moment on <strong>Steppes</strong>, without and with WOT G.I.M (<strong>3×</strong> shadow detail and every graphics option of the test setup on). Enlarged 1.3×. Look at the shadow edge and the thin gun shadow beside the wheeled tank.</sub>
 
 ---
 

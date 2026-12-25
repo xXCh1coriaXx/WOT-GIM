@@ -86,35 +86,45 @@ function openComparisonModal(nextState, renderFn) {
   renderFn();
 }
 
-// Fixed offline captures. Never use the active graphics draft or texture cache.
-// What the app installs (V8), sharpness 0. The 7th of 8 captured frames in a row.
-const TAA_SCENES = [
-  { file: "Glacier", frame: 13081, name: "Glacier · Tank on ice, camera still" },
-  { file: "Cliff", frame: 12409, name: "Cliff · Rocks and ruins, camera moving" },
-  { file: "Swamp", frame: 28511, name: "Swamp · Trees against the sky, camera moving" },
-];
+// Fixed captures. Never use the active graphics draft or texture cache.
+const GALLERIES = {
+  shadows: {
+    button: "compareShadows",
+    labels: ["Stock", "WoT G.I.M"],
+    files: ["Stock", "New"],
+    scenes: [
+      { file: "Steppes", name: "Steppes · Tanks at the start of a battle", note: "Same replay moment on a clean game and with the mod · Look at the thin gun shadow beside the wheeled tank" },
+      { file: "SteppesClose", name: "Steppes · Wheeled tank, close up", note: "The same picture, enlarged 2×" },
+    ],
+  },
+  ssr: {
+    button: "compareSsr",
+    labels: ["Stock", "SSR v3.5 + water"],
+    files: ["Stock", "New"],
+    scenes: [
+      { file: "CliffWater", name: "Cliff · Waves, foam and rocky shore", note: "Frame 4377 · Water" },
+      { file: "BayouRiver", name: "North America · Bridge over a muddy river", note: "Frame 16492 · Water" },
+      { file: "BayouMud", name: "North America · Wet mud beside the river", note: "Frame 12146 · Rough surfaces and water" },
+      { file: "GlacierIce", name: "Glacier · Frozen lake", note: "Frame 18776 · Ice (small difference; mainly faster)" },
+    ],
+    note: "Captured frame, all three reflection options on. Sharper foam textures are not shown.",
+  },
+  // What the app installs (V8), sharpness 0. The 7th of 8 captured frames in a row.
+  taa: {
+    button: "compareTaa",
+    labels: ["Stock TSSAA", "TAA V8"],
+    files: ["Stock", "V8"],
+    scenes: [
+      { file: "Cliff", name: "Cliff · Rocks and ruins, camera moving", note: "Frame 12409" },
+      { file: "Swamp", name: "Swamp · Trees against the sky, camera moving", note: "Frame 28511" },
+      { file: "Glacier", name: "Glacier · Tank on ice, camera still", note: "Frame 13081" },
+    ],
+    note: "Offline preview · Game color grading · V8 sharpness 0",
+  },
+};
 
-const SSR_SCENES = [
-  { file: "CliffWater", frame: 4377, name: "Cliff · Waves, foam and rocky shore", kind: "Water" },
-  { file: "BayouRiver", frame: 16492, name: "North America · Bridge over a muddy river", kind: "Water" },
-  { file: "BayouMud", frame: 12146, name: "North America · Wet mud beside the river", kind: "Rough surfaces and water" },
-  { file: "GlacierIce", frame: 18776, name: "Glacier · Frozen lake", kind: "Ice (small difference; mainly faster)" },
-];
-
-function setComparisonLabels(mode) {
-  const taa = mode === "taa";
-  const ssr = mode === "ssr";
-  $("comparisonMipLabel").hidden = taa || ssr;
-
-  let left = "Original";
-  let right = "Sharper";
-  if (taa) {
-    left = "Stock TSSAA";
-    right = "TAA V8";
-  } else if (ssr) {
-    left = "Stock";
-    right = "SSR v3.5 + water";
-  }
+function setComparisonLabels(left, right, showMip) {
+  $("comparisonMipLabel").hidden = !showMip;
   $("comparisonStage").dataset.left = left;
   $("comparisonStage").dataset.right = right;
   $("comparisonLeft").textContent = left;
@@ -124,40 +134,21 @@ function setComparisonLabels(mode) {
   options[2].textContent = right;
 }
 
-async function renderSsrComparison(scene) {
-  const ui = prepareComparisonRender(scene.name, "Loading SSR preview…");
-  const url = "/static/ssr/" + scene.file;
-  const { left, right } = ui.stage.dataset;
-  const [before, after] = await Promise.allSettled([
-    loadTextureImage(url + "-Stock.webp", left, ui.signal),
-    loadTextureImage(url + "-New.webp", right, ui.signal),
-  ]);
+async function renderGalleryComparison(key, scene) {
+  const { labels: [left, right], files, note } = GALLERIES[key];
+  const ui = prepareComparisonRender(scene.name, "Loading preview…");
+  const load = (file, label) => loadTextureImage(`/static/${key}/${scene.file}-${file}.webp`, label, ui.signal);
+  const [before, after] = await Promise.allSettled([load(files[0], left), load(files[1], right)]);
   if (ui.signal.aborted || !$("textureComparison").open) return;
   const messages = [];
   if (!before.value) messages.push(left + " preview unavailable.");
   if (!after.value) messages.push(right + " preview unavailable.");
   finalizeComparisonImages(ui, before.value, left, after.value, right, messages);
-  ui.details.textContent = "Frame " + scene.frame + " · " + scene.kind + " · Captured frame, all three reflection options on. Sharper foam textures are not shown.";
-}
-
-async function renderTaaComparison(scene) {
-  const ui = prepareComparisonRender(scene.name, "Loading TAA preview…");
-  const url = "/static/taa/" + scene.file;
-  const { left, right } = ui.stage.dataset;
-  const [before, after] = await Promise.allSettled([
-    loadTextureImage(url + "-Stock.webp", left, ui.signal),
-    loadTextureImage(url + "-V8.webp", right, ui.signal),
-  ]);
-  if (ui.signal.aborted || !$("textureComparison").open) return;
-  const messages = [];
-  if (!before.value) messages.push(left + " preview unavailable.");
-  if (!after.value) messages.push(right + " preview unavailable.");
-  finalizeComparisonImages(ui, before.value, left, after.value, right, messages);
-  ui.details.textContent = "Offline preview · Game color grading · Frame " + scene.frame + " · V8 sharpness 0 · " + ui.details.textContent;
+  ui.details.textContent = [scene.note, note].filter(Boolean).join(" · ");
 }
 
 export function openTextureComparison(textures, index) {
-  setComparisonLabels("texture");
+  setComparisonLabels("Original", "Sharper", true);
   openComparisonModal({ textures, index, pan: [0, 0] }, renderTextureComparison);
 }
 
@@ -236,8 +227,7 @@ async function renderTextureComparison() {
   if (wasPrevFocused && prevBtn.disabled) (!nextBtn.disabled ? nextBtn : $("comparisonView"))?.focus?.();
   else if (wasNextFocused && nextBtn.disabled) (!prevBtn.disabled ? prevBtn : $("comparisonView"))?.focus?.();
   $("comparisonPosition").textContent = `${index + 1} / ${textures.length}`;
-  if (comparison.taa) return renderTaaComparison(tex);
-  if (comparison.ssr) return renderSsrComparison(tex);
+  if (comparison.gallery) return renderGalleryComparison(comparison.gallery, tex);
   const ui = prepareComparisonRender(tex.name, "Loading full-resolution textures…");
   const { signal } = ui;
 
@@ -300,14 +290,12 @@ async function renderTextureComparison() {
 }
 
 export function bindComparisonDialog() {
-  $("compareTaa").addEventListener("click", () => {
-    setComparisonLabels("taa");
-    openComparisonModal({ taa: true, textures: TAA_SCENES, index: 0, pan: [0, 0] }, renderTextureComparison);
-  });
-  $("compareSsr").addEventListener("click", () => {
-    setComparisonLabels("ssr");
-    openComparisonModal({ ssr: true, textures: SSR_SCENES, index: 0, pan: [0, 0] }, renderTextureComparison);
-  });
+  for (const [gallery, { button, labels, scenes }] of Object.entries(GALLERIES)) {
+    $(button).addEventListener("click", () => {
+      setComparisonLabels(...labels, false);
+      openComparisonModal({ gallery, textures: scenes, index: 0, pan: [0, 0] }, renderTextureComparison);
+    });
+  }
   $("comparisonMip").addEventListener("change", renderTextureComparison);
   $("comparisonSplit").addEventListener("input", (e) => {
     $("comparisonStage").style.setProperty("--split", `${e.target.value}%`);

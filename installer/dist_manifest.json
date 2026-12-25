@@ -57,6 +57,7 @@
       "unified/gui_static/comparison.js",
       "unified/gui_static/css/*.css",
       "unified/gui_static/js/*.js",
+      "unified/gui_static/shadows/*.webp",
       "unified/gui_static/ssr/*.webp",
       "unified/gui_static/taa/*.webp"
     ]
