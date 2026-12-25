@@ -19,6 +19,19 @@ def read_applied_clients(data_dir: Path) -> list[str]:
     return [item for item in clients if isinstance(item, str) and item]
 
 
+def drop_undo_files(client: Path) -> None:
+    """Delete the undo copies of the game program (about 160 MB): only the app being removed can use them."""
+    state = client.resolve() / ".shadow-port"
+    for name in ("previous.zip", "WorldOfTanks.exe.bak"):
+        for path in state.glob(f"*/{name}"):
+            if path.resolve() != path:  # a link out of the client
+                continue
+            try:
+                path.unlink()
+            except OSError as err:
+                print(f"[NOTE] Could not delete {path}: {err}")
+
+
 def main(app_dir: Path) -> int:
     marker = json.loads((app_dir / "install.json").read_text(encoding="utf-8-sig"))
     data_dir = Path(marker["data_dir"])
@@ -79,6 +92,8 @@ def main(app_dir: Path) -> int:
             print(f"{client}: {error}")
         if present and not result["ok"]:
             status = 1
+        elif present:
+            drop_undo_files(Path(client))
     return status
 
 

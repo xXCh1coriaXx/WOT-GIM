@@ -345,6 +345,22 @@ class UninstallTests(ClientFixture):
         restored = [Path(c.args[0]).name for c in fake.restore_stock.call_args_list]
         self.assertEqual(restored, ["ct", "eu"])
 
+    def test_undo_copies_go_only_after_a_clean_restore(self):
+        (self.win64 / "WorldOfTanks.exe").write_bytes(STOCK)
+        state = self.game / ".shadow-port" / "1"
+        state.mkdir(parents=True)
+        undo = [state / "previous.zip", state / "WorldOfTanks.exe.bak"]
+        for path in (*undo, state / "other.txt"):
+            path.write_bytes(b"x")
+        self.configure(self.game)
+        fake = self.fake_core()
+        fake.restore_stock.return_value = {"ok": False, "errors": ["busy"]}
+        self.assertEqual(uninstall_restore.main(self.app), 1)
+        self.assertTrue(all(path.is_file() for path in undo))
+        fake.restore_stock.return_value = {"ok": True, "errors": []}
+        self.assertEqual(uninstall_restore.main(self.app), 0)
+        self.assertEqual([path.name for path in state.iterdir()], ["other.txt"])
+
     def test_apply_records_the_client_before_writing(self):
         deployment = core.ClientDeploymentTarget(str(self.game), str(self.mods), (), "1")
         with mock.patch.object(deployer, "record_applied_client") as record, \

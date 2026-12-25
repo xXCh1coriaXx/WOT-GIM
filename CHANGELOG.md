@@ -8,6 +8,7 @@
   - Another tool's files in the game folder no longer make Restore fail or stop the uninstaller. They stay where they are and the log lists them. The same goes for your own game configs and for password-protected mods.
   - Restore also removes this app's packages from older `mods` version folders, and after a game update the log lists anything it left behind.
   - Uninstall restores every game client the app applied mods to, starting with clients you Apply to from now on. A leftover folder without the game no longer blocks it.
+  - Uninstall deletes the undo copies of the game program (about 160 MB) once the game is restored.
   - If the settings file is damaged, the uninstaller restores the game folders Apply recorded. With none recorded, it asks before it continues without restoring.
 - **After a game update,** turning every Game program option off and pressing Apply now removes the app's DLL and INI files. Before, Apply refused that step and only Restore could do it. The command-line `--apply` skips these options with a message instead of failing.
   - The app compares the full game build, as Apply does, and not only the `mods` folder name. An update that keeps the folder name no longer leaves an Apply that can never finish.
@@ -20,6 +21,10 @@
   - Adding, changing or removing your own camouflage image now marks the camouflage package for a rebuild. If you already use one, this happens once after the update.
   - Work folders left behind by an interrupted build are cleaned up.
   - Setup refuses a colour model download that does not match the expected file.
+- **Shadows and reflections:**
+  - **Crisp own-tank shadows** no longer blink for single frames while your tank moves. In one replay they dropped out about 100 times in 40 seconds; after the fix, not once in over three minutes.
+  - If the graphics card has no room for the enlarged shadow maps, the game's own size is used instead of passing the error on to the game.
+  - Reflections near the bottom edge of the screen no longer miss objects at resolutions such as 2560×1440.
 - **Interface fixes:**
   - Going back to a tank that is still loading shows its own textures.
   - Keyboard focus stays where it was after you change styles, camouflage or attachments.
