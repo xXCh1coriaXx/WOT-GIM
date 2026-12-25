@@ -92,6 +92,28 @@ test("The game is polled only while changes wait; an idle app starts no timer", 
   assert.equal(context.timers.cleared, 1);
 });
 
+test("Concurrent game checks share one request and recover after failure", async () => {
+  const { ui, context } = load();
+  let calls = 0;
+  let reject;
+  ui.setApi(() => {
+    calls++;
+    return new Promise((_, fail) => { reject = fail; });
+  });
+  const pending = Array.from({ length: 100 }, () => ui.pollGameRunning());
+  assert.equal(calls, 1);
+  reject(new Error("timeout"));
+  await Promise.all(pending);
+  context.document.visibilityState = "hidden";
+  await ui.pollGameRunning();
+  assert.equal(calls, 1);
+  context.document.visibilityState = "visible";
+  ui.setApi(async () => { calls++; return { running: true }; });
+  await ui.pollGameRunning();
+  assert.equal(calls, 2);
+  assert.equal(ui.state.gameRunning, true);
+});
+
 test("An answer from /api/game-running sets the state, once", async () => {
   const { ui } = load();
   let asked = 0;

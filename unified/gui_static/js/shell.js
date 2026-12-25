@@ -286,9 +286,20 @@ export function renderGameStatus() {
 }
 
 let gamePollTimer = null;
+let gamePollRequest = null;
 
 export async function pollGameRunning() {
   if (document.visibilityState === "hidden") return;
+  if (gamePollRequest) return gamePollRequest;
+  gamePollRequest = checkGameRunning();
+  try {
+    await gamePollRequest;
+  } finally {
+    gamePollRequest = null;
+  }
+}
+
+async function checkGameRunning() {
   try {
     const { running } = await apiFetch("/api/game-running");
     if (Boolean(running) !== state.gameRunning) {
