@@ -11,8 +11,7 @@ const previews = {
   universal_atlas: shadowPreview,
   dynamic_shadows: shadowPreview,
   screen_space_reflections: ["ssr/CliffWater-Stock", "ssr/CliffWater-New", "Better reflections", "compareSsr"],
-  ssr_surface_reflections: ["ssr/GlacierIce-Stock", "ssr/GlacierIce-New", "Better reflections", "compareSsr"],
-  ssr_water_reflections: ["ssr/BayouRiver-Stock", "ssr/BayouRiver-New", "Better reflections", "compareSsr"],
+  ssr_water_reflections: ["ssr/SereneCoast-Stock", "ssr/SereneCoast-New", "Better reflections", "compareSsr"],
   ssr_water_shader: ["ssr/CliffWater-Stock", "ssr/CliffWater-New", "Better reflections", "compareSsr"],
   fast_taa: ["taa/Cliff-Stock", "taa/Cliff-V8", "TAA V8", "compareTaa"],
 };

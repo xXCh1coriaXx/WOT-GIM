@@ -103,9 +103,7 @@ const GALLERIES = {
     files: ["Stock", "New"],
     scenes: [
       { file: "CliffWater", name: "Cliff · Waves, foam and rocky shore", note: "Frame 4377 · Water" },
-      { file: "BayouRiver", name: "North America · Bridge over a muddy river", note: "Frame 16492 · Water" },
-      { file: "BayouMud", name: "North America · Wet mud beside the river", note: "Frame 12146 · Rough surfaces and water" },
-      { file: "GlacierIce", name: "Glacier · Frozen lake", note: "Frame 18776 · Ice (small difference; mainly faster)" },
+      { file: "SereneCoast", name: "Serene Coast · Lake reflecting clouds and trees", note: "Frame 2521, cropped · Water" },
     ],
     note: "Captured frame, all three reflection options on. Sharper foam textures are not shown.",
   },
