@@ -18,6 +18,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -126,24 +127,25 @@ def app_files(root: Path = ROOT) -> list[str]:
     return select_dist_files(root)
 
 
-def download(url: str, dest: Path) -> None:
+def download(url: str, dest: Path, sha256: str | None = None) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
     log(f"downloading {url}")
     req = urllib.request.Request(url, headers={"User-Agent": "wot-gim-installer-build"})
-    tmp = dest.with_suffix(dest.suffix + ".part")
-    with urllib.request.urlopen(req, timeout=120) as resp, open(tmp, "wb") as out:
-        shutil.copyfileobj(resp, out)
-    tmp.replace(dest)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as work:
+        tmp = Path(work) / dest.name
+        with urllib.request.urlopen(req, timeout=120) as resp, tmp.open("wb") as out:
+            shutil.copyfileobj(resp, out)
+        if sha256:
+            actual = sha256_of(tmp)
+            if actual != sha256:
+                die(f"sha256 mismatch for {dest.name}: got {actual}, expected {sha256}")
+        tmp.replace(dest)
 
 
 def cached_download(url: str, name: str, sha256: str | None = None) -> Path:
     dest = CACHE / name
-    if dest.exists() and sha256 and sha256_of(dest) != sha256:
-        dest.unlink()
-    if not dest.exists():
-        download(url, dest)
-    if sha256 and sha256_of(dest) != sha256:
-        die(f"sha256 mismatch for {name}: got {sha256_of(dest)}, expected {sha256}")
+    if not dest.exists() or (sha256 and sha256_of(dest) != sha256):
+        download(url, dest, sha256)
     return dest
 
 
@@ -334,7 +336,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--stage-only", action="store_true",
                         help="Build and smoke-test the staging directory without compiling the Inno Setup installer.")
     parser.add_argument("--stage-dir", type=Path, default=STAGE,
-                        help="Destination directory for staged files (default: installer/build/stage).")
+                        help="New or empty destination directory (default: replace installer/build/stage).")
     parser.add_argument("--out-dir", type=Path, default=OUT_DIR,
                         help="Destination directory for the compiled installer (default: dist/installer).")
     parser.add_argument("--manifest-out", type=Path, default=None,
@@ -346,17 +348,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def main(argv: list[str] | None = None) -> None:
-    args = parse_args(argv)
-    version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-    if not version:
-        die("VERSION is empty")
-    iscc = None if args.stage_only else find_iscc()
-    manifest = load_dist_manifest(ROOT)
-    stage_dir = args.stage_dir.resolve()
-    if stage_dir.exists():
-        shutil.rmtree(stage_dir)
-    stage_dir.mkdir(parents=True)
+def build_stage(stage_dir: Path, args: argparse.Namespace, manifest: dict) -> None:
     py = stage_python(stage_dir)
     stage_packages(py)
     if not args.skip_native_build:
@@ -368,6 +360,43 @@ def main(argv: list[str] | None = None) -> None:
         stage_music(args.music, stage_dir)
     verify_stage_manifest(stage_dir, manifest)
     smoke_check(stage_dir)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    if not version:
+        die("VERSION is empty")
+    iscc = None if args.stage_only else find_iscc()
+    manifest = load_dist_manifest(ROOT)
+    stage_dir = args.stage_dir.resolve()
+    default = stage_dir == STAGE.absolute()
+    if not default and stage_dir.exists() and (not stage_dir.is_dir() or any(stage_dir.iterdir())):
+        die(f"custom stage directory must be empty: {stage_dir}")
+    stage_dir.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=stage_dir.parent) as work:
+        candidate = Path(work) / "stage"
+        candidate.mkdir()
+        build_stage(candidate, args, manifest)
+        if not default and stage_dir.exists():
+            stage_dir.rmdir()  # refuses a directory populated during the build
+        if stage_dir.exists():
+            if not default or stage_dir.resolve() != stage_dir or not stage_dir.is_dir():
+                die(f"unexpected stage destination: {stage_dir}")
+            backup = Path(tempfile.mkdtemp(dir=stage_dir.parent)) / "previous"
+            try:
+                stage_dir.rename(backup)
+                try:
+                    candidate.rename(stage_dir)
+                except OSError:
+                    backup.rename(stage_dir)
+                    raise
+                shutil.rmtree(backup)
+            finally:
+                if not backup.exists():
+                    backup.parent.rmdir()
+        else:
+            candidate.rename(stage_dir)
     if args.manifest_out is not None:
         summary = write_stage_manifest(stage_dir, args.manifest_out.resolve())
         log(f"wrote stage manifest: {args.manifest_out} ({summary['file_count']} files, {summary['total_bytes'] / 1048576:.1f} MiB)")

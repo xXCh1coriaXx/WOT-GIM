@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import shutil
+import io
+from unittest import mock
 import sys
 import tempfile
 import unittest
@@ -17,6 +19,72 @@ from shadows.proxy.build_proxy import proxy_source_id  # noqa: E402
 
 
 class PackagingManifestTests(unittest.TestCase):
+    def test_default_stage_publication_restores_on_rename_failure_then_retries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp, "stage")
+            stage.mkdir()
+            app = stage / "wot-gim.exe"
+            app.write_bytes(b"old")
+            rename = Path.rename
+
+            def publish(source, target):
+                if target == stage and source.name == "stage":
+                    raise PermissionError("locked")
+                return rename(source, target)
+
+            def build(candidate, *_):
+                (candidate / app.name).write_bytes(b"new")
+
+            with mock.patch.object(build_installer, "STAGE", stage), \
+                    mock.patch.object(build_installer, "build_stage", side_effect=build):
+                with mock.patch.object(Path, "rename", publish), self.assertRaises(PermissionError):
+                    build_installer.main(["--stage-only"])
+                self.assertEqual(app.read_bytes(), b"old")
+                build_installer.main(["--stage-only"])
+                self.assertEqual(app.read_bytes(), b"new")
+                self.assertEqual(list(Path(tmp).iterdir()), [stage])
+
+    def test_failed_rebuild_keeps_previous_default_stage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp, "stage")
+            stage.mkdir()
+            keep = stage / "wot-gim.exe"
+            keep.write_bytes(b"previous")
+            with mock.patch.object(build_installer, "STAGE", stage), \
+                    mock.patch.object(build_installer, "stage_python", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    build_installer.main(["--stage-only"])
+            self.assertEqual(keep.read_bytes(), b"previous")
+            self.assertEqual(list(Path(tmp).iterdir()), [stage])
+
+    def test_custom_stage_never_erases_unrelated_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            keep = Path(tmp, "keep.txt")
+            keep.write_bytes(b"important")
+            with mock.patch.object(build_installer, "stage_python", side_effect=SystemExit(1)) as stage:
+                with self.assertRaises(SystemExit):
+                    build_installer.main(["--stage-only", "--stage-dir", tmp])
+                self.assertEqual(keep.read_bytes(), b"important")
+                stage.assert_not_called()
+
+    def test_interrupted_download_leaves_no_partial_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp, "runtime.zip")
+            dest.write_bytes(b"previous")
+            with mock.patch.object(build_installer.urllib.request, "urlopen", return_value=io.BytesIO(b"x")), \
+                    mock.patch.object(shutil, "copyfileobj", side_effect=OSError("interrupted")):
+                with self.assertRaises(OSError):
+                    build_installer.download("https://example.invalid/runtime", dest)
+            self.assertEqual(dest.read_bytes(), b"previous")
+            self.assertEqual(list(Path(tmp).iterdir()), [dest])
+
+    def test_invalid_download_is_not_published(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(build_installer, "CACHE", Path(tmp)), \
+                mock.patch.object(build_installer.urllib.request, "urlopen", return_value=io.BytesIO(b"bad")):
+            with self.assertRaises(SystemExit):
+                build_installer.cached_download("https://example.invalid/runtime", "runtime.zip", "0" * 64)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
     def test_explicit_manifest_loads_and_selects_existing_files(self):
         manifest = build_installer.load_dist_manifest(REPO_ROOT)
         files = build_installer.select_dist_files(REPO_ROOT, manifest)
