@@ -576,7 +576,7 @@ test("a cancelled step stops with a plain message", async () => {
   const { ui, started } = setupRun({ steps: [{ action: "tools" }, { action: "models" }], outcomeFor: () => ({ ok: false, cancelled: true }) });
   assert.equal(await ui.runSetupSteps(), "failed");
   assert.deepEqual(started, ["tools"]);
-  assert.equal(ui.state.setupNote, "Setup was cancelled.");
+  assert.equal(ui.state.setupNote, "Setup was canceled.");
 });
 
 test("a step that still shows as needed after it finished stops the loop instead of repeating", async () => {

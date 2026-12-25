@@ -108,7 +108,7 @@ import { openTextureComparison } from "../comparison.js";
 
   const QUALITY_NAMES = { 2: "Sharp (2×)", 4: "Sharpest (4×)" };
 
-  // "Before and after" for the first hull colour texture, through the same comparison window as the texture list.
+  // "Before and after" for the first hull color texture, through the same comparison window as the texture list.
   function renderVehicleCompare(vehState) {
     const button = $("btnVehCompare");
     const list = vehState.textures;
@@ -126,7 +126,7 @@ import { openTextureComparison } from "../comparison.js";
     } else if (thumb.src) {
       thumb.removeAttribute("src");
     }
-    $("vehCompareHint").textContent = tex ? "Compares the colour texture of the hull with the original."
+    $("vehCompareHint").textContent = tex ? "Compares the color texture of the hull with the original."
       : vehState.loading ? "Reading the textures…" : "No texture to compare yet.";
   }
 

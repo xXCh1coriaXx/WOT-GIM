@@ -1273,8 +1273,14 @@ fn handle_get(
             if let Some(palette) = st.get("palette").and_then(Value::as_str) {
                 reply.insert("palette".into(), Value::String(palette.into()));
             }
-            if let Some(audio) = st.get("audio").filter(|v| v.is_object()) {
-                reply.insert("audio".into(), audio.clone());
+            if let Some(audio) = st.get("audio").and_then(Value::as_object) {
+                let mut filtered = Map::new();
+                for k in ["muted", "ambience", "ambience_volume"] {
+                    if let Some(v) = audio.get(k) {
+                        filtered.insert(k.into(), v.clone());
+                    }
+                }
+                reply.insert("audio".into(), Value::Object(filtered));
             }
             if let Some(sec) = st
                 .get("settings_section")
@@ -2379,6 +2385,7 @@ fn handle_mutating(
                     .and_then(|v| v.as_object())
                     .cloned()
                     .unwrap_or_default();
+                norm.retain(|k, _| matches!(k.as_str(), "muted" | "ambience" | "ambience_volume"));
                 for k in ["muted", "ambience"] {
                     if let Some(v) = ao.get(k) {
                         let Some(b) = v.as_bool() else {

@@ -79,7 +79,7 @@ async function loadGameBuffer(kind) {
   return promise;
 }
 
-// Plays on every page; only the settings and a hidden window (minimised, tray) stop it.
+// Plays on every page; only the settings and a hidden window (minimized, tray) stop it.
 export function shouldPlayAmbience(prefs, hidden) {
   return Boolean(prefs && !prefs.muted && prefs.ambience && prefs.ambience_volume > 0 && !hidden);
 }

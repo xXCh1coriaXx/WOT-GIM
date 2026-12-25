@@ -220,7 +220,7 @@ export function renderAccountsUI() {
         note.textContent = `${active.vehicle_count} vehicles tracked${synced ? ` · Snapshot ${synced}` : ""}${data.snapshot_stale && data.snapshot_stale_reason ? ` · ${data.snapshot_stale_reason}` : ""}`;
       } else if (status === "ok" && !id.reliable) {
         badge.className = "pill-badge pill-amber";
-        badge.textContent = "Account not recognised";
+        badge.textContent = "Account not recognized";
         note.textContent = "You can still add tanks by hand. Automatic upscaling starts after a Garage sync that names your account.";
       } else {
         badge.className = "pill-badge pill-neutral";

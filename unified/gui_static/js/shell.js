@@ -770,7 +770,7 @@ export async function runSetupSteps() {
       }
       const outcome = await finished;
       if (!outcome || outcome.ok === false) {
-        return stop("failed", outcome?.cancelled ? "Setup was cancelled."
+        return stop("failed", outcome?.cancelled ? "Setup was canceled."
           : `${next.title} didn't finish. The log has the details.`);
       }
     }

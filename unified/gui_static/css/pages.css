@@ -74,21 +74,21 @@
 }
 
 @media (min-width: 1400px) {
-  .settings-section {
+  .settings-section:not(#spanel-game) {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-items: stretch;
   }
-  .settings-section > h2,
-  .settings-section > .muted,
-  .settings-section > .fold,
-  .settings-section > .card:has(table, .choice-row, .storage-table, .check-table),
-  .settings-section > #appAudioCard {
+  .settings-section:not(#spanel-game) > h2,
+  .settings-section:not(#spanel-game) > .muted,
+  .settings-section:not(#spanel-game) > .fold,
+  .settings-section:not(#spanel-game) > .card:has(table, .choice-row, .storage-table, .check-table),
+  .settings-section:not(#spanel-game) > .span-all {
     grid-column: 1 / -1;
   }
 }
 @media (min-width: 2200px) {
-  .settings-section {
+  .settings-section:not(#spanel-game) {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 560px), 1fr));
   }
 }
@@ -537,10 +537,6 @@
   .activity-drawer:not(.collapsed) .activity-centre { grid-template-columns: 1fr; }
   .app-shell:has(.activity-drawer:not(.collapsed)) .main-content { width: calc(100% - clamp(320px, 24vw, 440px)); margin-inline: 0 auto; }
   .bottom-dock:has(.activity-drawer:not(.collapsed)) .apply-bar { padding-right: calc(clamp(320px, 24vw, 440px) + var(--space-4)); }
-}
-
-@media (max-width: 1050px) {
-  .activity-drawer .drawer-body { max-height: min(42vh, 320px); }
 }
 
 .activity-drawer.collapsed .drawer-body {
@@ -1053,7 +1049,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  width: 220px;
+  flex: 1 1 200px;
+  max-width: 260px;
   padding: var(--space-2);
   background: var(--bg-surface);
   border: 1px solid var(--border);
@@ -2451,10 +2448,7 @@ button.tank-card:hover,
 
 .graphics-page {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
-  max-width: 1140px;
-  margin: 0 auto;
 }
 
 .graphics-nav {

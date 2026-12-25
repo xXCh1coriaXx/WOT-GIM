@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **GUI polish and stability (`GUI-025`–`GUI-033`):**
+  - Fixed SSE, audio, replay, subpage and modal edge cases, and added a TOCTOU guard in `publish.py`.
+  - Refined sober classic WoT styling, dynamic Graphics counters, metallic replay ribbons/dates, `.wipe-bar` comparison bar and clickable alert badge.
+  - Added fluid layouts from `21:9` ultrawide down to `640px` and short viewports.
+  - Simplified audio to background music only (`garage_ambience.*`), dropping legacy `sfx`, `notifications`, `sfx_volume` and `notification_volume` keys from `/api/ui-state`.
+  - Aligned UI copy to US English.
+
 - **Security:** a web page open in your browser could ask the running app for a file on another computer, and Windows would then try to sign in to that computer. The app now refuses such requests before opening anything.
 - **Restore and uninstall:**
   - Both work again after a game update. The mod's own DLL and INI files are removed, and a game program the app does not recognise is left alone.

@@ -55,7 +55,7 @@
 .settings-page, .studio-line { margin-top:18px; }
 .battle-library { display:grid; grid-template-columns:minmax(0,1.8fr) minmax(325px,1fr); align-items:start; gap:20px; }
 .battle-library:has(#battleDetails[hidden]) { grid-template-columns:1fr; }
-#battleDetails { position:sticky; top:100px; max-height:calc(100vh - 165px); overflow:auto; }
+#battleDetails { position:sticky; top:100px; max-height:calc(100vh - 165px); overflow:auto; padding:16px; }
 .battle-map-frame { background:var(--recess); border:1px solid var(--border); border-radius:var(--radius); overflow:hidden; margin-bottom:10px; width:100%; height:136px; }
 .battle-map-frame.is-empty, .battle-map-frame:has(img[hidden]) { display:none; }
 .battle-map { display:block; width:100%; height:100%; object-fit:cover; margin:0; max-height:none; aspect-ratio:auto; }
@@ -89,13 +89,13 @@
 @media(max-width:900px) {
   .graphics-layout, .battle-library { grid-template-columns:minmax(0,1fr); }
   .graphics-side, #battleDetails { position:static; max-height:none; }
-  #battleDetails { grid-row:1; position:static; max-height:none; }
-  .battle-map-frame { height:120px; }
+  #battleDetails { grid-row:1; position:static; max-height:none; padding:12px; }
+  .battle-map-frame { height:96px; }
   .workspace-banner { padding:16px; }
   .graphics-side .feature-panel { max-width:100%; }
 }
 
-#battleDetails { display:block; padding:16px; }
+#battleDetails { display:block; }
 #battleDetails p { margin:7px 0; }
 #battleDetails h3 { margin:6px 0; }
 #battleDetails button { width:100%; margin-top:6px; }
@@ -145,7 +145,7 @@
 .new-vehicles-notice .action-row { margin:0; }
 /* Below 1051px the drawer sits at the bottom of the window, so it may take only part of it. */
 @media (max-width:1050px) {
-  .activity-drawer .drawer-body { max-height:min(48vh, 380px); }
+  .activity-drawer .drawer-body { max-height:min(44vh, 340px); }
 }
 .log-head { flex:none; margin:0; }
 .notif-count { color:var(--text-muted); }

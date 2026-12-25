@@ -609,7 +609,7 @@
                   <img id="vehCompareThumb" class="compare-thumb" alt="" hidden>
                   <span id="vehCompareText">Before and after</span>
                 </button>
-                <span class="muted" id="vehCompareHint">Compares the colour texture of the hull with the original.</span>
+                <span class="muted" id="vehCompareHint">Compares the color texture of the hull with the original.</span>
               </div>
             </section>
 
@@ -637,7 +637,7 @@
                     </select>
                   </label>
                   <label class="toggle-row" title="Also sharpen the tracks and wheels of this tank"><input type="checkbox" role="switch" id="vehOptChassis"> Tracks and wheels</label>
-                  <label class="toggle-row" title="Stamp coloured size labels on the textures to check them in the game"><input type="checkbox" role="switch" id="vehOptBadges"> Size labels</label>
+                  <label class="toggle-row" title="Stamp colored size labels on the textures to check them in the game"><input type="checkbox" role="switch" id="vehOptBadges"> Size labels</label>
                 </div>
                 <div class="veh-skins-row" id="vehSkinsRow" hidden>
                   <span class="muted">Equipped 3D style chassis</span>
@@ -655,7 +655,7 @@
                   <input type="search" id="vehTexSearch" class="input" placeholder="Search texture, part or 3D style…" aria-label="Search textures" />
                   <select id="vehTexType" class="select" aria-label="Filter by texture type">
                     <option value="all">All types</option>
-                    <option value="AM">Colour detail (AM)</option>
+                    <option value="AM">Color detail (AM)</option>
                     <option value="ANM">Surface detail (ANM)</option>
                   </select>
                   <label class="toggle-row"><input type="checkbox" id="vehTexBuiltOnly" /> Built</label>
@@ -895,13 +895,13 @@
               <section class="card" aria-labelledby="cfgUpscaleModeTitle">
                 <h3 class="card-title" id="cfgUpscaleModeTitle">Upscaling mode</h3>
                 <div class="choice-row" role="radiogroup" aria-labelledby="cfgUpscaleModeTitle" id="cfgUpscaleMode">
-                  <label class="choice"><input type="radio" name="cfgUpscaleMode" value="ai"><span><strong>Full AI</strong><small>Use AI for colour and surface detail. Downloads three models.</small></span></label>
-                  <label class="choice"><input type="radio" name="cfgUpscaleMode" value="light"><span><strong>Light AI</strong><small>Use AI for colour only. Downloads one small model.</small></span></label>
+                  <label class="choice"><input type="radio" name="cfgUpscaleMode" value="ai"><span><strong>Full AI</strong><small>Use AI for color and surface detail. Downloads three models.</small></span></label>
+                  <label class="choice"><input type="radio" name="cfgUpscaleMode" value="light"><span><strong>Light AI</strong><small>Use AI for color only. Downloads one small model.</small></span></label>
                   <label class="choice"><input type="radio" name="cfgUpscaleMode" value="fast"><span><strong>Fast (No AI)</strong><small>Resize and sharpen locally. No AI downloads.</small></span></label>
                 </div>
               </section>
               <section class="card" aria-labelledby="cfgDefTankAmTitle">
-                <h3 class="card-title" id="cfgDefTankAmTitle">Colour detail</h3>
+                <h3 class="card-title" id="cfgDefTankAmTitle">Color detail</h3>
                 <div class="choice-row" role="radiogroup" aria-labelledby="cfgDefTankAmTitle" id="cfgDefTankAm">
                   <label class="choice"><input type="radio" name="cfgDefTankAm" value="2"><span><strong>Sharp (2×)</strong><small>Twice the detail. Smaller files, less video memory.</small></span></label>
                   <label class="choice"><input type="radio" name="cfgDefTankAm" value="4"><span><strong>Sharpest (4×)</strong><small>Four times the detail. The biggest files and the most video memory.</small></span></label>
@@ -1004,7 +1004,7 @@
               <h2>App</h2>
               <section class="card">
                 <fieldset class="swatches" id="accentPalette">
-                  <legend>Accent colour</legend>
+                  <legend>Accent color</legend>
                 </fieldset>
               </section>
               <section class="card" aria-labelledby="appStartTitle">
@@ -1033,10 +1033,10 @@
                     <option value="skip">Ignore newly seen vehicles</option>
                   </select>
                 </label>
-                <label class="toggle-row"><input type="checkbox" role="switch" id="cfgAutoNotifications" checked> Show notifications when background jobs finish or need attention</label>
+                <label class="toggle-row"><input type="checkbox" role="switch" id="cfgAutoNotifications" checked> Show popup notifications when background jobs finish or need attention</label>
                 <p class="muted" id="automationBaselineNote" role="status"></p>
               </section>
-              <section class="card" aria-labelledby="appAudioTitle" id="appAudioCard">
+              <section class="card span-all" aria-labelledby="appAudioTitle" id="appAudioCard">
                 <h3 class="card-title" id="appAudioTitle">Music</h3>
                 <label class="toggle-row"><input type="checkbox" role="switch" id="cfgAudioMuted"> Mute music</label>
                 <div class="audio-row">
@@ -1094,9 +1094,9 @@
 
               <section class="card" aria-labelledby="modelsTitle">
                 <h3 class="card-title" id="modelsTitle">AI models</h3>
-                <p class="muted">Light AI uses only the colour model. Fast mode skips all three.</p>
+                <p class="muted">Light AI uses only the color model. Fast mode skips all three.</p>
                 <table class="check-table"><caption class="sr-only">AI upscaling models</caption><tbody>
-                  <tr><th scope="row">Colour</th><td><code>4x-PBRify_UpscalerSPANV4</code></td></tr>
+                  <tr><th scope="row">Color</th><td><code>4x-PBRify_UpscalerSPANV4</code></td></tr>
                   <tr><th scope="row">Surface</th><td><code>4x-Normal-RG0-DXT5nm</code></td></tr>
                   <tr><th scope="row">Cut-outs and masks</th><td><code>4xLSDIRCompactC3</code></td></tr>
                 </tbody></table>
@@ -1368,7 +1368,7 @@
     <div class="modal-body">
       <p>Vehicle texture quality</p>
       <div class="quality-choices" id="qualityChoices"></div>
-      <p class="muted">Default follows Settings → Quality. Custom affects only this tank’s colour textures.</p>
+      <p class="muted">Default follows Settings → Quality. Custom affects only this tank’s color textures.</p>
     </div>
   </dialog>
 

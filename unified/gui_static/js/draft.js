@@ -123,7 +123,7 @@ let dirtySyncSeq = 0;
     }
     el.hidden = false;
     const percent = (j) => Math.min(100, Math.max(0, Number(j.percent ?? 0)));
-    const statusNames = { queued: "Queued", done: "Done", error: "Failed", cancelled: "Cancelled" };
+    const statusNames = { queued: "Queued", done: "Done", error: "Failed", cancelled: "Canceled" };
     const statusText = (j) => j.status === "running" ? `${percent(j)}%` : (statusNames[j.status] || j.status);
     const tooltip = (j) => [j.label, j.detail].filter(Boolean).join(" — ");
     // Percentages change much more often than queue membership.
