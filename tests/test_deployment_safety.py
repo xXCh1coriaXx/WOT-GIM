@@ -223,7 +223,8 @@ class DeploymentSafetyTests(unittest.TestCase):
         with mock.patch.object(spg, 'is_wot_running', return_value=False), \
              mock.patch.object(spg, 'proxy_artifact_status', return_value=(True, True)):
             result = core.restore_stock(str(self.game), {}, str(self.out))
-        self.assertFalse(result['ok'])
+        self.assertTrue(result['ok'], result['errors'])
+        self.assertIn(str(ini), result['notes'][0])
         self.assertFalse(proxy.exists())
         self.assertEqual(ini.read_bytes(), b'custom settings')
 

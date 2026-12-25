@@ -1,4 +1,4 @@
-"""Restore and uninstall after game updates, with other tools' files, and with damaged state (MAINT-006)."""
+"""Restore and uninstall after game updates, with other tools' files, and with damaged state (MAINT-006, MAINT-008)."""
 
 import contextlib
 import json
@@ -12,8 +12,10 @@ from pathlib import Path
 from unittest import mock
 
 from shadows import profile_apply as spg
+from tests._rust_host import RustHostServer
 from textures.scripts import app_paths
-from unified import uninstall_restore
+from textures.scripts.wot_common import CORE_META_ID, write_wotmod_stored
+from unified import uninstall_restore, verify_unified
 from unified import unified_core as core
 from unified.core import deployer, planner
 from unified.core.storage import migrate_storage_folders
@@ -107,6 +109,64 @@ class GameUpdateTests(ClientFixture):
         self.assertEqual(self.names(), ["WorldOfTanks.exe"])
         self.assertTrue(any("d3d11.dll" in line for line in logs), logs)
 
+    def test_apply_skips_program_options_the_new_version_does_not_support(self):
+        self.write_natives()
+        self.updated_client()
+        before = self.names()
+        with mock.patch.object(spg, "apply_profile") as apply:
+            logs = deployer.apply_native_profile(str(self.game), {"shadows": {"exe_shadow_patch": True}}, str(self.out))
+        apply.assert_not_called()
+        self.assertEqual(self.names(), before)
+        self.assertTrue(any("skipped" in line for line in logs), logs)
+
+    def test_plan_removes_our_files_when_every_program_option_is_off(self):
+        self.write_natives()
+        for shadows, removes in (({"cpu_opt": False}, True), ({"cpu_opt": True}, False)):
+            with self.subTest(shadows):
+                native = verify_unified._inspect_native_shadow(str(self.game), shadows, client_version="9.9.9.9")
+                plan = core.plan_sync(str(self.game), str(self.out), {"shadows": shadows}, native_status=native)
+                self.assertEqual(plan["native_apply"], removes)
+                self.assertEqual(bool(plan["native_blocked_reason"]), not removes)
+
+    def test_app_status_plans_the_same_removal(self):
+        self.write_natives()
+        self.updated_client()
+        (self.game / "paths.xml").write_text("<root><Paths><Path>./mods/9.9.9.9</Path></Paths></root>", encoding="utf-8")
+        config = self.root / "config.json"
+        for cpu_opt in (False, True):
+            config.write_text(json.dumps({"schema_version": 1, "game_dir": str(self.game), "tanks": [],
+                                          "shadows": {"cpu_opt": cpu_opt}}), encoding="utf-8")
+            with self.subTest(cpu_opt=cpu_opt), \
+                    RustHostServer(config, data_dir=self.root, game_dir=self.game) as host:
+                plan = host.request("GET", "/api/status?diagnostics=0", auth=True)[1]["sync_plan"]
+                self.assertEqual(plan["native_apply"], not cpu_opt)
+                self.assertEqual(bool(plan["native_blocked_reason"]), cpu_opt)
+
+    def test_restore_cleans_older_version_folders(self):
+        self.stock_world()
+        (self.win64 / "WorldOfTanks.exe").write_bytes(STOCK)
+        old = self.game / "mods" / "0.9"
+        old.mkdir()
+        write_wotmod_stored(str(old / core.CORE_WOTMOD), {"res/a.txt": b"1"},
+                            meta={"id": CORE_META_ID, "version": "1", "name": "x", "description": "x"})
+        (old / "other.wotmod").write_bytes(b"someone else's")
+        result = self.restore()
+        self.assertTrue(result["ok"], result["errors"])
+        self.assertEqual([p.name for p in old.iterdir()], ["other.wotmod"])
+        self.assertIn(f"0.9/{core.CORE_WOTMOD}", result["removed_mods"])
+
+    def test_restore_lists_what_it_left_on_an_updated_client(self):
+        self.write_natives()
+        self.updated_client()
+        ours = self.game / spg.LOOSE_TDL_REL_PATH
+        ours.parent.mkdir(parents=True)
+        ours.write_bytes(b"rules")
+        (self.game / spg.LOOSE_TDL_HASH).parent.mkdir(parents=True)
+        (self.game / spg.LOOSE_TDL_HASH).write_bytes(sha256(b"rules").hexdigest().encode())
+        result = self.restore()
+        self.assertTrue(result["ok"], result["errors"])
+        self.assertTrue(any("texture_detail_levels.xml remains" in note for note in result["notes"]), result["notes"])
+
 
 class OtherFilesTests(ClientFixture):
     def test_foreign_proxy_does_not_stop_our_cleanup(self):
@@ -118,6 +178,15 @@ class OtherFilesTests(ClientFixture):
         self.assertTrue(result["ok"], result["errors"])
         self.assertEqual(self.names(), ["WorldOfTanks.exe", "d3d11.dll"])
         self.assertEqual((self.win64 / "d3d11.dll").read_bytes(), b"ReShade")
+        self.assertTrue(any("d3d11.dll" in note for note in result["notes"]), result["notes"])
+
+    def test_foreign_files_without_a_saved_profile_are_notes(self):
+        self.stock_world()
+        self.write_natives(exe=STOCK)
+        (self.win64 / "d3d11.dll").write_bytes(b"ReShade")
+        result = self.restore()
+        self.assertTrue(result["ok"], result["errors"])
+        self.assertEqual(self.names(), ["WorldOfTanks.exe", "d3d11.dll"])
         self.assertTrue(any("d3d11.dll" in note for note in result["notes"]), result["notes"])
 
     def test_failed_profile_restore_still_removes_our_files(self):
@@ -189,6 +258,19 @@ class UninstallTests(ClientFixture):
         for text in ("", "{half", "[]"):
             (self.data / "config.json").write_text(text, encoding="utf-8")
             self.assertEqual(uninstall_restore.main(self.app), uninstall_restore.CONFIG_UNREADABLE, repr(text))
+
+    def test_damaged_config_still_restores_recorded_clients(self):
+        self.write_natives()
+        (self.data / uninstall_restore.APPLIED_CLIENTS_NAME).write_text(
+            json.dumps({"clients": [str(self.game)]}), encoding="utf-8")
+        fake = self.fake_core()
+        for text in ("{half", '{"game_dir": 5}', '{"game_dir": "relative"}'):
+            with self.subTest(text):
+                fake.restore_stock.reset_mock()
+                (self.data / "config.json").write_text(text, encoding="utf-8")
+                self.assertEqual(uninstall_restore.main(self.app), 0)
+                self.assertEqual(fake.restore_stock.call_args.args[:2], (str(self.game), {}))
+        fake.ensure_unified_config.assert_not_called()
 
     def test_every_client_apply_wrote_to_is_restored(self):
         clients = [self.root / name for name in ("eu", "ct", "gone")]

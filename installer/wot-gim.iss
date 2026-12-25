@@ -445,7 +445,7 @@ begin
     Code := -1;
   if Code = 4 then
   begin
-    { The settings file is damaged, so the game folder is unknown. A silent run cannot ask and stops. }
+    { The settings file is damaged and Apply recorded no game folder, so it is unknown. A silent run cannot ask and stops. }
     if UninstallSilent then
     begin
       Log('Uninstall cancelled: the settings file cannot be read, so the game files were not restored');

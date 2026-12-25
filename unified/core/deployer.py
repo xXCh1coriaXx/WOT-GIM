@@ -143,7 +143,11 @@ def apply_native_profile(game_dir: str, config: dict[str, Any], out_dir: str = D
     client_info = detect_client_paths(game_dir)
     if not client_info.get("valid") or not client_info.get("mods_dir"):
         raise RuntimeError(f"Invalid World of Tanks client directory: {game_dir}")
-    if not _any_native_enabled(shadows):
+    rejected = _client_rejected(spg, Path(game_dir))
+    if _any_native_enabled(shadows):
+        if rejected:
+            return [f"Game program options skipped, they do not support this game version yet: {rejected}"]
+    else:
         dll = Path(game_dir) / spg.DLL_REL_PATH
         cpu_dll = Path(game_dir) / spg.CPU_OPT_DLL_REL_PATH
         exe = Path(game_dir) / spg.EXE_REL_PATH
@@ -153,7 +157,6 @@ def apply_native_profile(game_dir: str, config: dict[str, Any], out_dir: str = D
                 and not (dll.is_file() and spg.proxy_artifact_status(dll)[1])
                 and not (cpu_dll.is_file() and spg.cpu_opt_artifact_status(cpu_dll)[1])):
             return []
-        rejected = _client_rejected(spg, Path(game_dir))
         if rejected:
             # A game update: nothing to switch, only our own leftover files to remove.
             logs: list[str] = []
@@ -526,11 +529,16 @@ def _restore_stock_native_files(spg: Any, client_path: Path, native_logs: list[s
             errors.append(f"Native restore: {err}")
 
 
-def _stock_leftovers(spg: Any, client_path: Path, notes: list[str]) -> list[str]:
-    """What still differs from stock after a restore. Other people's files and settings go to `notes`."""
+def _stock_leftovers(spg: Any, client_path: Path, notes: list[str], *, updated: bool = False) -> list[str]:
+    """What still differs from stock after a restore. Other people's files and settings go to `notes`.
+
+    An updated client has other stock files, so there only our own files and tuning count.
+    """
     remaining = []
     exe_path = client_path / "win64" / "WorldOfTanks.exe"
-    if not exe_path.is_file() or spg._file_sha256(exe_path) != spg.STOCK_EXE_SHA256:
+    if updated:
+        pass  # _restore_stock_native_files already reported the EXE.
+    elif not exe_path.is_file() or spg._file_sha256(exe_path) != spg.STOCK_EXE_SHA256:
         remaining.append("executable is not the verified stock build")
     # A foreign DLL or INI was already reported by the native cleanup.
     for path, is_ours in (
@@ -554,6 +562,8 @@ def _stock_leftovers(spg: Any, client_path: Path, notes: list[str]) -> list[str]
     for label, inspect in (("engine configuration", spg.inspect_engine_config),
                            ("streaming configuration", spg.inspect_streaming_config)):
         state = inspect(client_path).get("state")
+        if updated and state in ("CUSTOM", "MISMATCH", "MISSING"):
+            continue
         if state == "CUSTOM":
             notes.append(f"Kept the custom {label}")
         elif state != "STOCK":
@@ -632,6 +642,14 @@ def restore_stock(game_dir: str, config: dict[str, Any], out_dir: str = DEFAULT_
             removed_mods.append(name)
         except (OSError, RuntimeError) as err:
             errors.append(f"Could not remove {installed}: {err}")
+    # Packages a game update left in older mods/<version> folders.
+    try:
+        stale = clean_stale_version_packages(game_dir, config, dry_run=False)
+        old_packages = [Path(path).relative_to(Path(mods_dir).parent).as_posix() for path in stale["removed"]]
+        errors.extend(stale["errors"])
+    except (OSError, RuntimeError) as err:
+        old_packages = []
+        errors.append(f"Could not clean the older mods folders: {err}")
     try:
         update_manifest(game_dir, mods_dir, {}, removed_mods)
     except OSError as err:
@@ -659,7 +677,10 @@ def restore_stock(game_dir: str, config: dict[str, Any], out_dir: str = DEFAULT_
         # older proxy), so always finish with the verified stock EXE and proxy cleanup.
         foreign: list[str] = []
         _restore_stock_native_files(spg, client_path, native_logs, errors, foreign, notes, rejected)
-        (notes if had_previous else errors).extend(foreign)
+        notes.extend(foreign)
+        if rejected:
+            notes.extend(f"After the game update, {item}" for item in
+                         _stock_leftovers(spg, client_path, notes, updated=True))
         remaining = _stock_leftovers(spg, client_path, notes) if had_previous and not rejected else []
         if failed_profile:
             (errors if remaining else notes).append(failed_profile)
@@ -669,5 +690,5 @@ def restore_stock(game_dir: str, config: dict[str, Any], out_dir: str = DEFAULT_
         errors.append(f"Native restore: {err}")
     for note in notes:
         print(f"[NOTE] {note}")
-    return {"ok": not errors, "removed_mods": removed_mods, "native_logs": native_logs, "errors": errors,
+    return {"ok": not errors, "removed_mods": [*removed_mods, *old_packages], "native_logs": native_logs, "errors": errors,
             "notes": notes}

@@ -5,9 +5,11 @@
 - **Security:** a web page open in your browser could ask the running app for a file on another computer, and Windows would then try to sign in to that computer. The app now refuses such requests before opening anything.
 - **Restore and uninstall:**
   - Both work again after a game update. The mod's own DLL and INI files are removed, and a game program the app does not recognise is left alone.
-  - With a saved profile from before the shadow options, another tool's files or your own game configs no longer make Restore fail.
+  - Another tool's files in the game folder no longer make Restore fail or stop the uninstaller. They stay where they are and the log lists them. The same goes for your own game configs.
+  - Restore also removes this app's packages from older `mods` version folders, and after a game update the log lists anything it left behind.
   - Uninstall restores every game client the app applied mods to, starting with clients you Apply to from now on. A leftover folder without the game no longer blocks it.
-  - If the settings file is damaged, the uninstaller asks before it continues without restoring.
+  - If the settings file is damaged, the uninstaller restores the game folders Apply recorded. With none recorded, it asks before it continues without restoring.
+- **After a game update,** turning every Game program option off and pressing Apply now removes the app's DLL and INI files. Before, Apply refused that step and only Restore could do it. The command-line `--apply` skips these options with a message instead of failing.
 - **Fixes:**
   - Moving the storage folders stops before copying if a different file with the same name is already there. It used to overwrite that file.
   - A blocked settings save now gives an error instead of possibly leaving a half-written file.

@@ -1185,6 +1185,12 @@ fn inspect_native_shadow(
     let needs_apply = exe_present
         && ((any_want && (!exe_matches || !proxy_matches || !cpu_opt_matches))
             || (!any_want && (recognized_proxy || recognized_cpu || recognized_patch)));
+    // Apply removes our files from a game version we do not support, unless its EXE is one we patched.
+    let cleanup_only =
+        needs_apply && !any_want && !recognized_patch && !version.is_empty() && version != verified_ver;
+    if cleanup_only {
+        blocked_reason.clear();
+    }
 
     let atlas_active = proxy_dll && ini_enabled;
     let cpu_active = cpu_dll && cpu_ini_ok;
@@ -1216,6 +1222,7 @@ fn inspect_native_shadow(
         "proxy_installed": proxy_dll,
         "cpu_opt_installed": cpu_dll,
         "needs_apply": needs_apply,
+        "cleanup_only": cleanup_only,
     });
 
     let mut feature_states = Map::new();
@@ -1663,10 +1670,9 @@ pub fn get_unified_status(
         .get("needs_apply")
         .and_then(|v| v.as_bool())
         .unwrap_or(false)
-        && native_shadow
-            .get("version_match")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+        && ["version_match", "cleanup_only"]
+            .iter()
+            .any(|key| native_shadow[*key].as_bool().unwrap_or(false));
 
     let mut summary = Vec::new();
     if !superseded_remove.is_empty() || camos_remove || !tanks_remove.is_empty() {

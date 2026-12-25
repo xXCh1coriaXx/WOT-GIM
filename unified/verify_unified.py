@@ -394,6 +394,9 @@ def _native_shadow_facts(
         (any_enabled and (not exe_matches or not proxy_matches or not cpu_opt_matches))
         or (not any_enabled and (recognized_proxy or recognized_cpu_opt or recognized_patch))
     ))
+    # Apply removes our files from a game version we do not support, unless its EXE is one we patched.
+    cleanup_only = bool(needs_apply and not any_enabled and not recognized_patch
+                        and client_version and client_version != expected_version)
     return {
         "exe_state": exe_state,
         "proxy_installed": dll_path.is_file(),
@@ -406,6 +409,7 @@ def _native_shadow_facts(
         "proxy_matches": proxy_matches,
         "cpu_opt_matches": cpu_opt_matches,
         "needs_apply": needs_apply,
+        "cleanup_only": cleanup_only,
         "blocked_reason": blocked_reason,
         "proxy_state": proxy_state,
         **proxy_build_status(dll_path),

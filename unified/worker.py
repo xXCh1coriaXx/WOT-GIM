@@ -706,7 +706,9 @@ def _run_stock(args: argparse.Namespace, emitter: _JsonLineEmitter) -> int:
         detail = res.get("detail") or res.get("message") or "; ".join(res.get("errors", [])) or "Restore failed"
         emitter.emit("error", message=detail, code="runtime_error", cancelled=False)
         return 1
-    emitter.emit("result", ok=True, message="Removing everything completed", data=res)
+    left = len(res.get("notes", ()))
+    message = "Removing everything completed" + (f". The log lists what was left in place ({left})" if left else "")
+    emitter.emit("result", ok=True, message=message, data=res)
     return 0
 
 

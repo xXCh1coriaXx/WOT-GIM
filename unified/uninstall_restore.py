@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 APPLIED_CLIENTS_NAME = "applied_clients.json"  # in the data folder, written by Apply
-CONFIG_UNREADABLE = 4  # exit code; installer/wot-gim.iss offers to continue without restoring
+CONFIG_UNREADABLE = 4  # exit code: no settings and no recorded client; installer/wot-gim.iss offers to continue without restoring
 
 
 def read_applied_clients(data_dir: Path) -> list[str]:
@@ -25,20 +25,19 @@ def main(app_dir: Path) -> int:
     if not data_dir.is_absolute():
         raise ValueError("The installed data folder must be an absolute path")
     config_path = data_dir / "config.json"
+    saved, damaged, game_dir = None, False, ""
     try:
         saved = json.loads(config_path.read_text(encoding="utf-8-sig"))
         if not isinstance(saved, dict):
             raise ValueError("it does not hold a settings object")
+        game_dir = saved.get("game_dir") or ""
+        if game_dir and (not isinstance(game_dir, str) or not Path(game_dir).is_absolute()):
+            raise ValueError("the game folder must be an absolute path")
     except FileNotFoundError:
-        saved = None
+        pass
     except ValueError as err:
         print(f"The settings file {config_path} cannot be read: {err}")
-        return CONFIG_UNREADABLE
-    game_dir = (saved or {}).get("game_dir")
-    if game_dir is None:
-        game_dir = ""
-    if game_dir != "" and (not isinstance(game_dir, str) or not Path(game_dir).is_absolute()):
-        raise ValueError("The configured game folder must be an absolute path")
+        saved, damaged, game_dir = None, True, ""
     try:
         recorded = read_applied_clients(data_dir)
     except (OSError, ValueError) as err:
@@ -54,7 +53,7 @@ def main(app_dir: Path) -> int:
             continue
         clients.setdefault(os.path.normcase(os.path.realpath(client)), client)
     if not clients:
-        return 0
+        return CONFIG_UNREADABLE if damaged else 0
 
     # app_paths reads this at import time. Uninstall uses this installation's own folder.
     os.environ["WOT_GIM_DATA_DIR"] = str(data_dir)
