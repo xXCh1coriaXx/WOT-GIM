@@ -1,5 +1,6 @@
 import { $, escapeHtml, state, toast } from "./state.js";
 import { apiFetch } from "./api.js";
+import { copyText } from "./context_menu.js";
 import { clearInspector } from "./inspector.js";
 import { renderReplayModes, resetReplayTools } from "./replays.js";
 import { showPage } from "./shell.js";
@@ -195,7 +196,7 @@ function renderTaskDetail(task) {
         <span class="dev-detail-kicker">${escapeHtml(taskArea(task))} · <span class="mono">${escapeHtml(task.id)}</span></span>
         <h3>${escapeHtml(title)}</h3>
       </div>
-      <div class="dev-badges">${statusBadge(task)} ${outcomeBadge(task)}</div>
+      <div class="dev-badges"><button type="button" class="btn btn-ghost btn-xs" data-copy-task-id="${escapeHtml(task.id)}" title="Copy task ID">Copy ID</button> ${statusBadge(task)} ${outcomeBadge(task)}</div>
     </div>
     <dl class="dev-meta-grid">
       <div><dt>Area</dt><dd>${escapeHtml(taskArea(task))}</dd></div>
@@ -496,6 +497,10 @@ export function bindDeveloperMode() {
   $("devTaskSearch")?.addEventListener("input", (e) => {
     taskQuery = e.target.value;
     renderDevelopmentWorkspace();
+  });
+  $("devTaskDetail")?.addEventListener("click", (e) => {
+    const copyBtn = e.target.closest("[data-copy-task-id]");
+    if (copyBtn) copyText(copyBtn.dataset.copyTaskId, `Copied ${copyBtn.dataset.copyTaskId}`);
   });
   $("monitorTasks")?.addEventListener("click", (e) => {
     if (e.target.closest("[data-dev-clear-area]")) {

@@ -74,12 +74,13 @@
         <span class="game-status" id="gameStatus"><span class="status-dot" id="gameStatusDot"></span><span id="gameStatusText">Checking the game…</span></span>
         <div class="tools-menu">
           <button type="button" class="btn btn-secondary" id="btnTools" aria-haspopup="menu" aria-expanded="false" aria-controls="toolsMenu">Tools <span aria-hidden="true">▾</span></button>
-          <div class="tools-popup" id="toolsMenu" role="menu" aria-labelledby="btnTools" hidden>
-            <button type="button" role="menuitem" class="tools-item" id="btnVerifyAll" title="Check the packages, graphics pack and game files">Check installation</button>
-            <button type="button" role="menuitem" class="tools-item" id="btnCacheCheck" title="Find damaged or unfinished upscaled textures and set them aside">Check texture cache</button>
-            <button type="button" role="menuitem" class="tools-item" id="btnRebuildAll" title="Rebuild your packages and refresh the vehicle data cache">Rebuild everything</button>
-            <button type="button" role="menuitem" class="tools-item" id="btnRestartGui" title="Load code updates by reloading the app">Reload app</button>
-            <button type="button" role="menuitem" class="tools-item tools-item-danger" id="btnShutdown" title="Stop the app's local server">Quit</button>
+          <div class="tools-popup popup-menu" id="toolsMenu" role="menu" aria-labelledby="btnTools" hidden>
+            <button type="button" role="menuitem" class="tools-item popup-item" id="btnVerifyAll" title="Check the packages, graphics pack and game files">Check installation</button>
+            <button type="button" role="menuitem" class="tools-item popup-item" id="btnCacheCheck" title="Find damaged or unfinished upscaled textures and set them aside">Check texture cache</button>
+            <button type="button" role="menuitem" class="tools-item popup-item" id="btnRebuildAll" title="Rebuild your packages and refresh the vehicle data cache">Rebuild everything</button>
+            <button type="button" role="menuitem" class="tools-item popup-item" id="btnRestartGui" title="Load code updates by reloading the app">Reload app</button>
+            <div class="popup-sep" role="separator"></div>
+            <button type="button" role="menuitem" class="tools-item popup-item tools-item-danger popup-item-danger" id="btnShutdown" title="Stop the app's local server">Quit</button>
           </div>
         </div>
       </div>
@@ -182,9 +183,9 @@
               <option value="size">Largest package</option>
               <option value="recent">Recently played</option>
             </select>
-            <label class="choice-inline"><input type="checkbox" id="garageFavorites"> Favorites</label>
-            <label class="choice-inline" id="garageRecentWrap"><input type="checkbox" id="garageRecent"> Recently played</label>
-            <label class="choice-inline"><input type="checkbox" id="garagePending"> Needs update</label>
+            <label class="filter-btn filter-check"><input type="checkbox" class="sr-only" id="garageFavorites"> Favorites</label>
+            <label class="filter-btn filter-check" id="garageRecentWrap"><input type="checkbox" class="sr-only" id="garageRecent"> Recently played</label>
+            <label class="filter-btn filter-check"><input type="checkbox" class="sr-only" id="garagePending"> Needs update</label>
             <button type="button" class="btn btn-secondary btn-sm" id="btnGarageClear" hidden>Clear</button>
             <button type="button" class="btn btn-secondary btn-sm" id="garageList" aria-controls="myTanksGrid" aria-pressed="false">List view</button>
           </div>
@@ -257,7 +258,7 @@
       <!-- Graphics -->
       <section class="tab-panel" id="panel-shadows" role="tabpanel" aria-labelledby="tab-shadows" hidden>
         <div class="graphics-page">
-          <div class="page-head"><h2>Graphics</h2><span class="muted">These settings affect every tank.</span></div>
+          <div class="page-head"><div class="garage-kicker">Visuals &amp; performance</div><h2>Graphics</h2><span class="muted">These settings affect every tank.</span></div>
           <div class="graphics-nav" id="graphicsNav" role="tablist" aria-label="Graphics sections">
             <button type="button" role="tab" id="gtabShadows" aria-controls="gpanelShadows" aria-selected="true" tabindex="0">Shadows</button>
             <button type="button" role="tab" id="gtabReflections" aria-controls="gpanelReflections" aria-selected="false" tabindex="-1">Reflections</button>
@@ -273,6 +274,7 @@
             <button type="button" class="btn btn-secondary btn-sm" id="btnPresetMods" title="Mod packages only, without experimental options">Mods only</button>
             <button type="button" class="btn btn-secondary btn-sm" id="btnPresetStable" title="Also the Game program options, without experimental ones">Everything stable</button>
             <small class="muted">A preset only changes your draft.</small>
+            <input type="search" id="graphicsSearch" class="input graphics-search" placeholder="Filter options…" aria-label="Filter graphics options" autocomplete="off">
           </div>
           <section role="tabpanel" id="gpanelShadows" aria-labelledby="gtabShadows">
           <section class="card option-group" aria-labelledby="grpShadows">
@@ -667,8 +669,8 @@
                     <option value="AM">Color detail (AM)</option>
                     <option value="ANM">Surface detail (ANM)</option>
                   </select>
-                  <label class="toggle-row"><input type="checkbox" id="vehTexBuiltOnly" /> Built</label>
-                  <label class="toggle-row"><input type="checkbox" id="vehTexCachedOnly" /> Sharpened before</label>
+                  <label class="filter-btn filter-check"><input type="checkbox" class="sr-only" id="vehTexBuiltOnly" /> Built</label>
+                  <label class="filter-btn filter-check"><input type="checkbox" class="sr-only" id="vehTexCachedOnly" /> Sharpened before</label>
                   <span class="muted" id="vehTexSummary" role="status"></span>
                 </div>
                 <div class="catalog-grid" id="vehTexGrid"></div>
@@ -763,7 +765,7 @@
               <input type="checkbox" role="switch" id="chkF10Capture" /> <strong>Save frames with F10</strong>
             </label>
             <label class="toggle-row" id="replayModsRow" hidden>
-              <input type="checkbox" id="chkReplayMods" checked /> Load my mods
+              <input type="checkbox" role="switch" id="chkReplayMods" checked /> Load my mods
             </label>
             <button type="button" class="btn btn-secondary btn-xs" id="btnReplayOpenInspector" data-go="inspector">Frame Inspector</button>
             <button type="button" class="btn btn-secondary btn-xs" id="btnInstallRenderdoc" hidden>Download RenderDoc (97 MB)</button>
@@ -1264,7 +1266,10 @@
           </div>
           <div class="activity-col-head log-head">
             <h4>Log</h4>
-            <button type="button" class="btn btn-ghost btn-xs" id="btnClearLog">Clear</button>
+            <div class="log-head-actions">
+              <button type="button" class="btn btn-ghost btn-xs" id="btnCopyLog" title="Copy activity log">Copy</button>
+              <button type="button" class="btn btn-ghost btn-xs" id="btnClearLog">Clear</button>
+            </div>
           </div>
           <div class="log-tail" id="logTail" role="log" aria-live="off" tabindex="0" aria-label="Log"></div>
         </div>
@@ -1411,6 +1416,9 @@
       <button type="button" class="btn btn-go" id="verifyApply">Apply to game</button>
     </div>
   </dialog>
+
+  <!-- Context Menu -->
+  <div class="popup-menu context-menu" id="contextMenu" role="menu" aria-label="Context menu" hidden></div>
 
   <!-- Toast Container -->
   <div class="toast-container" id="toastContainer" aria-live="assertive"></div>

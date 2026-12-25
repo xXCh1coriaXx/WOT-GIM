@@ -169,6 +169,95 @@ input[type="checkbox"][role="switch"]::after {
 input[type="checkbox"][role="switch"]:checked { background: linear-gradient(180deg, var(--accent-hover), var(--accent)); }
 input[type="checkbox"][role="switch"]:checked::after { background: linear-gradient(180deg, var(--lever-on-top), var(--lever-on-bottom)); }
 
+/* Range sliders: recessed metal slot with a stamped lever thumb (excludes .wipe invisible overlay). */
+input[type="range"] {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  height: 22px;
+  cursor: pointer;
+}
+.wipe input[type="range"] {
+  appearance: auto;
+  -webkit-appearance: auto;
+  height: 100%;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 1px;
+  background: var(--slot);
+  border: 1px solid var(--border-strong);
+  box-shadow: inset 0 1px 3px var(--surface-edge);
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 18px;
+  margin-top: -7px;
+  border-radius: var(--radius);
+  border: 1px solid var(--edge-dark);
+  background: linear-gradient(180deg, var(--lever-on-top), var(--lever-on-bottom));
+  box-shadow: inset 0 1px 0 var(--bevel-light), 0 1px 3px var(--surface-edge);
+}
+input[type="range"]:hover:not(:disabled)::-webkit-slider-thumb {
+  border-color: var(--gold);
+  background: linear-gradient(180deg, var(--accent-hover), var(--accent));
+}
+input[type="range"]::-moz-range-track {
+  height: 6px;
+  border-radius: 1px;
+  background: var(--slot);
+  border: 1px solid var(--border-strong);
+  box-shadow: inset 0 1px 3px var(--surface-edge);
+}
+input[type="range"]::-moz-range-thumb {
+  width: 14px;
+  height: 18px;
+  border-radius: var(--radius);
+  border: 1px solid var(--edge-dark);
+  background: linear-gradient(180deg, var(--lever-on-top), var(--lever-on-bottom));
+  box-shadow: inset 0 1px 0 var(--bevel-light), 0 1px 3px var(--surface-edge);
+}
+input[type="range"]:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* Filter pills: stamped metal toggles matching .btn. */
+.filter-btn {
+  background: linear-gradient(180deg, var(--bg-hover), var(--bg-surface));
+  border-color: var(--edge-dark);
+  box-shadow: inset 0 1px 0 var(--bevel-light), inset 0 0 0 1px var(--border-strong), 0 1px 2px var(--bevel-dark);
+}
+.filter-btn:hover:not(:disabled) {
+  background: linear-gradient(180deg, var(--btn-hover-top), var(--bg-elevated));
+  box-shadow: inset 0 1px 0 var(--bevel-light), inset 0 0 0 1px var(--gold), 0 1px 2px var(--bevel-dark);
+}
+.filter-btn.active,
+.filter-btn[aria-pressed="true"],
+.filter-check:has(input:checked) {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--gold) 22%, var(--bg-hover)), var(--bg-surface));
+  border-color: var(--edge-dark);
+  box-shadow: inset 0 1px 0 var(--bevel-light), inset 0 0 0 1px var(--gold), 0 1px 3px var(--bevel-dark);
+  color: var(--gold);
+}
+
+/* Shared popup & right-click context menus: metal plate with gold hairline. */
+.popup-menu {
+  background: var(--hairline-gold) top / 100% 1px no-repeat, var(--grain), linear-gradient(180deg, var(--panel-top), var(--panel-bottom));
+  border-color: var(--border-strong);
+  box-shadow: inset 0 1px 0 var(--bevel-light), 0 0 0 1px var(--surface-edge), 0 14px 36px var(--shade-deep);
+}
+.popup-item:hover:not(:disabled),
+.popup-item:focus-visible {
+  background: var(--gold-soft);
+  border-color: color-mix(in srgb, var(--gold) 45%, transparent);
+  color: var(--gold);
+}
+.popup-item-danger:hover:not(:disabled),
+.popup-item-danger:focus-visible {
+  background: var(--red-soft);
+  border-color: color-mix(in srgb, var(--red) 55%, transparent);
+  color: var(--err-text);
+}
+
 /* Progress: the loading-bar segments. */
 .progress-bar { border-radius: 1px; border-color: var(--surface-edge); background: var(--slot); box-shadow: inset 0 1px 3px var(--surface-edge); }
 .progress-fill:not(.indeterminate) {

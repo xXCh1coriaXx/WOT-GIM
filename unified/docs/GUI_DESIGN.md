@@ -4,7 +4,7 @@
 
 - Draft only: state.draft; no autosave/tab Save; shared bottom bar offers Apply/Save for later. Revert clears dirty. flushUnsavedEdits()→PATCH /api/config: in-flight edits stay drafted, disjoint disk changes merge, same-field conflicts #configConflictDialog. Page change/save failure/refused conflict retain draft; Discard confirms, reload warns. Default removes override (e.g. am_scale), follows global live value. Fixed models/no dropdown.
 - Apply alone mutates game. Claim Built/Applied only after file/server confirmation. Close to tray releases clean views after JS acknowledgement. One-line errors. Long/destructive actions: confirmDialog({title,text,action,danger}), exact effect, Cancel focus; never window.confirm.
-- Sync aria-selected, hidden, tabindex, roles; tabs/sections arrows/Home/End. Preserve IDs/draft keys; keyboard menus/dialogs; hide missing art.
+- Sync aria-selected, hidden, tabindex, roles; tabs/sections arrows/Home/End. Preserve IDs/draft keys; keyboard menus/dialogs; hide missing art. Filter toggles=.filter-btn, switches=role="switch", sliders/popups in skin.css. Right-click (`js/context_menu.js`): #contextMenu, native input passthrough, fallback app menu. Shortcuts: Ctrl+K/slash search, Alt+1-5 tabs, Ctrl+L log.
 - CSS vars only: --bg-base, --accent, --text-main, --font-heading, --font-sans, --font-mono, --radius 2px, --gold, --space-1..6, --text-xs..xl. Every color in tokens.css; shared look in skin.css; no filter/backdrop or idle animation. Fluid clamp(); 2200/1800/900/640 & max-height 760/660. Music only (garage_ambience.*). Status: green current, amber warn, red error, neutral idle.
 - Check $() IDs, quick_check.py.
 

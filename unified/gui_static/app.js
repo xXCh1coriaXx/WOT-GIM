@@ -9,6 +9,7 @@ import { PAGE_TAB, replaceHistoryState, setDrawerOpen, showPage, startGamePollin
 import { renderSetup, restoreSettingsSection } from "/static/js/settings.js";
 import { bindDeveloperMode, syncDeveloperMode } from "/static/js/developer.js";
 import { bindEvents } from "/static/js/events.js";
+import { bindContextMenu } from "/static/js/context_menu.js";
 import { bindComparisonDialog } from "/static/comparison.js";
 
 (() => {
@@ -232,6 +233,7 @@ import { bindComparisonDialog } from "/static/comparison.js";
       syncAccounts();
       loadAutomation();
       bindWorkspaces(boot.uiState || {});
+      bindContextMenu();
       replaceHistoryState();
       setBootStep("render", "done");
     } finally {

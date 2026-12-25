@@ -45,10 +45,16 @@ export function pushHistoryState() {
   window.history.pushState(next, "");
 }
 
+let garageScrollY = 0;
+
 export function showPage(page, { restoring = false, focusBack = false, fromHistory = false, skipApplyRender = false } = {}) {
   if (page === "inspector" && !state.developerMode) page = "replays";
   if (page === "development" && !state.developerMode) page = "tanks";
   if (!Object.hasOwn(PAGE_TAB, page)) page = "tanks";
+  const prevPage = state.page;
+  if (prevPage === "tanks" && (page === "vehicles" || page === "camos" || page === "attachments")) {
+    garageScrollY = window.scrollY || 0;
+  }
   const top = PAGE_TAB[page];
   document.querySelectorAll("[data-tab]").forEach((btn) => {
     const active = btn.dataset.tab === top;
@@ -67,6 +73,10 @@ export function showPage(page, { restoring = false, focusBack = false, fromHisto
   const renderedPending = renderPendingPage(page);
   if (page === "tanks" && !renderedPending && !restoring && !skipApplyRender && state.config && typeof renderMyTanks === "function") {
     renderMyTanks();
+  }
+  if (page === "tanks" && (prevPage === "vehicles" || prevPage === "camos" || prevPage === "attachments") && garageScrollY > 0) {
+    const y = garageScrollY;
+    requestAnimationFrame(() => window.scrollTo({ top: y, behavior: "instant" }));
   }
   if (page === "vehicles") switchVehicleView(state.vehicleView, { fromHistory: true });
   if (page === "camos") {

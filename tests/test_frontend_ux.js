@@ -593,7 +593,7 @@ async function runAppBoot(fetchImpl) {
   const appSrc = readGui("app.js")
     .replace(/^import\s[^;]*;\r?\n/gm, "")
     .replace(/connectSSE\(\);/, "");
-  const fullSrc = bundle(["state", "api", "core", "graphics_schema", "apply", "tanks", "draft", "close", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings", "events"])
+  const fullSrc = bundle(["state", "api", "core", "graphics_schema", "apply", "tanks", "draft", "close", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings", "context_menu", "events"])
     + "\nglobalThis.bindWorkspaces = globalThis.bindDeveloperMode = globalThis.syncDeveloperMode = globalThis.bindComparisonDialog = globalThis.bindAccountsAndAutomation = globalThis.syncAccounts = globalThis.loadAutomation = globalThis.renderAccountsUI = globalThis.renderAutomationSettings = globalThis.handleAutomationSSE = globalThis.bindAudio = globalThis.syncAmbience = () => {};\nbindEvents = () => {};\n"
     + appSrc;
 
@@ -784,4 +784,22 @@ test("Defeat text is readable, and the page's sound and optimizer wording is tru
   const html = readGui("index.html");
   assert.match(html, /To use your own music, put garage_ambience\.mp3/);
   assert.doesNotMatch(html, /efficiency cores/);
+});
+
+test("unified controls, context menu, and QoL hooks are wired cleanly", () => {
+  const html = readGui("index.html");
+  const skin = readGui("css/skin.css");
+  const ctxJs = readGui("js/context_menu.js");
+
+  assert.match(html, /id="toolsMenu"[^>]*class="[^"]*popup-menu|class="[^"]*popup-menu[^"]*"[^>]*id="toolsMenu"/);
+  assert.match(html, /id="contextMenu"[^>]*role="menu"/);
+  assert.match(html, /id="graphicsSearch"/);
+  assert.match(html, /id="btnCopyLog"/);
+  assert.match(html, /class="filter-btn filter-check"[^>]*><input type="checkbox" class="sr-only" id="garageFavorites"/);
+  assert.match(html, /role="switch" id="chkReplayMods"/);
+  assert.match(skin, /\.popup-menu\s*\{/);
+  assert.match(skin, /input\[type="range"\]/);
+  assert.match(ctxJs, /export function bindContextMenu\(/);
+  assert.match(ctxJs, /shouldAllowNativeMenu/);
+  assert.match(ctxJs, /buildFallbackMenu/);
 });

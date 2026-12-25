@@ -8,6 +8,7 @@ import { TANK_EDITS, tankInfo } from "./tanks.js";
 import { hasUnsavedEdits, renderActivityQueue, updateApplyArea } from "./draft.js";
 import { bindCloseFlow } from "./close.js";
 import { bindShell, confirmDialog, setDrawerOpen, showPage } from "./shell.js";
+import { copyText } from "./context_menu.js";
 import { bindGarageFilters, renderGarageTiles, renderMyTanks, toggleFavoriteVehicle } from "./dashboard.js";
 import {
   addPickedTanks, addVehicleToConfig, pickTank, getVehicleState, loadActiveVehicleTextures, loadCatalog, openVehicleSizeLabels,
@@ -569,6 +570,9 @@ import { openTextureComparison } from "../comparison.js";
     bindReplayEvents();
 
     // Activity footer
+    $("btnCopyLog")?.addEventListener("click", () => {
+      copyText($("logTail")?.textContent || "", "Copied activity log");
+    });
     $("btnClearLog").addEventListener("click", () => {
       clearPendingLog();
       $("logTail").innerHTML = "";
@@ -578,4 +582,94 @@ import { openTextureComparison } from "../comparison.js";
       }
     });
     $("btnToggleDrawer").addEventListener("click", () => setDrawerOpen(state.drawerCollapsed));
+
+    // Graphics quick filter (searches across all graphics sub-tabs)
+    const graphicsSearch = $("graphicsSearch");
+    if (graphicsSearch) {
+      const applyGraphicsFilter = () => {
+        const q = graphicsSearch.value.trim().toLowerCase();
+        const navTabs = [...document.querySelectorAll('#graphicsNav button[role="tab"]')];
+        const panels = navTabs.map((t) => $(t.getAttribute("aria-controls"))).filter(Boolean);
+        if (!q) {
+          document.querySelectorAll("#panel-shadows .option.is-filtered-out, #panel-shadows .option-group.is-filtered-out")
+            .forEach((el) => el.classList.remove("is-filtered-out"));
+          const activeTab = navTabs.find((t) => t.getAttribute("aria-selected") === "true") || navTabs[0];
+          const activeId = activeTab?.getAttribute("aria-controls");
+          panels.forEach((p) => { p.hidden = p.id !== activeId; });
+          return;
+        }
+        panels.forEach((panel) => {
+          let panelHits = 0;
+          const groups = panel.classList.contains("option-group")
+            ? [panel]
+            : [...panel.querySelectorAll(".option-group")];
+          groups.forEach((group) => {
+            let groupHits = 0;
+            group.querySelectorAll(".option[data-option]").forEach((opt) => {
+              const hay = `${opt.dataset.option || ""} ${opt.textContent || ""}`.toLowerCase();
+              const match = hay.includes(q);
+              opt.classList.toggle("is-filtered-out", !match);
+              if (match) groupHits++;
+            });
+            group.classList.toggle("is-filtered-out", groupHits === 0);
+            panelHits += groupHits;
+          });
+          panel.hidden = panelHits === 0;
+        });
+      };
+      graphicsSearch.addEventListener("input", applyGraphicsFilter);
+      $("graphicsNav")?.addEventListener("click", () => {
+        if (graphicsSearch.value) {
+          graphicsSearch.value = "";
+          applyGraphicsFilter();
+        }
+      });
+    }
+
+    // Global keyboard shortcuts (ignored while typing in form controls or when a modal is open)
+    document.addEventListener("keydown", (event) => {
+      if (document.querySelector("dialog[open]")) return;
+      const target = event.target;
+      const typing = target instanceof Element && Boolean(
+        target.closest("input:not([type='checkbox']):not([type='radio']), textarea, select, [contenteditable]")
+      );
+      const focusActiveSearch = () => {
+        const searchIds = {
+          tanks: "garageSearch",
+          shadows: "graphicsSearch",
+          replays: "replaySearchInput",
+          development: "devTaskSearch",
+          vehicles: state.vehicleView === "catalog" ? "catalogSearch" : "vehTexSearch",
+        };
+        const input = $(searchIds[state.page]);
+        if (input && !input.hidden) {
+          input.focus();
+          input.select?.();
+          return true;
+        }
+        return false;
+      };
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        focusActiveSearch();
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "l") {
+        event.preventDefault();
+        setDrawerOpen(state.drawerCollapsed);
+        return;
+      }
+      if (typing) return;
+      if (event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (focusActiveSearch()) event.preventDefault();
+        return;
+      }
+      if (event.altKey && !event.ctrlKey && !event.metaKey && ["1", "2", "3", "4", "5"].includes(event.key)) {
+        const tabs = ["tanks", "shadows", "replays", "settings", "development"];
+        const targetPage = tabs[Number(event.key) - 1];
+        if (targetPage === "development" && !state.developerMode) return;
+        event.preventDefault();
+        showPage(targetPage);
+      }
+    });
   }
