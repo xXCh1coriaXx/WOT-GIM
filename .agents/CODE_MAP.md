@@ -96,8 +96,8 @@ shaders.py: game_files:26,stock_shader:39,+7
 
 ## unified/gui_static/
 app.js: -
-comparison.js: loadTextureImage:5,syncViewportPannable:21,+14
-js/accounts.js: activeAccountRecord:15,automationPrefs:20,+12
+comparison.js: loadTextureImage:5,syncViewportPannable:21,+13
+js/accounts.js: activeAccountRecord:15,automationPrefs:20,+11
 js/api.js: getSession:3,apiFetch:23,+2
 js/apply.js: countGraphicsOptions:8,joinNames:12,+17
 js/audio.js: clamp01:32,normalizeAudioPrefs:37,+16
@@ -119,10 +119,10 @@ js/shell.js: historyPayload:24,replaceHistoryState:34,+35
 js/state.js: escapeHtml:71,formatBytes:79,+2
 js/tanks.js: romanTier:18,nationLabel:23,+9
 js/vehicles.js: -
-js/workspaces.js: showFeature:19,bindFeatures:54,+2
+js/workspaces.js: showFeature:21,bindFeatures:56,+2
 
 ## rust/crates/
-wotgim-core/src/accounts.rs: unix_now:36,accounts_state_path:43,+29
+wotgim-core/src/accounts.rs: unix_now:36,accounts_state_path:43,+30
 wotgim-core/src/config.rs: config_io_lock:43,fixed_models_json:47,+30
 wotgim-core/src/cpu_topology.rs: CpuTopology:3,hybrid:10,+2
 wotgim-core/src/dds.rs: DdsHeader:15,encoding_name:28,+19
