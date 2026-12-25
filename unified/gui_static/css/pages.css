@@ -395,7 +395,7 @@
 
 .field-hint.ok { color: var(--green); }
 
-.field-hint.warn { color: var(--amber); }
+.field-hint.warn { color: var(--amber); border-left: 3px solid var(--gold); padding-left: var(--space-3); }
 
 .field-hint.err { color: var(--red); }
 
@@ -1612,6 +1612,7 @@
 .apply-hero {
   padding: var(--space-3) var(--space-4);
   border: 1px solid var(--border);
+  border-left: 3px solid var(--border-strong);
   border-radius: var(--radius);
   background: linear-gradient(115deg, var(--panel-top), var(--panel-bottom));
 }
@@ -1994,8 +1995,9 @@ button.tank-card:hover,
 
 .tank-card .tank-flag {
   height: 148px;
-  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.85) 0%, rgba(0, 0, 0, 0.5) 68%, transparent 100%);
-  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.85) 0%, rgba(0, 0, 0, 0.5) 68%, transparent 100%);
+  opacity: 0.48;
+  -webkit-mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.72) 0%, rgba(0, 0, 0, 0.35) 62%, transparent 100%);
+  mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.72) 0%, rgba(0, 0, 0, 0.35) 62%, transparent 100%);
 }
 .vehicle-slot .tank-flag { height: 65px; }
 
@@ -2329,7 +2331,8 @@ button.tank-card:hover,
 
 .choice:has(input:checked) {
   border-color: var(--gold);
-  background: var(--gold-soft);
+  box-shadow: inset 0 1px 0 var(--bevel-light), inset 3px 0 0 var(--gold);
+  background: linear-gradient(135deg, var(--gold-soft), var(--panel-top) 75%);
 }
 
 .choice:has(input:focus-visible) {
@@ -2738,6 +2741,7 @@ button.tank-card:hover,
   justify-content: space-between;
   gap: var(--space-2) var(--space-3);
   margin-top: var(--space-3);
+  border-left: 3px solid var(--gold);
 }
 
 .replay-status-copy {

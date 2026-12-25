@@ -84,9 +84,16 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
         + `<button type="button" class="btn btn-ghost btn-xs" data-dismiss-replay-status aria-label="Dismiss message">Dismiss</button>`
         + `</span>`;
     } else {
-      el.title = "";
-      delete el.dataset.rawMessage;
-      el.textContent = text;
+      const shortened = text.replace(/[A-Za-z]:\\(?:[^\\]+\\)+([^\\]+?)(?=\s+in\s+the\s+|\s*$|[.,;])/g, "$1");
+      if (shortened !== text) {
+        el.dataset.rawMessage = text;
+        el.title = text;
+        el.textContent = shortened;
+      } else {
+        el.title = "";
+        delete el.dataset.rawMessage;
+        el.textContent = text;
+      }
     }
     el.hidden = false;
   }
@@ -138,17 +145,36 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
     const stats = [result?.outcomeText, result?.damage != null ? formatThousands(result.damage) + " damage" : "",
       result?.kills != null ? result.kills + " kills" : "", result?.mastery].filter(Boolean).join(" · ");
     const map = replay.map_display_name || replay.map_name;
+    const tankName = replayTank(replay, state.vehicleFacts).name;
+    const metaRows = [
+      ["Tank", tankName],
+      ["Date", date ? date.toLocaleString() : ""],
+      ["Mode", modeNote(replay)],
+      ["Size", replay.size ? formatBytes(replay.size) : ""],
+    ].filter(([, value]) => Boolean(value));
     panel.innerHTML = `
-      ${replay.map_name ? `<img class="battle-map" alt="" src="/api/map-icon?map=${encodeURIComponent(replay.map_name)}&size=screen">` : ""}
+      ${replay.map_name ? `<div class="battle-map-frame is-empty"><img class="battle-map" alt="" src="/api/map-icon?map=${encodeURIComponent(replay.map_name)}&size=screen"></div>` : ""}
       <div class="garage-kicker">Battle details</div>
       <h3>${escapeHtml(map || replay.filename)}</h3>
-      <strong>${escapeHtml(replayTank(replay, state.vehicleFacts).name)}</strong>
-      <p class="muted">${escapeHtml([date?.toLocaleString(), modeNote(replay), replay.size ? formatBytes(replay.size) : ""].filter(Boolean).join(" · "))}</p>
+      <dl class="battle-meta">${metaRows.map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join("")}</dl>
       ${stats ? `<p>${escapeHtml(stats)}</p>` : ""}
       <p class="${warning ? "replay-warn" : "muted"}">${escapeHtml(warning || (recorded && shortVersion(version) ? "Matching version · " + recorded : "Version unknown"))}</p>
       <button class="btn btn-go" data-play-selected ${state.replayOpening ? "disabled" : ""}>▶ Play replay</button>
       <p class="muted">Press F4 in a replay to open Camera Studio once installed.</p>`;
-    panel.querySelector("img")?.addEventListener("error", e => e.target.hidden = true);
+    const mapImg = panel.querySelector(".battle-map");
+    if (mapImg) {
+      const frame = mapImg.closest(".battle-map-frame");
+      const syncMapFrame = () => {
+        const ok = mapImg.complete && mapImg.naturalWidth > 0 && !mapImg.hidden;
+        frame?.classList.toggle("is-empty", !ok);
+      };
+      mapImg.addEventListener("load", syncMapFrame);
+      mapImg.addEventListener("error", () => {
+        mapImg.hidden = true;
+        frame?.classList.add("is-empty");
+      });
+      syncMapFrame();
+    }
   }
 
   export function renderReplayList() {

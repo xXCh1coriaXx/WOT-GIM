@@ -52,6 +52,7 @@
 #myTanksGrid:not(.compact) { grid-template-columns: repeat(auto-fill, minmax(min(100%, 286px), 1fr)); gap: 16px; }
 .vehicle-card {
   background: var(--panel-bottom); border: 1px solid var(--border);
+  border-bottom-color: var(--surface-edge);
   box-shadow: 0 3px 9px var(--shade-soft), inset 0 1px var(--bevel-light);
   display: flex; flex-direction: column; min-width:0;
 }
@@ -60,12 +61,12 @@
 .vehicle-card .tank-card:not(:hover) { background: linear-gradient(165deg, var(--card-top), var(--card-bottom) 83%); }
 .vehicle-card .tank-card.is-off { opacity:1; }
 .vehicle-card .tank-card.is-off img { opacity: 0.52; }
-.vehicle-card .tank-card-name { padding-top: 102px; font-size:20px; }
+.vehicle-card .tank-card-name { padding-top: 96px; font-size:20px; }
 .vehicle-card .tank-card-top { background:var(--glass-strong); padding: 1px 8px; }
 .vehicle-controls, .vehicle-controls label, .vehicle-controls button, .quality-choices {
   display:flex; align-items:center; gap: 8px;
 }
-.vehicle-controls { border-top:1px solid var(--hairline-light); padding: 4px 12px; justify-content:space-between; }
+.vehicle-controls { background: var(--bg-surface); border-top: 1px solid var(--border); padding: 4px 12px; justify-content:space-between; }
 .vehicle-controls label, .vehicle-controls button { cursor:pointer; font: 600 13px var(--font-sans); min-height:36px; }
 .vehicle-controls button { background:transparent; color:var(--text-muted); border:0; padding:0 2px; }
 .vehicle-controls button:hover { color:var(--accent-hover); }
@@ -131,8 +132,8 @@ html { scroll-padding-block: 120px 190px; }
 }
 /* Short windows (the app opens at 1280×820): keep the card switches above the apply bar. */
 @media (max-height: 880px) {
-  .garage-scene { padding-top: 16px; }
-  .garage-scene .tile-grid { margin-top: 12px; }
+  .garage-scene { padding-top: 14px; }
+  .garage-scene .tile-grid { margin-top: 10px; }
 }
 /* With the activity panel open there is no room beside the column, so the scene is only as tall as its content. */
 .app-shell:has(.activity-drawer:not(.collapsed)) .garage-scene { min-height: 0; }
