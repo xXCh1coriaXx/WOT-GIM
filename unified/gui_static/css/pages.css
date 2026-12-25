@@ -950,15 +950,17 @@
 
 .toast-container {
   position: fixed;
-  top: 16px;
+  top: 72px;
   right: 16px;
   display: flex;
   flex-direction: column;
   gap: 8px;
   z-index: 80;
+  pointer-events: none;
 }
 
 .toast {
+  pointer-events: auto;
   background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
   color: var(--text-main);

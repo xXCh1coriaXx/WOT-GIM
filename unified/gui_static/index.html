@@ -167,8 +167,25 @@
           <div class="section-row">
             <h3>Your tanks</h3>
             <div class="section-row-actions">
-              <button type="button" class="btn btn-ghost btn-sm" id="btnGarageEnableAll" hidden title="Turn on upscaling for all currently shown tanks">Enable shown</button>
-              <button type="button" class="btn btn-ghost btn-sm" id="btnGarageDisableAll" hidden title="Turn off upscaling for all currently shown tanks">Disable shown</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnGarageSelect" aria-pressed="false" hidden>Select</button>
+              <div class="bulk-menu-wrap" id="garageBulkWrap" hidden>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnGarageBulk" aria-haspopup="menu" aria-expanded="false" aria-controls="garageBulkMenu">Bulk <span aria-hidden="true">▾</span></button>
+                <div class="tools-popup popup-menu" id="garageBulkMenu" role="menu" aria-labelledby="btnGarageBulk" hidden>
+                  <div class="popup-header" id="garageBulkHeader">Shown tanks</div>
+                  <button type="button" role="menuitem" class="popup-item" data-bulk-action="enable">Enable upscaling</button>
+                  <button type="button" role="menuitem" class="popup-item" data-bulk-action="disable">Disable upscaling</button>
+                  <div class="popup-sep" role="separator"></div>
+                  <button type="button" role="menuitem" class="popup-item" data-bulk-action="quality-default">Quality: Default (Settings)</button>
+                  <button type="button" role="menuitem" class="popup-item" data-bulk-action="quality-2">Quality: Sharp (2×)</button>
+                  <button type="button" role="menuitem" class="popup-item" data-bulk-action="quality-4">Quality: Sharpest (4×)</button>
+                  <div class="popup-sep" role="separator"></div>
+                  <button type="button" role="menuitem" class="popup-item" data-bulk-action="fav-add">Add to favorites</button>
+                  <button type="button" role="menuitem" class="popup-item" data-bulk-action="fav-remove">Remove from favorites</button>
+                  <div class="popup-sep" role="separator" id="garageBulkSelectSep" hidden></div>
+                  <button type="button" role="menuitem" class="popup-item" data-bulk-action="select-all" id="btnGarageSelectAll" hidden>Select all shown</button>
+                  <button type="button" role="menuitem" class="popup-item" data-bulk-action="select-clear" id="btnGarageSelectClear" hidden>Clear selection</button>
+                </div>
+              </div>
               <button type="button" class="btn btn-secondary section-row-action" id="btnGoAddVehicle">+ Add tank</button>
             </div>
           </div>

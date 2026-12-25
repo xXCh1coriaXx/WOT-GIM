@@ -263,8 +263,9 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
       : "";
     const styleTitle = equippedStyles.map((s) => `${s.name}${s.is3d ? " (3D)" : ""}`).join(", ");
     const label = [info.name, info.roman ? `tier ${info.roman}` : "", info.classLabel.toLowerCase(), fav ? "favorite" : "", styleTag ? `style ${styleTitle}` : "", changed ? "Unsaved" : pillText, customTag, unowned ? "Not in active snapshot" : "", size].filter(Boolean).join(", ");
+    const selected = garageSelectMode && garageSelected.has(t.key);
     return `
-      <article class="vehicle-card">
+      <article class="vehicle-card${selected ? " is-selected" : ""}">
       <button type="button" class="tank-card ${t.enabled === false ? "is-off" : ""}" data-tank-key="${escapeHtml(t.key)}"
         aria-label="${escapeHtml(label)}. Open tank page">
         ${t.nation ? `<img class="tank-flag" alt="" loading="lazy" decoding="async" src="${escapeHtml(gameArtUrl("flag", t.nation))}">` : ""}
@@ -322,6 +323,132 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
 
   let garageLimit = PAGE_SIZE;
   let onlyOutdated = false; // "Show them": just the tanks the update notice counts
+  let garageSelectMode = false;
+  const garageSelected = new Set();
+
+  export function isGarageSelecting() { return garageSelectMode; }
+
+  function syncBulkControls(totalTanks) {
+    const hasTanks = stageRows.length > 0;
+    const selectBtn = $("btnGarageSelect");
+    const bulkWrap = $("garageBulkWrap");
+    const grid = $("myTanksGrid");
+    if (grid) grid.classList?.toggle("is-selecting", garageSelectMode);
+    // Prune any selected keys no longer in config
+    if (state.draft?.tanks) {
+      const valid = new Set(state.draft.tanks.map((t) => t.key));
+      for (const k of [...garageSelected]) if (!valid.has(k)) garageSelected.delete(k);
+    }
+    const selCount = garageSelected.size;
+    if (selectBtn) {
+      selectBtn.hidden = totalTanks < 2;
+      selectBtn.setAttribute?.("aria-pressed", String(garageSelectMode));
+      selectBtn.textContent = garageSelectMode ? (selCount ? `Done (${selCount})` : "Done") : "Select";
+    }
+    if (bulkWrap) bulkWrap.hidden = !hasTanks;
+    const header = $("garageBulkHeader");
+    if (header) {
+      header.textContent = selCount
+        ? `${selCount} selected ${selCount === 1 ? "tank" : "tanks"}`
+        : stageRows.length === totalTanks
+          ? `All ${stageRows.length} ${stageRows.length === 1 ? "tank" : "tanks"}`
+          : `${stageRows.length} shown ${stageRows.length === 1 ? "tank" : "tanks"}`;
+    }
+    const showSelActions = garageSelectMode;
+    if ($("garageBulkSelectSep")) $("garageBulkSelectSep").hidden = !showSelActions;
+    if ($("btnGarageSelectAll")) $("btnGarageSelectAll").hidden = !showSelActions;
+    if ($("btnGarageSelectClear")) {
+      $("btnGarageSelectClear").hidden = !showSelActions;
+      $("btnGarageSelectClear").disabled = selCount === 0;
+    }
+  }
+
+  export function setGarageSelectMode(on) {
+    garageSelectMode = Boolean(on);
+    if (!garageSelectMode) garageSelected.clear();
+    renderGarageCards();
+  }
+
+  export function toggleGarageSelection(key) {
+    if (!key) return;
+    if (garageSelected.has(key)) garageSelected.delete(key);
+    else garageSelected.add(key);
+    renderGarageCards();
+  }
+
+  export function runGarageBulkAction(action) {
+    if (!state.draft) return 0;
+    if (action === "select-all") {
+      for (const { t } of stageRows) garageSelected.add(t.key);
+      renderGarageCards();
+      return garageSelected.size;
+    }
+    if (action === "select-clear") {
+      garageSelected.clear();
+      renderGarageCards();
+      return 0;
+    }
+    const targets = garageSelected.size
+      ? (state.draft.tanks || []).filter((t) => garageSelected.has(t.key))
+      : stageRows.map((r) => r.t);
+    if (!targets.length) return 0;
+
+    let changed = 0;
+    if (action === "enable" || action === "disable") {
+      const on = action === "enable";
+      for (const t of targets) {
+        if ((t.enabled !== false) !== on) {
+          TANK_EDITS.enabled(t, on);
+          changed += 1;
+        }
+      }
+      if (changed) {
+        renderMyTanks({ force: true });
+        updateApplyArea();
+        toast(`${on ? "Enabled" : "Disabled"} upscaling for ${changed} ${changed === 1 ? "tank" : "tanks"} in draft.`, "ok");
+      } else {
+        toast(`All ${targets.length} ${targets.length === 1 ? "tank is" : "tanks are"} already ${on ? "enabled" : "disabled"}.`, "ok");
+      }
+      return changed;
+    }
+    if (action === "quality-default" || action === "quality-2" || action === "quality-4") {
+      const scale = action === "quality-default" ? "" : action.slice("quality-".length);
+      const want = scale ? Number(scale) : undefined;
+      for (const t of targets) {
+        if (t.am_scale !== want) {
+          TANK_EDITS.quality(t, scale);
+          changed += 1;
+        }
+      }
+      if (changed) {
+        renderMyTanks({ force: true });
+        updateApplyArea();
+        const label = scale ? `${scale}×` : "Default";
+        toast(`Set quality to ${label} for ${changed} ${changed === 1 ? "tank" : "tanks"} in draft.`, "ok");
+      } else {
+        toast("Quality already matches.", "ok");
+      }
+      return changed;
+    }
+    if (action === "fav-add" || action === "fav-remove") {
+      const add = action === "fav-add";
+      for (const t of targets) {
+        const dir = String(t.vehicle_dir || "").trim();
+        if (!dir) continue;
+        if (add && !state.favoriteVehicles.has(dir)) { state.favoriteVehicles.add(dir); changed += 1; }
+        else if (!add && state.favoriteVehicles.has(dir)) { state.favoriteVehicles.delete(dir); changed += 1; }
+      }
+      if (changed) {
+        apiFetch("/api/ui-state", { method: "POST", body: JSON.stringify({ favorite_vehicles: [...state.favoriteVehicles] }) }).catch(() => {});
+        renderMyTanks({ force: true });
+        toast(`${add ? "Added" : "Removed"} ${changed} ${changed === 1 ? "tank" : "tanks"} ${add ? "to" : "from"} favorites.`, "ok");
+      } else {
+        toast("Favorites already match.", "ok");
+      }
+      return changed;
+    }
+    return 0;
+  }
 
   export function bindGarageFilters() {
     const filter = () => {
@@ -551,19 +678,7 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
       ? count + (tanks.length === 1 ? " tank" : " tanks") + (totalBytes ? " · " + formatBytes(totalBytes) + (rows.length === tanks.length ? "" : " total") : "") : "";
     const { byTank: customByTank } = precomputedCustomByTank ? { byTank: precomputedCustomByTank } : customizationAlerts(state.config);
     stageRows = rows;
-    const offCount = rows.filter((r) => r.t.enabled === false).length;
-    const onCount = rows.length - offCount;
-    const filtered = rows.length !== tanks.length;
-    const enableBtn = $("btnGarageEnableAll");
-    const disableBtn = $("btnGarageDisableAll");
-    if (enableBtn) {
-      enableBtn.hidden = offCount === 0;
-      enableBtn.textContent = filtered ? `Enable shown (${offCount})` : `Enable all (${offCount})`;
-    }
-    if (disableBtn) {
-      disableBtn.hidden = onCount === 0 || rows.length < 2;
-      disableBtn.textContent = filtered ? `Disable shown (${onCount})` : `Disable all (${onCount})`;
-    }
+    syncBulkControls(tanks.length);
     showOnStage(stageKey || state.activeVehicle);
     const grid = $("myTanksGrid");
     // An empty garage slot closes the carousel, as in the client. Not shown inside a filtered or cut-off list.
@@ -583,23 +698,6 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     }
     $("garageMore").hidden = rows.length <= garageLimit;
     $("garageMore").textContent = "Show more (" + Math.max(0, rows.length - garageLimit) + ")";
-  }
-
-  export function setVisibleTanksEnabled(enabled) {
-    if (!state.draft || !stageRows.length) return 0;
-    let changed = 0;
-    for (const { t } of stageRows) {
-      const wasOn = t.enabled !== false;
-      if (wasOn !== enabled) {
-        TANK_EDITS.enabled(t, enabled);
-        changed += 1;
-      }
-    }
-    if (!changed) return 0;
-    renderMyTanks({ force: true });
-    updateApplyArea();
-    toast(`${enabled ? "Enabled" : "Disabled"} upscaling for ${changed} ${changed === 1 ? "tank" : "tanks"} in draft.`, "ok");
-    return changed;
   }
 
   let lastGarageStateKey = "";

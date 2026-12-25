@@ -43,6 +43,31 @@
 .garage-fleet, #packageFiles { margin-inline: var(--gutter); }
 .garage-fleet .section-row { margin: 20px 0 12px; }
 .section-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-left: auto; }
+.bulk-menu-wrap { position: relative; }
+#btnGarageSelect[aria-pressed="true"] { border-color: var(--gold); color: var(--gold); background: var(--gold-soft); }
+.vehicle-card.is-selected { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold), 0 6px 14px var(--shade); }
+#myTanksGrid.is-selecting .vehicle-card { position: relative; }
+#myTanksGrid.is-selecting .vehicle-card::after {
+  content: "";
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-control);
+  background: var(--glass-strong);
+  pointer-events: none;
+}
+#myTanksGrid.is-selecting .vehicle-card.is-selected::after {
+  content: "✓";
+  display: grid;
+  place-items: center;
+  font: 700 13px/1 var(--font-sans);
+  color: var(--ink);
+  border-color: var(--gold);
+  background: var(--gold);
+}
 .garage-fleet h3 { font: 700 24px var(--font-heading); text-transform: uppercase; margin:0; }
 #btnGoAddVehicle { color: var(--accent-hover); border-color: var(--accent-deep); }
 #garageFilters { display:flex; flex-wrap:wrap; align-items:center; gap: 8px; margin-bottom:16px; }

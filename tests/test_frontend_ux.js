@@ -963,17 +963,24 @@ test("context_menu.js runtime: opens menu, uses menuitemcheckbox, ignores intern
   assert.equal(clearTankClicked, true);
 });
 
-test("WoT radio buttons, Garage bulk controls, and provider DOM contracts stay in sync", () => {
+test("WoT radio buttons, Garage bulk controls, toast dedup, and provider DOM contracts stay in sync", () => {
   const html = readGui("index.html");
   const skin = readGui("css/skin.css");
+  const pages = readGui("css/pages.css");
+  const stateJs = readGui("js/state.js");
+  const shellJs = readGui("js/shell.js");
   const vehiclesJs = readGui("js/vehicles.js");
   const settingsJs = readGui("js/settings.js");
-  assert.match(html, /id="btnGarageEnableAll"/);
-  assert.match(html, /id="btnGarageDisableAll"/);
+  assert.match(html, /id="btnGarageSelect"/);
+  assert.match(html, /id="btnGarageBulk"/);
+  assert.match(html, /id="garageBulkMenu"/);
   assert.match(html, /id="btnGraphicsSearchClear"/);
   assert.match(html, /id="compareShadows"/);
   assert.match(vehiclesJs, /class="tank-card tank-card-add"/);
   assert.match(settingsJs, /data-clear-tank="/);
   assert.match(skin, /\.choice input\[type="radio"\]\s*\{/);
   assert.match(skin, /\.choice input\[type="radio"\]:checked::after\s*\{/);
+  assert.match(pages, /\.toast-container\s*\{[^}]*top:\s*72px;/);
+  assert.match(stateJs, /dataset\.toastKey/);
+  assert.match(shellJs, /no active job/);
 });

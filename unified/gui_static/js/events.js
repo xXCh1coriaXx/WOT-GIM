@@ -9,7 +9,7 @@ import { hasUnsavedEdits, renderActivityQueue, updateApplyArea } from "./draft.j
 import { bindCloseFlow } from "./close.js";
 import { bindShell, confirmDialog, setDrawerOpen, showPage } from "./shell.js";
 import { copyText } from "./context_menu.js";
-import { bindGarageFilters, renderGarageTiles, renderMyTanks, setVisibleTanksEnabled, toggleFavoriteVehicle } from "./dashboard.js";
+import { bindGarageFilters, isGarageSelecting, renderGarageTiles, renderMyTanks, runGarageBulkAction, setGarageSelectMode, toggleFavoriteVehicle, toggleGarageSelection } from "./dashboard.js";
 import {
   addPickedTanks, addVehicleToConfig, pickTank, getVehicleState, loadActiveVehicleTextures, loadCatalog, openVehicleSizeLabels,
   invalidateVehicleTextures, renderActiveVehicleTextures, renderCamoCatalog, renderCatalogPage, renderCurrentAttachmentSelections,
@@ -241,6 +241,10 @@ import { openTextureComparison } from "../comparison.js";
       if (e.target.closest("[data-add-slot]")) return $("btnGoAddVehicle").click();
       const card = e.target.closest("[data-tank-key]");
       if (!card || !state.draft) return;
+      if (isGarageSelecting()) {
+        toggleGarageSelection(card.dataset.tankKey);
+        return;
+      }
       state.catalogReturnTo = "tanks";
       state.activeVehicle = card.dataset.tankKey;
       state.vehicleView = "mine";
@@ -583,9 +587,49 @@ import { openTextureComparison } from "../comparison.js";
     });
     $("btnToggleDrawer").addEventListener("click", () => setDrawerOpen(state.drawerCollapsed));
 
-    // Garage bulk actions (draft-only)
-    $("btnGarageEnableAll")?.addEventListener("click", () => setVisibleTanksEnabled(true));
-    $("btnGarageDisableAll")?.addEventListener("click", () => setVisibleTanksEnabled(false));
+    // Garage Select mode & Bulk menu (keyboard + click accessible)
+    $("btnGarageSelect")?.addEventListener("click", () => setGarageSelectMode(!isGarageSelecting()));
+    const bulkBtn = $("btnGarageBulk");
+    const bulkMenu = $("garageBulkMenu");
+    if (bulkBtn && bulkMenu) {
+      const bulkItems = () => [...bulkMenu.querySelectorAll("[role=menuitem]:not(:disabled):not([hidden])")];
+      const closeBulk = ({ refocus = false } = {}) => {
+        bulkMenu.hidden = true;
+        bulkBtn.setAttribute("aria-expanded", "false");
+        if (refocus) bulkBtn.focus();
+      };
+      const openBulk = () => {
+        bulkMenu.hidden = false;
+        bulkBtn.setAttribute("aria-expanded", "true");
+        bulkItems()[0]?.focus();
+      };
+      bulkBtn.addEventListener("click", () => (bulkMenu.hidden ? openBulk() : closeBulk()));
+      bulkBtn.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          if (bulkMenu.hidden) openBulk();
+        }
+      });
+      bulkMenu.addEventListener("keydown", (e) => {
+        const list = bulkItems();
+        const idx = list.indexOf(document.activeElement);
+        if (e.key === "Escape") { e.preventDefault(); closeBulk({ refocus: true }); }
+        else if (e.key === "ArrowDown") { e.preventDefault(); list[(idx + 1) % list.length]?.focus(); }
+        else if (e.key === "ArrowUp") { e.preventDefault(); list[(idx + list.length - 1) % list.length]?.focus(); }
+        else if (e.key === "Home") { e.preventDefault(); list[0]?.focus(); }
+        else if (e.key === "End") { e.preventDefault(); list.at(-1)?.focus(); }
+        else if (e.key === "Tab") closeBulk();
+      });
+      bulkMenu.addEventListener("click", (e) => {
+        const item = e.target.closest("[data-bulk-action]");
+        if (!item) return;
+        closeBulk();
+        runGarageBulkAction(item.dataset.bulkAction);
+      });
+      document.addEventListener("click", (e) => {
+        if (!bulkMenu.hidden && !e.target.closest("#garageBulkWrap")) closeBulk();
+      });
+    }
 
     // Graphics quick filter (live .nav-count match badges + single active tab sync)
     const graphicsSearch = $("graphicsSearch");

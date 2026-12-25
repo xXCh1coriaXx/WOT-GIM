@@ -2,10 +2,10 @@ import { syncAmbience } from "./audio.js";
 import { reviewControls } from "./modules.js";
 import { $, debounce, escapeHtml, state, toast } from "./state.js";
 import { apiFetch } from "./api.js";
-import { computeConfigDiff, discardUnsavedEdits, flushPendingLog, flushUnsavedEdits, loadCamoCatalog, renderPendingPage, triggerAction } from "./core.js";
+import { computeConfigDiff, discardUnsavedEdits, flushPendingLog, flushUnsavedEdits, loadCamoCatalog, refreshStatus, renderPendingPage, triggerAction } from "./core.js";
 import { computeApplyState, pendingSetupSteps } from "./apply.js";
 import { tankInfo } from "./tanks.js";
-import { renderActivityQueue, updateBuildingBadges } from "./draft.js";
+import { renderActivityQueue, setJobRunning, updateBuildingBadges } from "./draft.js";
 import { renderMyTanks } from "./dashboard.js";
 import { renderAttachmentPackage, renderCamoCatalog, switchVehicleView } from "./vehicles.js";
 import { loadReplayLab, pauseF10Polling } from "./replays.js";
@@ -719,7 +719,20 @@ const APPLY_ACTIONS = {
     showSettingsSection("advanced");
     exportDiagnostics();
   },
-  cancel: () => apiFetch("/api/actions/cancel", { method: "POST" }).catch((err) => toast(`Could not cancel: ${err.message}`, "err")),
+  cancel: () => apiFetch("/api/actions/cancel", { method: "POST" }).catch((err) => {
+    const msg = String(err?.message || "");
+    if (/no active job/i.test(msg) || err?.status === 409) {
+      state.jobs = [];
+      state.applying = false;
+      setJobRunning(false);
+      renderActivityQueue();
+      renderApplyArea();
+      refreshStatus().catch(() => {});
+      toast("No active job — refreshed status.", "ok");
+      return;
+    }
+    toast(`Could not cancel: ${msg || "unknown error"}`, "err");
+  }),
   chooseFolder: () => {
     showPage("settings");
     showSettingsSection("game");
