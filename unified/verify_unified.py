@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import xml.etree.ElementTree as ET
 import zipfile
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
@@ -255,6 +256,19 @@ def _inspect_native_shadow(
     return _native_shadow_facts(game_dir, shadows_cfg, client_version=client_version)[0]
 
 
+def _other_client_build(game_dir: str) -> str:
+    """The game version when version.xml is not the build Apply accepts, else "". Unreadable counts as ours."""
+    from shadows.build import check_client
+
+    try:
+        check_client(Path(game_dir))
+    except ValueError:
+        return (ET.parse(Path(game_dir) / "version.xml").getroot().findtext("version") or "unknown").strip()
+    except (OSError, SyntaxError):  # ElementTree.ParseError is a SyntaxError
+        pass
+    return ""
+
+
 def _native_shadow_facts(
     game_dir: str,
     shadows_cfg: dict[str, Any],
@@ -273,7 +287,8 @@ def _native_shadow_facts(
     if client_version is None:
         client_version = str(detect_client_paths(game_dir).get("version", "") or "")
     exe_present = exe_path.is_file()
-    version_match = (not exe_present) or (client_version == expected_version)
+    other_version = client_version if client_version != expected_version else _other_client_build(game_dir)
+    version_match = not exe_present or client_version == expected_version and not other_version
     any_enabled = _any_native_enabled(shadows_cfg)
     exe_state = "MISSING"
     exe_matches = not any_enabled
@@ -298,7 +313,7 @@ def _native_shadow_facts(
     if not blocked_reason and any_enabled and extend_shadow_detail and not universal_shadow_patch:
         blocked_reason = "Extended detailed shadows require Extended Shadow Distances"
     elif not blocked_reason and any_enabled and exe_present and not version_match:
-        blocked_reason = f"This needs game version {expected_version}; yours is {client_version}."
+        blocked_reason = f"This needs game version {expected_version}; yours is {other_version}."
 
     if exe_present:
         try:
@@ -308,7 +323,7 @@ def _native_shadow_facts(
             exe_state = exe_info.state
             recognized_patch = exe_state in ("PATCHED", "SHADOWS_ONLY", "CASTER_ONLY", "VISUALS_ONLY")
             if recognized_patch and not version_match and not blocked_reason:
-                blocked_reason = f"This needs game version {expected_version}; yours is {client_version}."
+                blocked_reason = f"This needs game version {expected_version}; yours is {other_version}."
             if exe_state in ("MISMATCH", "UNKNOWN"):
                 version_match = False
                 if any_enabled and not blocked_reason:
@@ -344,7 +359,7 @@ def _native_shadow_facts(
                         and _logs_match(getattr(ini_cfg, "log_level", 1), shadows_cfg)
                     )
                 else:
-                    proxy_matches = not dll_path.is_file()
+                    proxy_matches = not recognized_proxy
                 if cpu_opt_enabled:
                     cpu_opt_matches = (current_cpu_opt and cpu_ini_ok
                                        and _logs_match(cpu_log_level, shadows_cfg))
@@ -395,8 +410,7 @@ def _native_shadow_facts(
         or (not any_enabled and (recognized_proxy or recognized_cpu_opt or recognized_patch))
     ))
     # Apply removes our files from a game version we do not support, unless its EXE is one we patched.
-    cleanup_only = bool(needs_apply and not any_enabled and not recognized_patch
-                        and client_version and client_version != expected_version)
+    cleanup_only = bool(needs_apply and not any_enabled and not recognized_patch and other_version)
     return {
         "exe_state": exe_state,
         "proxy_installed": dll_path.is_file(),

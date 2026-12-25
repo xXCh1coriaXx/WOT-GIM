@@ -10,6 +10,8 @@
   - Uninstall restores every game client the app applied mods to, starting with clients you Apply to from now on. A leftover folder without the game no longer blocks it.
   - If the settings file is damaged, the uninstaller restores the game folders Apply recorded. With none recorded, it asks before it continues without restoring.
 - **After a game update,** turning every Game program option off and pressing Apply now removes the app's DLL and INI files. Before, Apply refused that step and only Restore could do it. The command-line `--apply` skips these options with a message instead of failing.
+  - The app compares the full game build, as Apply does, and not only the `mods` folder name. An update that keeps the folder name no longer leaves an Apply that can never finish.
+  - Another tool's `d3d11.dll` or `version.dll` is no longer mistaken for this app's, and options that are all off no longer show a game version warning.
 - **Fixes:**
   - Moving the storage folders stops before copying if a different file with the same name is already there. It used to overwrite that file.
   - A blocked settings save now gives an error instead of possibly leaving a half-written file.

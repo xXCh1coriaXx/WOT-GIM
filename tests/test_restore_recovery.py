@@ -7,13 +7,15 @@ import sys
 import tempfile
 import types
 import unittest
+import xml.etree.ElementTree as ET
 from hashlib import sha256
 from pathlib import Path
 from unittest import mock
+from zipfile import ZipFile
 
 from shadows import profile_apply as spg
 from tests._rust_host import RustHostServer
-from textures.scripts import app_paths
+from textures.scripts import app_paths, attachment_textures
 from textures.scripts.wot_common import CORE_META_ID, write_wotmod_stored
 from unified import uninstall_restore, verify_unified
 from unified import unified_core as core
@@ -131,16 +133,45 @@ class GameUpdateTests(ClientFixture):
     def test_app_status_plans_the_same_removal(self):
         self.write_natives()
         self.updated_client()
-        (self.game / "paths.xml").write_text("<root><Paths><Path>./mods/9.9.9.9</Path></Paths></root>", encoding="utf-8")
-        config = self.root / "config.json"
         for cpu_opt in (False, True):
-            config.write_text(json.dumps({"schema_version": 1, "game_dir": str(self.game), "tanks": [],
-                                          "shadows": {"cpu_opt": cpu_opt}}), encoding="utf-8")
-            with self.subTest(cpu_opt=cpu_opt), \
-                    RustHostServer(config, data_dir=self.root, game_dir=self.game) as host:
-                plan = host.request("GET", "/api/status?diagnostics=0", auth=True)[1]["sync_plan"]
-                self.assertEqual(plan["native_apply"], not cpu_opt)
-                self.assertEqual(bool(plan["native_blocked_reason"]), cpu_opt)
+            with self.subTest(cpu_opt=cpu_opt):
+                self.check_both_plans("9.9.9.9", {"cpu_opt": cpu_opt}, applies=not cpu_opt, blocked=cpu_opt)
+
+    def check_both_plans(self, mods_version, shadows, *, applies, blocked):
+        """The app's own status and the Python one must plan the same Game program step."""
+        (self.game / "paths.xml").write_text(
+            f"<root><Paths><Path>./mods/{mods_version}</Path></Paths></root>", encoding="utf-8")
+        native = verify_unified._inspect_native_shadow(str(self.game), shadows, client_version=mods_version)
+        python = core.plan_sync(str(self.game), str(self.out), {"shadows": shadows}, native_status=native)
+        config = self.root / "config.json"
+        config.write_text(json.dumps({"schema_version": 1, "game_dir": str(self.game), "tanks": [],
+                                      "shadows": shadows}), encoding="utf-8")
+        with RustHostServer(config, data_dir=self.root, game_dir=self.game) as host:
+            rust = host.request("GET", "/api/status?diagnostics=0", auth=True)[1]["sync_plan"]
+        for name, plan in (("python", python), ("rust", rust)):
+            self.assertEqual((plan["native_apply"], bool(plan["native_blocked_reason"])), (applies, blocked), name)
+
+    def test_plans_ignore_other_tools_dlls(self):
+        (self.win64 / "WorldOfTanks.exe").write_bytes(b"a newer game build")
+        for name in ("d3d11.dll", "version.dll"):
+            (self.win64 / name).write_bytes(b"ReShade")
+        self.updated_client()
+        self.check_both_plans("9.9.9.9", {"cpu_opt": False}, applies=False, blocked=False)
+
+    def test_new_build_with_the_same_mods_folder_is_another_version(self):
+        self.write_natives()
+        self.updated_client()
+        for cpu_opt in (False, True):
+            with self.subTest(cpu_opt=cpu_opt):
+                self.check_both_plans(verify_unified.SHADOW_CLIENT_VERSION, {"cpu_opt": cpu_opt},
+                                      applies=not cpu_opt, blocked=cpu_opt)
+
+    @staticmethod
+    def attachment_meta():
+        root = ET.Element("root")
+        ET.SubElement(root, "id").text = "wotgim_attachments"
+        root.append(ET.Comment(attachment_textures._PREFIX + "x"))
+        return root
 
     def test_restore_cleans_older_version_folders(self):
         self.stock_world()
@@ -149,6 +180,9 @@ class GameUpdateTests(ClientFixture):
         old.mkdir()
         write_wotmod_stored(str(old / core.CORE_WOTMOD), {"res/a.txt": b"1"},
                             meta={"id": CORE_META_ID, "version": "1", "name": "x", "description": "x"})
+        ET.ElementTree(self.attachment_meta()).write(self.root / "meta.xml")
+        with ZipFile(old / "wotgim_attachments.wotmod", "w") as archive:
+            archive.write(self.root / "meta.xml", "meta.xml")
         (old / "other.wotmod").write_bytes(b"someone else's")
         result = self.restore()
         self.assertTrue(result["ok"], result["errors"])

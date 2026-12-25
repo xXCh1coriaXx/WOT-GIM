@@ -378,7 +378,7 @@ def stale_version_packages(game_dir: str, config: dict[str, Any] | None = None) 
                 other.append(child.name)
                 continue
             meta_ok = _owned_meta_id(child.path)
-            if meta_ok is True or (low in known and meta_ok is None):
+            if meta_ok is True or (low in known and meta_ok is None) or is_attachment_archive(child.path):
                 owned.append(child.name)
             else:
                 other.append(child.name)

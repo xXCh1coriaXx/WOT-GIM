@@ -10,7 +10,7 @@ const JOURNAL: &str = "mods/.wotgim_txn/journal.json";
 const MANIFEST: &str = ".shadow-port/install_manifest.json";
 
 /// Trimmed text of the first `<tag>…</tag>` in `xml`.
-fn xml_text<'a>(xml: &'a str, tag: &str) -> &'a str {
+pub(crate) fn xml_text<'a>(xml: &'a str, tag: &str) -> &'a str {
     let open = format!("<{tag}>");
     let Some(start) = xml.find(&open).map(|i| i + open.len()) else { return "" };
     xml[start..].find(&format!("</{tag}>")).map_or("", |end| xml[start..start + end].trim())
