@@ -19,7 +19,8 @@ use crate::paths::{
     valid_ui_tab,
 };
 use crate::pkg_index::{
-    clear_all_pkg_caches, resolve_attachment_assets, scan_camo_catalog, scan_vehicle_catalog,
+    clear_all_pkg_caches, resolve_attachment_assets, scan_camo_catalog, scan_style_catalog,
+    scan_vehicle_catalog,
 };
 use crate::win32::{hardware_gpus, is_wot_running, proxy_ini_int};
 use crate::worker::run_worker_sync_with_stdin;
@@ -359,6 +360,7 @@ pub fn match_garage_snapshot(game_dir: &str) -> Value {
     };
     let identity = crate::accounts::parse_account_identity(Some(&snap));
     let (stale, stale_reason) = crate::accounts::snapshot_staleness(snap.get("updated_at"), crate::accounts::unix_now());
+    let snap_style_format = snap.get("style_format").and_then(|v| v.as_i64()).unwrap_or(0);
     let vehicles_arr = snap
         .get("vehicles")
         .and_then(|v| v.as_array())
@@ -381,8 +383,9 @@ pub fn match_garage_snapshot(game_dir: &str) -> Value {
     let attach_vec: Vec<i64> = all_attach_ids.into_iter().collect();
     let attach_catalog = resolve_attachment_assets(game_dir, &attach_vec);
 
-    // Lazy camo lookup
+    // Lazy camo & style lookups
     let mut camo_lookup: Option<HashMap<String, String>> = None;
+    let mut style_lookup: Option<HashMap<i64, crate::pkg_index::StyleInfo>> = None;
     let mut vehicles_out = Map::new();
     let mut equipped_camos: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut missing_camos: BTreeSet<String> = BTreeSet::new();
@@ -409,37 +412,53 @@ pub fn match_garage_snapshot(game_dir: &str) -> Value {
         let tier = obj.get("tier").and_then(|v| v.as_i64()).unwrap_or(0);
 
         let mut styles = Vec::new();
+        let mut seen_style_keys: HashSet<(i64, String)> = HashSet::new();
         let mut skin_dirs = Vec::new();
         let mut seen_skins = HashSet::new();
         if let Some(st_arr) = obj.get("styles").and_then(|v| v.as_array()) {
             for st in st_arr {
                 let Some(so) = st.as_object() else { continue };
-                let models_set = so
+                let sid = so.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+                let mut models_set = so
                     .get("models_set")
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .trim()
                     .to_string();
+                let mut resolved_name = String::new();
+                let mut name_verified = false;
+                if sid > 0 {
+                    let map = style_lookup.get_or_insert_with(|| scan_style_catalog(game_dir));
+                    if let Some(cat_st) = map.get(&sid) {
+                        if models_set.is_empty() && !cat_st.models_set.is_empty() {
+                            models_set = cat_st.models_set.clone();
+                        }
+                        if !cat_st.name.is_empty() {
+                            resolved_name = cat_st.name.clone();
+                            name_verified = true;
+                        }
+                    }
+                }
+                if resolved_name.is_empty()
+                    && snap_style_format >= 2
+                    && so.get("name_verified").and_then(|v| v.as_bool()) != Some(false)
+                {
+                    if let Some(raw_name) = so.get("name").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+                        resolved_name = raw_name.to_string();
+                        name_verified = so.get("name_verified").and_then(|v| v.as_bool()).unwrap_or(true);
+                    }
+                }
                 let is_3d = so.get("is_3d").and_then(|v| v.as_bool()).unwrap_or(false)
                     || !models_set.is_empty();
-                let sname = so
-                    .get("name")
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.is_empty())
-                    .map(|s| s.to_string())
-                    .unwrap_or_else(|| {
-                        if models_set.is_empty() {
-                            "Style".to_string()
-                        } else {
-                            models_set.clone()
-                        }
-                    });
-                styles.push(json!({
-                    "id": so.get("id").and_then(|v| v.as_i64()).unwrap_or(0),
-                    "name": sname,
-                    "is_3d": is_3d,
-                    "models_set": models_set,
-                }));
+                if seen_style_keys.insert((sid, models_set.clone())) {
+                    styles.push(json!({
+                        "id": sid,
+                        "name": resolved_name,
+                        "name_verified": name_verified,
+                        "is_3d": is_3d,
+                        "models_set": models_set,
+                    }));
+                }
                 if is_3d && !models_set.is_empty() && seen_skins.insert(models_set.clone()) {
                     skin_dirs.push(models_set);
                 }

@@ -162,6 +162,36 @@ export function camoLabels(items) {
   });
 }
 
+// Verified equipped style names from /api/garage (legacy snapshots without catalog match stay unverified).
+export function equippedStyleSummary(garageVeh) {
+  const styles = [];
+  const seen = new Set();
+  let unverifiedCount = 0;
+  for (const st of garageVeh?.styles || []) {
+    if (!st || typeof st !== "object") continue;
+    const rawName = String(st.name || "").trim();
+    const modelsSet = String(st.models_set || "").trim();
+    const is3d = Boolean(st.is_3d || modelsSet);
+    if (st.name_verified === true && rawName) {
+      const key = `${rawName.toLowerCase()}|${is3d ? 1 : 0}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        styles.push({ name: rawName, is3d, modelsSet });
+      }
+    } else if (st.name_verified === false || !rawName) {
+      unverifiedCount += 1;
+    } else if (rawName && !/^\d+$/.test(rawName)) {
+      // Backwards-compatible fallback for tests/fixtures that omit name_verified.
+      const key = `${rawName.toLowerCase()}|${is3d ? 1 : 0}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        styles.push({ name: rawName, is3d, modelsSet });
+      }
+    }
+  }
+  return { styles, unverifiedCount };
+}
+
 // What the tank page controls do to a draft tank. "Default" is the absence of a value, so choosing it deletes the
 // key: the resolved number is never written back.
 export const TANK_EDITS = {

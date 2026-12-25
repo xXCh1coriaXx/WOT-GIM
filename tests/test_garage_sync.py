@@ -439,6 +439,94 @@ class TestGarageSync(unittest.TestCase):
                 else:
                     os.environ["WOT_GIM_GARAGE_SNAPSHOT"] = old_env
 
+    def test_exporter_style_lookup_uses_intcd_and_checks_type(self):
+        import sys
+        import types
+        source = (REPO_ROOT / 'unified' / 'garage_sync' / 'mod_wotgim_garage.py').read_text(encoding='utf-8')
+        tree = ast.parse(source)
+        func = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == '_lookup_style_item')
+        scope = {'GUI_ITEM_TYPE': SimpleNamespace(STYLE=11, ARTEFACT=19)}
+        exec(compile(ast.Module(body=[func], type_ignores=[]), '<exporter>', 'exec'), scope)
+        fake_items = types.ModuleType('items')
+        fake_items.__path__ = []
+        fake_items.makeIntCompactDescrByID = lambda kind, subtype, sid: 100000 + subtype * 1000 + sid
+        fake_comp = types.ModuleType('items.components')
+        fake_comp.__path__ = []
+        fake_consts = types.ModuleType('items.components.c11n_constants')
+        fake_consts.CustomizationType = SimpleNamespace(STYLE=11)
+        good_style = SimpleNamespace(itemTypeID=11, userName='Bag of Bones', is3D=False)
+        wrong_item = SimpleNamespace(itemTypeID=19, userName='Small Repair Kit')
+        by_cd = {1227: wrong_item, 112227: good_style}
+        cache = SimpleNamespace(items=SimpleNamespace(getItemByCD=by_cd.get))
+        with mock.patch.dict(sys.modules, {'items': fake_items, 'items.components': fake_comp, 'items.components.c11n_constants': fake_consts}):
+            self.assertIs(scope['_lookup_style_item'](cache, 1227), good_style)
+            by_cd[112227] = wrong_item
+            self.assertIsNone(scope['_lookup_style_item'](cache, 1227))
+            self.assertIsNone(scope['_lookup_style_item'](cache, 0))
+            self.assertIsNone(scope['_lookup_style_item'](cache, 'bad'))
+
+    def test_match_garage_snapshot_resolves_style_names_from_catalog_and_hides_legacy_junk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pkg_dir = root / "res" / "packages"
+            pkg_dir.mkdir(parents=True)
+            lc_dir = root / "res" / "text" / "lc_messages"
+            lc_dir.mkdir(parents=True)
+            (root / "version.xml").write_text("<version.xml><version> v.2.4.2.1 #1 </version></version.xml>", encoding="utf-8")
+
+            # Build minimal LE .mo catalog with one entry.
+            k = b"special_style/ny2026_7"
+            v = b"Bag of Bones"
+            header = struct.pack("<IIIIIII", 0x950412DE, 0, 1, 28, 36, 0, 0)
+            orig_off = 44
+            trans_off = orig_off + len(k) + 1
+            mo_bytes = header + struct.pack("<II", len(k), orig_off) + struct.pack("<II", len(v), trans_off) + k + b"\x00" + v + b"\x00"
+            (lc_dir / "vehicle_customization.mo").write_bytes(mo_bytes)
+
+            def style_xml(sid, user_string, models_set=""):
+                root_node = wot_common.BWNode("root", wot_common.TYPE_SECTION)
+                grp = wot_common.BWNode("itemGroup", wot_common.TYPE_SECTION)
+                st = wot_common.BWNode("style", wot_common.TYPE_SECTION)
+                st.children.append(wot_common.BWNode("id", wot_common.TYPE_INT, sid))
+                st.children.append(wot_common.BWNode("userString", wot_common.TYPE_STRING, user_string))
+                if models_set:
+                    st.children.append(wot_common.BWNode("modelsSet", wot_common.TYPE_STRING, models_set))
+                grp.children.append(st)
+                root_node.children.append(grp)
+                return wot_common.encode_packed_xml(root_node)
+
+            with zipfile.ZipFile(pkg_dir / "scripts.pkg", "w", compression=zipfile.ZIP_STORED) as zf:
+                zf.writestr("scripts/item_defs/customization/styles/unified.xml", style_xml(1227, "#vehicle_customization:special_style/ny2026_7"))
+                zf.writestr("scripts/item_defs/customization/styles/unified_CN.xml", style_xml(1227, "Wrong CN Name"))
+                zf.writestr("scripts/item_defs/customization/styles/germany.xml", style_xml(1400, "Iron Guard", "G73_3Dst"))
+
+            snap_path = root / "garage_snapshot.json"
+            snap_path.write_text(json.dumps({
+                "version": 1,
+                "updated_at": 1700000000,
+                "vehicles": [{
+                    "nation_tag": "usa",
+                    "vehicle_dir": "A186_XM94_Shadow",
+                    "display_name": "XM94 Shadow",
+                    "tier": 8,
+                    "styles": [
+                        {"id": 1227, "name": "Small Repair Kit", "is_3d": False, "models_set": ""},
+                        {"id": 9999, "name": "Small First Aid Kit", "is_3d": False, "models_set": ""},
+                        {"id": 1400, "name": "1400", "is_3d": False, "models_set": ""},
+                    ],
+                }],
+            }), encoding="utf-8")
+
+            matched = match_garage_snapshot(str(root), str(snap_path))
+            styles = {s["id"]: s for s in matched["vehicles"]["A186_XM94_Shadow"]["styles"]}
+            self.assertEqual(styles[1227]["name"], "Bag of Bones")
+            self.assertTrue(styles[1227]["name_verified"])
+            self.assertEqual(styles[9999]["name"], "")
+            self.assertFalse(styles[9999]["name_verified"])
+            self.assertEqual(styles[1400]["name"], "Iron Guard")
+            self.assertTrue(styles[1400]["is_3d"])
+            self.assertEqual(styles[1400]["models_set"], "G73_3Dst")
+
     def test_gui_contains_garage_sync_controls(self):
         html = (REPO_ROOT / "unified" / "gui_static" / "index.html").read_text(encoding="utf-8")
         for el_id in (

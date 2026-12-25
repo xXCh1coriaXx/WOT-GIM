@@ -1,7 +1,7 @@
 import { syncCamoDraftFromSelection, tankEffectiveScales } from "./core.js";
 import { $, escapeHtml, formatBytes, PAGE_SIZE, state, toast } from "./state.js";
 import { countGraphicsOptions, GRAPHICS_OPTION_KEYS } from "./apply.js";
-import { compareTanks, nationLabel, normalizeSearch, sizeLabelReminderInfo, tankInfo } from "./tanks.js";
+import { compareTanks, equippedStyleSummary, nationLabel, normalizeSearch, sizeLabelReminderInfo, tankInfo } from "./tanks.js";
 import { canQueueTarget, targetBadgeState, updateApplyArea } from "./draft.js";
 import { showPage } from "./shell.js";
 import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
@@ -176,7 +176,13 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     const name = escapeHtml(info.name);
     const quality = (amOverride ? "Custom " : "Default ") + amScale + "×";
     const unowned = Boolean(ownedSet && !ownedSet.has(t.vehicle_dir));
-    const label = [info.name, info.roman ? `tier ${info.roman}` : "", info.classLabel.toLowerCase(), changed ? "Unsaved" : pillText, customTag, unowned ? "Not in active snapshot" : "", size].filter(Boolean).join(", ");
+    const garageVeh = state.garage?.available ? state.garage.vehicles?.[t.vehicle_dir] : null;
+    const { styles: equippedStyles } = equippedStyleSummary(garageVeh);
+    const styleTag = equippedStyles.length
+      ? (equippedStyles.length === 1 ? equippedStyles[0].name : `${equippedStyles[0].name} +${equippedStyles.length - 1}`)
+      : "";
+    const styleTitle = equippedStyles.map((s) => `${s.name}${s.is3d ? " (3D)" : ""}`).join(", ");
+    const label = [info.name, info.roman ? `tier ${info.roman}` : "", info.classLabel.toLowerCase(), styleTag ? `style ${styleTitle}` : "", changed ? "Unsaved" : pillText, customTag, unowned ? "Not in active snapshot" : "", size].filter(Boolean).join(", ");
     return `
       <article class="vehicle-card">
       <button type="button" class="tank-card ${t.enabled === false ? "is-off" : ""}" data-tank-key="${escapeHtml(t.key)}"
@@ -188,6 +194,7 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
         </span>
         <img class="tank-art" alt="" ${index < 6 ? 'loading="eager"' : 'loading="lazy" decoding="async"'} src="/api/vehicle-icon?vehicle=${encodeURIComponent(t.vehicle_dir)}">
         <span class="tank-card-name">${escapeHtml(info.name)}</span>
+        ${styleTag ? `<span class="tank-style-tag" title="${escapeHtml(styleTitle)}">${escapeHtml(styleTag)}</span>` : ""}
         <span class="tank-card-status">
           <span class="pill-badge ${changed ? "pill-amber" : pillClass}" data-tank-badge="${key}">${changed ? "Unsaved" : escapeHtml(pillText)}</span>
           ${customTag ? `<span class="tank-custom-tag">${escapeHtml(customTag)}</span>` : ""}

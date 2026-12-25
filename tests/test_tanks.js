@@ -153,3 +153,25 @@ test("the Garage reminds about size labels left on enabled tanks only and links 
     { text: "Size labels are still on for E 50 M, Camouflages.", action: { key: "e50", target: "bulk", label: "Review Size labels" } },
   );
 });
+
+test("equippedStyleSummary returns only verified style names and tracks unverified legacy entries", () => {
+  assert.deepEqual(api.equippedStyleSummary(null), { styles: [], unverifiedCount: 0 });
+  assert.deepEqual(
+    api.equippedStyleSummary({
+      styles: [
+        { id: 1227, name: "Bag of Bones", name_verified: true, is_3d: false, models_set: "" },
+        { id: 1227, name: "Bag of Bones", name_verified: true, is_3d: false, models_set: "" },
+        { id: 1400, name: "Iron Guard", name_verified: true, is_3d: true, models_set: "G73_3Dst" },
+        { id: 9999, name: "Small Repair Kit", name_verified: false, is_3d: false, models_set: "" },
+        { id: 1368, name: "1368", is_3d: false, models_set: "" },
+      ],
+    }),
+    {
+      styles: [
+        { name: "Bag of Bones", is3d: false, modelsSet: "" },
+        { name: "Iron Guard", is3d: true, modelsSet: "G73_3Dst" },
+      ],
+      unverifiedCount: 1,
+    },
+  );
+});

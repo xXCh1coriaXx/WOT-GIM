@@ -277,3 +277,13 @@
   font-size:var(--text-2xs); color:var(--amber); padding:1px 6px;
   border:1px solid var(--amber); background:var(--amber-soft); border-radius:var(--radius-sm);
 }
+.tank-style-tag {
+  display:inline-block; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  font-size:var(--text-xs); color:var(--text-muted); margin-top:2px;
+}
+.compact .tank-style-tag { margin:0; max-width:200px; }
+.tank-head-styles {
+  margin:var(--space-1) 0 0; font-size:var(--text-sm); color:var(--text-main);
+  display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-1);
+}
+.tank-style-item { display:inline-flex; align-items:center; gap:4px; }

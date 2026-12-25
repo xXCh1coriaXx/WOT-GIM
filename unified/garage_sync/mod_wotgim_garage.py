@@ -33,6 +33,26 @@ def _norm_tex_path(raw_path):
     return raw_path.replace('\\', '/').lstrip('/')
 
 
+def _lookup_style_item(items_cache, style_id):
+    """Resolve a customization style ID via compact descriptor, verifying GUI_ITEM_TYPE.STYLE."""
+    try:
+        sid = int(style_id)
+    except (TypeError, ValueError):
+        return None
+    if sid <= 0:
+        return None
+    try:
+        from items import makeIntCompactDescrByID
+        from items.components.c11n_constants import CustomizationType
+        int_cd = makeIntCompactDescrByID('customizationItem', CustomizationType.STYLE, sid)
+        item = items_cache.items.getItemByCD(int_cd)
+    except Exception:
+        return None
+    if item is None or getattr(item, 'itemTypeID', None) != GUI_ITEM_TYPE.STYLE:
+        return None
+    return item
+
+
 def _collect_outfit_camos(outfit, items_cache, season, veh_int_cd, camos_by_tex):
     if outfit is None:
         return
@@ -45,15 +65,15 @@ def _collect_outfit_camos(outfit, items_cache, season, veh_int_cd, camos_by_tex)
     style_outfit = None
     style_id = getattr(outfit, 'id', 0)
     if style_id:
-        try:
-            style_item = items_cache.items.getItemByCD(style_id)
-            if style_item is not None and hasattr(style_item, 'getOutfit'):
+        style_item = _lookup_style_item(items_cache, style_id)
+        if style_item is not None and hasattr(style_item, 'getOutfit'):
+            try:
                 style_outfit = style_item.getOutfit(season, veh_int_cd)
                 if style_outfit is not None:
                     for int_cd in style_outfit.items():
                         cds.add(int_cd)
-        except Exception:
-            pass
+            except Exception:
+                pass
     for int_cd in cds:
         try:
             item = items_cache.items.getItemByCD(int_cd)
@@ -118,17 +138,16 @@ def _collect_vehicle_record(veh, items_cache):
         style_id = getattr(outfit, 'id', 0)
         models_set = getattr(outfit, 'modelsSet', '') or ''
         if style_id:
-            try:
-                style_item = items_cache.items.getItemByCD(style_id)
-            except Exception:
-                style_item = None
+            lookup = globals().get('_lookup_style_item')
+            style_item = lookup(items_cache, style_id) if lookup is not None else None
             style_name = getattr(style_item, 'userName', '') if style_item is not None else ''
             is_3d = bool((style_item is not None and getattr(style_item, 'is3D', False)) or models_set)
             s_key = (int(style_id), models_set)
             if s_key not in styles_by_key:
                 styles_by_key[s_key] = {
                     'id': int(style_id),
-                    'name': style_name or models_set or str(style_id),
+                    'name': style_name or models_set or '',
+                    'name_verified': bool(style_name),
                     'is_3d': is_3d,
                     'models_set': models_set,
                 }
@@ -138,6 +157,7 @@ def _collect_vehicle_record(veh, items_cache):
                 styles_by_key[s_key] = {
                     'id': 0,
                     'name': models_set,
+                    'name_verified': False,
                     'is_3d': True,
                     'models_set': models_set,
                 }
@@ -216,6 +236,7 @@ def _export_garage():
         identity = _collect_account_identity()
         payload = {
             'version': 1,
+            'style_format': 2,
             'source': 'hangar_mod',
             'account_id': identity['account_id'],
             'account_realm': identity['account_realm'],

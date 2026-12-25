@@ -613,8 +613,130 @@ pub fn blake2s_hex_6(input: &[u8]) -> String {
 // Camouflage Catalog (streaming scan + PackedXML labels/palettes + disk cache)
 // ============================================================================
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StyleInfo {
+    pub name: String,
+    pub models_set: String,
+}
+
 static CAMO_CATALOG_MEM: OnceLock<Mutex<HashMap<String, HashMap<String, CamoTexture>>>> =
     OnceLock::new();
+static STYLE_CATALOG_MEM: OnceLock<Mutex<HashMap<String, HashMap<i64, StyleInfo>>>> =
+    OnceLock::new();
+
+/// Read style ID -> localized name & optional 3D `models_set` from `scripts.pkg` + `lc_messages/*.mo`.
+pub fn scan_style_catalog(game_dir: &str) -> HashMap<i64, StyleInfo> {
+    let info = detect_client_paths(game_dir);
+    if !info.valid {
+        return HashMap::new();
+    }
+    let scripts_pkg = Path::new(game_dir).join("res").join("packages").join("scripts.pkg");
+    let Ok(meta) = fs::metadata(&scripts_pkg) else {
+        return HashMap::new();
+    };
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let key = format!("{}|{}|{}|{}", normcase(&info.game_dir), info.version, meta.len(), mtime);
+    let mem = STYLE_CATALOG_MEM.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(g) = mem.lock() {
+        if let Some(hit) = g.get(&key) {
+            return hit.clone();
+        }
+    }
+
+    let Ok(file) = File::open(&scripts_pkg) else {
+        return HashMap::new();
+    };
+    let Ok(mut archive) = zip::ZipArchive::new(file) else {
+        return HashMap::new();
+    };
+    let mut xml_names: Vec<String> = (0..archive.len())
+        .filter_map(|i| archive.name_for_index(i).map(|s| s.to_string()))
+        .filter(|n| n.starts_with("scripts/item_defs/customization/styles/") && n.ends_with(".xml"))
+        .collect();
+    xml_names.sort();
+
+    let lc_dir = Path::new(game_dir).join("res").join("text").join("lc_messages");
+    let mut mo_cache: HashMap<String, Option<MoCatalog>> = HashMap::new();
+    let mut out: HashMap<i64, StyleInfo> = HashMap::new();
+
+    for xml_name in xml_names {
+        let base = xml_name.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
+        if base.ends_with("_cn.xml") || base.ends_with("_ru.xml") || base.ends_with("_noneu.xml") {
+            continue;
+        }
+        let Ok(mut zf) = archive.by_name(&xml_name) else {
+            continue;
+        };
+        let mut raw = Vec::new();
+        if zf.read_to_end(&mut raw).is_err() {
+            continue;
+        }
+        let Ok(root) = decode_packed_xml(&raw) else {
+            continue;
+        };
+        for group in &root.children {
+            if group.name != "itemGroup" {
+                continue;
+            }
+            for st in &group.children {
+                if st.name != "style" {
+                    continue;
+                }
+                let sid = st
+                    .find_value("id")
+                    .and_then(|v| v.as_i64().or_else(|| v.as_str()?.trim().parse::<i64>().ok()))
+                    .unwrap_or(0);
+                if sid <= 0 {
+                    continue;
+                }
+                let models_set = st
+                    .find_value("modelsSet")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let mut label = String::new();
+                if let Some(key_str) = st.find_value("userString").and_then(|v| v.as_str()) {
+                    let key_str = key_str.trim();
+                    if let Some(stripped) = key_str.strip_prefix('#') {
+                        if let Some((domain, msg)) = stripped.split_once(':') {
+                            if domain.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '.') {
+                                let cat = mo_cache.entry(domain.to_string()).or_insert_with(|| {
+                                    MoCatalog::from_file(&lc_dir.join(format!("{domain}.mo"))).ok()
+                                });
+                                if let Some(c) = cat {
+                                    if let Some(tr) = c.gettext(msg) {
+                                        if tr != msg && !tr.trim().is_empty() {
+                                            label = tr.trim().to_string();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else if !key_str.is_empty() {
+                        label = key_str.to_string();
+                    }
+                }
+                if !label.is_empty() || !models_set.is_empty() {
+                    out.entry(sid).or_insert(StyleInfo { name: label, models_set });
+                }
+            }
+        }
+    }
+
+    if let Ok(mut g) = mem.lock() {
+        if g.len() > 2 {
+            g.clear();
+        }
+        g.insert(key, out.clone());
+    }
+    out
+}
 
 fn parse_camo_palette(camo_node: &BwNode) -> Vec<[u8; 4]> {
     let Some(pals) = camo_node.find("palettes") else {
@@ -1489,6 +1611,11 @@ pub fn clear_all_pkg_caches() {
             }
         }),
         CAMO_CATALOG_MEM.get().map(|m| {
+            if let Ok(mut g) = m.lock() {
+                g.clear();
+            }
+        }),
+        STYLE_CATALOG_MEM.get().map(|m| {
             if let Ok(mut g) = m.lock() {
                 g.clear();
             }

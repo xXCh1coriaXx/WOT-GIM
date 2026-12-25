@@ -2,8 +2,8 @@ import { $, escapeHtml, formatBytes, PAGE_SIZE, state, toast } from "./state.js"
 import { apiFetch } from "./api.js";
 import { defaultScales, loadCamoCatalog, syncCamoDraftFromSelection, tankEffectiveScales } from "./core.js";
 import {
-  attachmentLabel, camoLabels, CLASS_LABELS, CLASS_ORDER, compareTanks, describeCatalogEntry, filterCatalog,
-  nationLabel, normalizeSearch, romanTier, tankInfo,
+  attachmentLabel, camoLabels, CLASS_LABELS, CLASS_ORDER, compareTanks, describeCatalogEntry,
+  equippedStyleSummary, filterCatalog, nationLabel, normalizeSearch, romanTier, tankInfo,
 } from "./tanks.js";
 import { canQueueTarget, targetBadgeState, updateApplyArea } from "./draft.js";
 import { pushHistoryState } from "./shell.js";
@@ -213,8 +213,27 @@ import { openTextureComparison } from "../comparison.js";
     renderVehicleCompare(vehState);
 
     const garageVeh = state.garage?.available ? state.garage.vehicles?.[tank.vehicle_dir] : null;
+    const styleInfo = equippedStyleSummary(garageVeh);
+    const stylesEl = $("vehHeaderStyles");
+    if (stylesEl) {
+      if (styleInfo.styles.length) {
+        const label = styleInfo.styles.length === 1 ? "Style: " : "Styles: ";
+        const items = styleInfo.styles.map((s) =>
+          `<span class="tank-style-item">${escapeHtml(s.name)}${s.is3d ? ' <span class="pill pill-accent">3D</span>' : ""}</span>`
+        ).join(", ");
+        setHtml(stylesEl, `<span class="muted">${label}</span>${items}`);
+        stylesEl.hidden = false;
+      } else if (styleInfo.unverifiedCount > 0) {
+        setHtml(stylesEl, `<span class="muted">${styleInfo.unverifiedCount === 1 ? "Equipped style name unavailable for this game version." : "Equipped style names unavailable for this game version."}</span>`);
+        stylesEl.hidden = false;
+      } else {
+        setHtml(stylesEl, "");
+        stylesEl.hidden = true;
+      }
+    }
     const skinDirs = equippedStyleDirs(garageVeh, vehState.skinDirs);
-    const styleNames = new Map((garageVeh?.styles || []).filter((style) => style.is_3d)
+    const styleNames = new Map((garageVeh?.styles || [])
+      .filter((style) => style.is_3d && style.name && style.name_verified !== false)
       .map((style) => [style.models_set, style.name]));
     const skinsRow = $("vehSkinsRow");
     const skinsToggles = $("vehSkinsToggles");
