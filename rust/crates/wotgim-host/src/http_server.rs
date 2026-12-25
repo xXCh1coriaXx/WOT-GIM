@@ -16,8 +16,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use wotgim_core::accounts::{
-    acknowledge_account_discovery, build_accounts_summary, build_isolated_delta_config,
-    dismiss_automation_job, load_applied_config, load_automation_state, mark_notifications_read,
+    acknowledge_account_discovery, applied_config_path, build_accounts_summary, build_isolated_delta_config,
+    dismiss_automation_job, finish_prepared_jobs, load_applied_config, load_automation_state, mark_notifications_read,
     parse_account_identity, push_notification, read_automation_prefs, record_automation_job,
     record_delta_applied_tanks, recover_interrupted_automation_jobs, save_applied_config,
     select_active_account, snapshot_staleness, sync_snapshot_into_accounts,
@@ -883,6 +883,13 @@ fn emit_notification(state: &ServerState, level: &str, title: &str, message: &st
     }
 }
 
+/// An Apply installs every prepared vehicle, so their jobs no longer wait for one.
+fn finish_prepared(state: &ServerState) {
+    for job in finish_prepared_jobs(&state.data_root) {
+        state.job_mgr.emit("automation", &job);
+    }
+}
+
 static DELTA_JOB_SEQ: AtomicU64 = AtomicU64::new(1);
 
 fn safe_delta_token(raw: &str) -> String {
@@ -988,7 +995,7 @@ fn start_or_pause_delta_job(
         if is_wot_running() {
             return pause(
                 "game_running",
-                "Paused: close World of Tanks to install automatically.",
+                "Paused: close World of Tanks, then choose Retry.",
             );
         }
         if !is_client_patch_compatible(game_dir, &state.app_root) {
@@ -999,6 +1006,12 @@ fn start_or_pause_delta_job(
         }
         let mods_dir = detect_client_paths(game_dir).mods_dir;
         let health = wotgim_core::install_health::install_health(game_dir, &mods_dir);
+        if health["game_updated"] == true {
+            return pause(
+                "game_updated",
+                "Paused: the game was updated since the last Apply. Apply to game first.",
+            );
+        }
         if health
             .get("problems")
             .and_then(|v| v.as_array())
@@ -1013,7 +1026,7 @@ fn start_or_pause_delta_job(
     if state.job_mgr.is_running() {
         return pause(
             "job_busy",
-            "Paused: waiting for the active job to finish.",
+            "Paused: another job was running. Choose Retry when it finishes.",
         );
     }
 
@@ -1139,7 +1152,7 @@ fn start_or_pause_delta_job(
         let _ = fs::remove_file(&tmp_cfg_path);
         return pause(
             "job_busy",
-            "Paused: waiting for the active job to finish.",
+            "Paused: another job was running. Choose Retry when it finishes.",
         );
     }
     saved_rec
@@ -1384,7 +1397,8 @@ fn handle_get(
                 Ok(c) => c,
                 Err(err) => return send_json(stream, 400, &json!({"error": err}), false, close),
             };
-            let (summary, _) = accounts_payload(state, &cfg, true);
+            // Read-only: storing a new vehicle as seen here would hide it from the sync route's policy.
+            let (summary, _) = accounts_payload(state, &cfg, false);
             send_json(stream, 200, &summary, gzip, close)
         }
 
@@ -2377,6 +2391,7 @@ fn handle_mutating(
                 let force = payload.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
                 if total == 0 && !force {
                     let _ = save_applied_config(&state.data_root, cfg);
+                    finish_prepared(state);
                     return send_json(stream, 200, &json!({"ok": true, "already_synced": true}), false, close);
                 }
             }
@@ -2400,6 +2415,7 @@ fn handle_mutating(
                         if let Some(ref c) = hook_cfg {
                             let _ = save_applied_config(&hook_state.data_root, c);
                         }
+                        finish_prepared(&hook_state);
                         emit_notification(&hook_state, "ok", "Apply finished", "Your changes are now in World of Tanks.", notify_on);
                     } else if !cancelled {
                         emit_notification(&hook_state, "err", "Apply failed", msg, notify_on);
@@ -2414,6 +2430,7 @@ fn handle_mutating(
 
         ("POST", "/api/accounts/sync") => {
             invalidate_garage_cache();
+            let lock = config_io_lock().lock().unwrap_or_else(|e| e.into_inner());
             let cfg = match load_canonical_config(&state.config_path) {
                 Ok(c) => c,
                 Err(err) => return send_json(stream, 400, &json!({"error": err}), false, close),
@@ -2422,29 +2439,34 @@ fn handle_mutating(
             let (auto_mode, policy, _notifs) = read_automation_prefs(&cfg);
             let mut auto_job = Value::Null;
             let mut updated_cfg = None;
+            let mut added_keys = Vec::new();
             if !newly_seen.is_empty() && policy != "ask" {
-                let active_id = summary
-                    .get("active_account_id")
-                    .and_then(|v| v.as_str())
+                // The snapshot's account, which is not always the one selected in the app.
+                let snapshot_id = summary["identity"]["account_id"]
+                    .as_str()
                     .unwrap_or("")
                     .to_string();
                 let choice = if policy == "enable" { "enable" } else { "skip" };
                 if let Ok(ack) = acknowledge_account_discovery(
                     &state.data_root,
-                    &active_id,
+                    &snapshot_id,
                     choice,
                     Some(&newly_seen),
                     &cfg,
                     &state.config_path,
                 ) {
                     updated_cfg = ack.updated_config;
-                    if policy == "enable" && !ack.added_tank_keys.is_empty() && auto_mode != "manual" {
-                        let target_cfg = updated_cfg.as_ref().unwrap_or(&cfg);
-                        auto_job = start_or_pause_delta_job(state, target_cfg, &auto_mode, ack.added_tank_keys, None);
+                    if policy == "enable" {
+                        added_keys = ack.added_tank_keys;
                     }
                     let cfg_for_sum = updated_cfg.as_ref().unwrap_or(&cfg);
                     summary = accounts_payload(state, cfg_for_sum, false).0;
                 }
+            }
+            drop(lock);
+            if !added_keys.is_empty() && auto_mode != "manual" {
+                let target_cfg = updated_cfg.as_ref().unwrap_or(&cfg);
+                auto_job = start_or_pause_delta_job(state, target_cfg, &auto_mode, added_keys, None);
             }
             send_json(
                 stream,
@@ -2664,11 +2686,18 @@ fn handle_mutating(
         }
 
         ("POST", "/api/actions/stock") => {
-            if state.job_mgr.start_worker_job(
+            let hook_state = state.clone();
+            if state.job_mgr.start_worker_job_with_hook(
                 "Removing everything".to_string(),
                 Some("stock".to_string()),
                 state.config_path.clone(),
                 vec!["stock".to_string()],
+                Some(Arc::new(move |ok: bool, _cancelled: bool, _msg: &str| {
+                    if ok {
+                        // Without a baseline, automatic install waits for the next Apply.
+                        let _ = fs::remove_file(applied_config_path(&hook_state.data_root));
+                    }
+                })),
             ) {
                 send_json(stream, 202, &json!({"ok": true, "started": "stock"}), false, close)
             } else {

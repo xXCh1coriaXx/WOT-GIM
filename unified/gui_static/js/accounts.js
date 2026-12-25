@@ -43,21 +43,6 @@ function applyConfigUpdatePreservingDraft(res) {
   renderAll();
 }
 
-export async function loadAccounts() {
-  const seq = ++accountsSeq;
-  try {
-    const accounts = await apiFetch("/api/accounts");
-    if (seq !== accountsSeq) return;
-    state.accounts = accounts;
-  } catch {
-    if (seq !== accountsSeq) return;
-    state.accounts = null;
-  } finally {
-    if (seq === accountsSeq) state.accountsLoaded = true;
-  }
-  renderAccountsUI();
-}
-
 export async function syncAccounts({ notify = false } = {}) {
   const btn = $("btnSyncAccounts");
   if (btn) btn.disabled = true;
@@ -84,7 +69,11 @@ export async function syncAccounts({ notify = false } = {}) {
       }
     }
   } catch (err) {
-    if (notify && seq === accountsSeq) toast(`Could not sync Garage: ${err.message}`, "err");
+    if (seq === accountsSeq) {
+      state.accountsLoaded = true;
+      renderAccountsUI();
+      if (notify) toast(`Could not sync Garage: ${err.message}`, "err");
+    }
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -299,7 +288,7 @@ export function renderAutomationSettings() {
       } else {
         notes.push("Automatic install only applies eligible new vehicles from your last applied settings.");
       }
-      if (auto?.game_running) notes.push("World of Tanks is running — auto jobs stay paused until it closes.");
+      if (auto?.game_running) notes.push("World of Tanks is running — close it, then retry paused jobs.");
       if (auto && auto.client_compatible === false) notes.push("Game version is not compatible — auto install is paused.");
     } else if (prefs.mode === "prepare") {
       notes.push("Builds eligible vehicles in the background without installing them. Click Apply when ready.");

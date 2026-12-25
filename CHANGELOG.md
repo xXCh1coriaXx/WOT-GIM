@@ -35,6 +35,11 @@
   - A failed job stays named in the footer, and defeats in the battle list are easier to read.
   - Notifications make a sound without a sound file, and Settings says where to put your own background music.
   - The Development task list keeps its scroll position.
+- **New vehicles and automatic install:**
+  - A tank you bought before opening the app is no longer missed: your choice for new vehicles (enable, skip or ask) now applies to it too.
+  - With several accounts, that choice goes to the account the Garage data came from, not the one selected in the app.
+  - After **Remove everything** or a game update, automatic install waits for your next Apply. Before, it could put a mod back into the clean game, or hide the reminder to Apply again.
+  - Prepared vehicles no longer stay on "Ready for Apply" after an Apply, and paused jobs say when to choose **Retry**.
 - **CPU optimizer:** removed the custom memory allocator and the `RenderSyncOpt` experiment, which were already switched off, and `AutoExitBattleSec`, which did nothing. Installed copies show as out of date until the next Apply.
 - **Comparison pictures:** the Graphics page now shows moving shadows without and with the mod, from the same replay moment. **Compare shadows** opens them larger.
 - **Extended scenery detail** (in a replay on Cliff the picture looked the same with it on and off) costs less processor time: the shadow index it enlarges is filled with a faster loop, with identical shadows. In two replays each way on one PC, a frame took 5.05 ms instead of 5.32 ms to prepare (4.42 ms with the option off).

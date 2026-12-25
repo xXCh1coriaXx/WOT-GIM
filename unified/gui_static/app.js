@@ -1,5 +1,5 @@
 import { bindAudio, syncAmbience } from "/static/js/audio.js";
-import { bindAccountsAndAutomation, loadAccounts, loadAutomation, renderAccountsUI, renderAutomationSettings } from "/static/js/accounts.js";
+import { bindAccountsAndAutomation, loadAutomation, renderAccountsUI, renderAutomationSettings, syncAccounts } from "/static/js/accounts.js";
 import { bindWorkspaces } from "/static/js/workspaces.js";
 import { bindPalette } from "/static/js/modules.js";
 import { state, toast } from "/static/js/state.js";
@@ -226,7 +226,7 @@ import { bindComparisonDialog } from "/static/comparison.js";
       renderAll();
       renderAccountsUI();
       renderAutomationSettings();
-      loadAccounts();
+      syncAccounts();
       loadAutomation();
       bindWorkspaces(boot.uiState || {});
       replaceHistoryState();

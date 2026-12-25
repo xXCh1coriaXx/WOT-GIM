@@ -185,8 +185,9 @@ class TestCheckpoint3AccountsAndAutomation(unittest.TestCase):
                 self.assertFalse(auto["has_applied_baseline"])
 
                 # 2. First reliable EU sync reports known (Maus excluded), new (Leopard 1 deduplicated)
-                code, acc = _http_json(base_url, "/api/accounts")
+                code, synced = _http_json(base_url, "/api/accounts/sync", "POST", {}, token)
                 self.assertEqual(code, 200)
+                acc = synced["accounts"]
                 self.assertEqual(acc["ownership_state"], "known")
                 self.assertEqual(acc["discovery_prompt"]["excluded_count"], 1)
                 self.assertEqual(acc["discovery_prompt"]["new_count"], 1)
@@ -235,6 +236,49 @@ class TestCheckpoint3AccountsAndAutomation(unittest.TestCase):
                 self.assertEqual(code, 200)
                 self.assertEqual(run_res["job"]["status"], "paused")
                 self.assertEqual(run_res["job"]["reason_code"], "missing_applied_baseline")
+
+                # 6b. A game update since the last Apply pauses auto-install, so the old install record stays
+                record = game / ".shadow-port" / "install_manifest.json"
+                record.parent.mkdir()
+                record.write_text(json.dumps({
+                    "version": 1, "client": {"version": "v.2.4.2.2 #0", "build": ""},
+                    "mods_folder": "2.4.2.2", "packages": {},
+                }), encoding="utf-8")
+                _, run_res = _http_json(
+                    base_url, "/api/automation/run", "POST",
+                    {"tank_keys": ["leopard_1"], "mode": "auto"}, token,
+                )
+                self.assertEqual(run_res["job"]["reason_code"], "game_updated")
+                record.unlink()
+
+                # 6c. The policy is applied to the snapshot's account (Bravo) while Alpha is selected,
+                # and reading the accounts first does not use up the new vehicle
+                cfg_now = json.loads(cfg_path.read_text(encoding="utf-8"))
+                cfg_now["automation"] = {"mode": "manual", "new_vehicle_policy": "enable", "notifications": True}
+                cfg_path.write_text(json.dumps(cfg_now), encoding="utf-8")
+                _http_json(base_url, "/api/accounts/select", "POST", {"account_id": "eu:1001"}, token)
+                write_snap("2002", "EU", "Bravo", [
+                    {"vehicle_dir": "G56_E-100", "display_name": "E 100", "nation_tag": "germany", "tier": 10},
+                    {"vehicle_dir": "G54_E-50", "display_name": "E 50", "nation_tag": "germany", "tier": 9},
+                ], updated_at=now + 7)
+                _http_json(base_url, "/api/accounts")
+                _, res = _http_json(base_url, "/api/accounts/sync", "POST", {}, token)
+                self.assertEqual(res["newly_seen"], ["G54_E-50"])
+                self.assertIn("G54_E-50", [t["vehicle_dir"] for t in res["config"]["tanks"]])
+                bravo = next(a for a in res["accounts"]["accounts"] if a["account_id"] == "eu:2002")
+                self.assertEqual(bravo["pending_new_count"], 0)
+
+                # 6d. Removing everything drops the baseline, so auto-install waits for the next Apply
+                baseline = data_dir / "applied_config.json"
+                baseline.write_text(cfg_path.read_text(encoding="utf-8"), encoding="utf-8")
+                code, _ = _http_json(base_url, "/api/actions/stock", "POST", {}, token)
+                self.assertEqual(code, 202)
+                for _ in range(120):
+                    _, auto = _http_json(base_url, "/api/automation")
+                    if not auto["active_job_running"] and not auto["has_applied_baseline"]:
+                        break
+                    time.sleep(0.25)
+                self.assertFalse(auto["has_applied_baseline"])
 
                 # 7. Identity loss & corrupt snapshot preserve known accounts
                 write_snap("", "", "NoId", [{"vehicle_dir": "R45_IS-7"}], updated_at=now + 10)

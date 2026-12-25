@@ -476,6 +476,25 @@ pub fn update_automation_job(
     updated
 }
 
+/// Marks every prepared job done after an Apply and returns the changed jobs.
+pub fn finish_prepared_jobs(data_root: &Path) -> Vec<Value> {
+    let _g = automation_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let mut state = load_automation_state(data_root);
+    let mut changed = Vec::new();
+    for job in state.get_mut("jobs").and_then(Value::as_array_mut).into_iter().flatten() {
+        if job["status"] == "ready_to_apply" {
+            job["status"] = json!("done");
+            job["reason"] = json!("Installed with Apply to game.");
+            job["updated_at"] = json!(unix_now());
+            changed.push(job.clone());
+        }
+    }
+    if !changed.is_empty() {
+        let _ = save_automation_state(data_root, &state);
+    }
+    changed
+}
+
 pub fn dismiss_automation_job(data_root: &Path, id: &str) -> bool {
     let _g = automation_lock().lock().unwrap_or_else(|e| e.into_inner());
     let mut state = load_automation_state(data_root);
@@ -1319,6 +1338,20 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn an_apply_finishes_only_prepared_jobs() {
+        let dir = temp_dir("prepared");
+        for (id, status) in [("a", "ready_to_apply"), ("b", "paused")] {
+            let job = json!({"id": id, "status": status});
+            record_automation_job(&dir, job.as_object().unwrap().clone()).unwrap();
+        }
+        let done = finish_prepared_jobs(&dir);
+        assert_eq!(done.len(), 1);
+        assert_eq!((&done[0]["id"], &done[0]["status"]), (&json!("a"), &json!("done")));
+        assert!(finish_prepared_jobs(&dir).is_empty());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
