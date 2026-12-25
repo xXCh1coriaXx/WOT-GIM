@@ -58,7 +58,7 @@ class _LogStream:
     def __init__(self, emitter: _JsonLineEmitter, default_level: str = "info") -> None:
         self._emitter = emitter
         self._default_level = default_level
-        self._buf = ""
+        self._tails: dict[threading.Thread, str] = {}
         self._lock = threading.Lock()
 
     @staticmethod
@@ -73,26 +73,25 @@ class _LogStream:
     def write(self, data: str) -> int:
         if not data:
             return 0
-        lines: list[str] = []
+        writer = threading.current_thread()
         with self._lock:
-            self._buf += data
-            while "\n" in self._buf:
-                line, self._buf = self._buf.split("\n", 1)
-                stripped = line.rstrip("\r")
-                if stripped:
-                    lines.append(stripped)
-        for stripped in lines:
-            self._emitter.emit("log", line=stripped, level=self._infer_level(stripped, self._default_level))
+            lines = (self._tails.pop(writer, "") + data).split("\n")
+            tail = lines.pop()
+            if tail:
+                self._tails[writer] = tail
+        for line in lines:
+            stripped = line.rstrip("\r")
+            if stripped:
+                self._emitter.emit("log", line=stripped, level=self._infer_level(stripped, self._default_level))
         return len(data)
 
     def flush(self) -> None:
-        tail = ""
         with self._lock:
-            if self._buf.strip():
-                tail = self._buf.strip()
-            self._buf = ""
-        if tail:
-            self._emitter.emit("log", line=tail, level=self._infer_level(tail, self._default_level))
+            tails, self._tails = self._tails, {}
+        for fragment in tails.values():
+            tail = fragment.strip()
+            if tail:
+                self._emitter.emit("log", line=tail, level=self._infer_level(tail, self._default_level))
 
 
 def _make_progress_cb(
@@ -321,19 +320,12 @@ def _run_subjobs(
     exclusive_running = False
     state: dict[str, Any] = {"data_cache_refreshed": False, "errors": [], "codes": [], "cancelled": False}
 
-    def _run_one(entry: dict[str, Any]) -> None:
-        nonlocal active_count, exclusive_running
+    def _execute(entry: dict[str, Any]) -> None:
         pcb = _make_progress_cb(emitter, entry["target"], entry["label"], job_id=entry["id"])
         emitter.emit("subjob", id=entry["id"], target=entry["target"], label=entry["label"], status="running", detail="Running...")
         try:
             emitter.emit("log", line=f"[JOB] Starting: {entry['label']}", level="info")
             res = entry["fn"](pcb, cancel_event)
-            with cond:
-                if entry["target"]:
-                    statuses[entry["target"]] = "done"
-                if isinstance(res, dict) and res.get("data_cache_refreshed") is True:
-                    state["data_cache_refreshed"] = True
-            emitter.emit("subjob", id=entry["id"], target=entry["target"], label=entry["label"], status="done", percent=100, detail="Done")
         except BuildCancelled:
             with cond:
                 if entry["target"]:
@@ -348,6 +340,24 @@ def _run_subjobs(
                 state["errors"].append(str(err))
                 state["codes"].append(_error_code(err))
             emitter.emit("subjob", id=entry["id"], target=entry["target"], label=entry["label"], status="error", detail=str(err))
+        else:
+            emitter.emit("subjob", id=entry["id"], target=entry["target"], label=entry["label"], status="done", percent=100, detail="Done")
+            with cond:
+                if entry["target"]:
+                    statuses[entry["target"]] = "done"
+                if isinstance(res, dict) and res.get("data_cache_refreshed") is True:
+                    state["data_cache_refreshed"] = True
+
+    fatal: list[BaseException] = []
+
+    def _run_one(entry: dict[str, Any]) -> None:
+        nonlocal active_count, exclusive_running
+        try:
+            _execute(entry)
+        except BaseException as exc:
+            with cond:
+                fatal.append(exc)
+                cancel_event.set()
         finally:
             with cond:
                 active_count -= 1
@@ -359,8 +369,11 @@ def _run_subjobs(
         while True:
             to_launch: list[dict[str, Any]] = []
             with cond:
+                if fatal:
+                    raise fatal[0]
                 if cancel_event.is_set():
                     pending.clear()
+                before = len(pending)
                 idx = 0
                 while idx < len(pending):
                     cand = pending[idx]
@@ -390,6 +403,10 @@ def _run_subjobs(
                         break
                 done = not to_launch and not pending and active_count == 0
                 if not to_launch and not done:
+                    if active_count == 0:
+                        if len(pending) < before:
+                            continue
+                        raise ValueError(f"Unresolvable subjob dependencies: {[job['target'] for job in pending]}")
                     cond.wait(timeout=0.1)
                     continue
             for entry in to_launch:

@@ -208,24 +208,26 @@ def run_subprocess_ecore(
 ) -> subprocess.CompletedProcess:
     """Runs a subprocess pinned to E-cores at below-normal priority on Windows hybrid CPUs."""
     creationflags = (BELOW_NORMAL_PRIORITY_CLASS | getattr(subprocess, "CREATE_NO_WINDOW", 0)) if sys.platform == "win32" else 0
-    proc = subprocess.Popen(
+    with subprocess.Popen(
         cmd,
         cwd=cwd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=text,
         creationflags=creationflags,
-    )
-
-    if e_cores_only and sys.platform == "win32":
-        topo = detect_cpu_topology()
-        if topo["hybrid"] and topo["e_core_mask"]:
-            try:
-                _set_process_affinity(int(proc._handle), topo["e_core_mask"])
-            except Exception:
-                pass
-
-    stdout, stderr = proc.communicate()
+    ) as proc:
+        try:
+            if e_cores_only and sys.platform == "win32":
+                topo = detect_cpu_topology()
+                if topo["hybrid"] and topo["e_core_mask"]:
+                    try:
+                        _set_process_affinity(int(proc._handle), topo["e_core_mask"])
+                    except Exception:
+                        pass
+            stdout, stderr = proc.communicate()
+        except BaseException:
+            proc.kill()
+            raise
     if check and proc.returncode != 0:
         raise subprocess.CalledProcessError(proc.returncode, cmd, output=stdout, stderr=stderr)
     return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
