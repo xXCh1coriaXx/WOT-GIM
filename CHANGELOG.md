@@ -16,6 +16,12 @@
   - Adding, changing or removing your own camouflage image now marks the camouflage package for a rebuild. If you already use one, this happens once after the update.
   - Work folders left behind by an interrupted build are cleaned up.
   - Setup refuses a colour model download that does not match the expected file.
+- **Interface fixes:**
+  - Going back to a tank that is still loading shows its own textures.
+  - Keyboard focus stays where it was after you change styles, camouflage or attachments.
+  - A failed job stays named in the footer, and defeats in the battle list are easier to read.
+  - Notifications make a sound without a sound file, and Settings says where to put your own background music.
+  - The Development task list keeps its scroll position.
 - **CPU optimizer:** removed the custom memory allocator, which was already switched off, and `AutoExitBattleSec`, which did nothing. Installed copies show as out of date until the next Apply.
 - **Extended scenery detail** costs less processor time: the shadow index it enlarges is filled with a faster loop, with identical shadows. In two replays each way on one PC, a frame took 5.05 ms instead of 5.32 ms to prepare (4.42 ms with the option off).
 - **Development:** the spike profiler (`Profile=1`) also samples the TBB worker threads, and `ProfileFromFrame` lets it record the start of a battle.
