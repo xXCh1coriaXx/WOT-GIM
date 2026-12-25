@@ -12,7 +12,7 @@ import { tankInfo } from "./tanks.js";
 import { applyShadowDeps } from "./shadows.js";
 import {
   computeModeSummary, nextSettingsSection, SETTINGS_SECTIONS, settingsSectionDots, setupAllLabel, setupSummary, shortCardName,
-  storageFree, storageRows, tankCacheRows, videoMemoryInfo,
+  soldVehicleCacheSummary, storageFree, storageRows, tankCacheRows, videoMemoryInfo,
 } from "./settings_model.js";
 
 let refreshStorageTimer = null;
@@ -536,6 +536,10 @@ export function updateMaintenanceButtons() {
     const hasFiles = Number(btn.dataset.tankFiles ?? (Number(btn.dataset.tankBytes) > 0 ? 1 : 0)) > 0;
     btn.disabled = Boolean(state.jobRunning) || !hasFiles || btn.dataset.clearing === "1";
   });
+  const clearSoldBtn = $("btnClearSoldCache");
+  if (clearSoldBtn) {
+    clearSoldBtn.disabled = Boolean(state.jobRunning) || !soldCacheRecoverable.length;
+  }
 }
 
 // Move everything to a new storage folder. Unlike the folder fields in Advanced, this copies the files too.
@@ -752,6 +756,9 @@ async function pruneUnusedCache() {
 
 // ---- Finished upscales per tank ----------------------------------------------------------------------
 
+let soldCacheRecoverable = [];
+let soldCacheStale = false;
+
 async function scanTankCache() {
   const btn = $("btnScanTankCache");
   btn.disabled = true;
@@ -764,18 +771,111 @@ async function scanTankCache() {
     const note = (data.warnings || []).length ? " Some files couldn't be checked, so they are kept." : "";
     $("tankCacheSummary").textContent = rows.length
       ? `${formatBytes(total)} belongs to one tank alone.${note}` : `No tanks yet.${note}`;
+
+    const sold = soldVehicleCacheSummary(rows, state.config?.tanks, state.accounts);
+    const soldSet = new Set(sold.soldKeys);
+    soldCacheRecoverable = sold.recoverable;
+    soldCacheStale = sold.stale;
+    const soldSummary = $("soldCacheSummary");
+    const clearSoldBtn = $("btnClearSoldCache");
+    if (soldSummary) {
+      if (sold.status === "unknown") {
+        soldSummary.textContent = "Sync your EU Garage to detect vehicles no longer in your garage.";
+        soldSummary.hidden = !rows.length;
+      } else if (sold.recoverable.length > 0) {
+        const staleWarn = sold.stale ? " Snapshot is older than 90 days; sync again before clearing." : "";
+        soldSummary.textContent = `${plural(sold.recoverable.length, "vehicle", "vehicles")} not in your active EU Garage hold ${formatBytes(sold.totalBytes)} of exclusive upscales. Shared files stay.${staleWarn}`;
+        soldSummary.hidden = false;
+      } else {
+        soldSummary.textContent = sold.stale
+          ? "Snapshot is older than 90 days; sync again to check not-in-garage storage."
+          : "No finished upscales belong only to vehicles outside your active EU Garage.";
+        soldSummary.hidden = !rows.length;
+      }
+    }
+    if (clearSoldBtn) {
+      clearSoldBtn.hidden = sold.recoverable.length === 0;
+      clearSoldBtn.disabled = Boolean(state.jobRunning) || sold.recoverable.length === 0;
+      clearSoldBtn.textContent = sold.recoverable.length
+        ? `Clear ${plural(sold.recoverable.length, "not-in-garage tank", "not-in-garage tanks")}…`
+        : "Clear not-in-garage…";
+    }
+
     $("tankCacheList").innerHTML = rows.map((r) => `
     <tr>
       <th scope="row">${escapeHtml(r.name)}</th>
-      <td class="check-value" title="${escapeHtml(plural(r.files, "file", "files") + (r.shared ? `, ${r.shared} shared and kept` : ""))}">${r.files ? escapeHtml(formatBytes(r.bytes)) : "None"}</td>
+      <td class="check-value" title="${escapeHtml(plural(r.files, "file", "files") + (r.shared ? `, ${r.shared} shared and kept` : ""))}">${soldSet.has(r.key) ? '<span class="tank-ownership-tag">Not in garage</span> ' : ""}${r.files ? escapeHtml(formatBytes(r.bytes)) : "None"}</td>
       <td class="check-action"><button type="button" class="btn btn-danger-ghost btn-xs" data-clear-tank="${escapeHtml(r.key)}"
         data-tank-name="${escapeHtml(r.name)}" data-tank-bytes="${r.bytes}" data-tank-files="${r.files}"${r.files && !state.jobRunning ? "" : " disabled"}>Delete…</button></td>
     </tr>`).join("");
     $("tankCacheTable").hidden = !rows.length;
   } catch (err) {
+    soldCacheRecoverable = [];
+    soldCacheStale = false;
+    if ($("soldCacheSummary")) {
+      $("soldCacheSummary").textContent = "";
+      $("soldCacheSummary").hidden = true;
+    }
+    if ($("btnClearSoldCache")) {
+      $("btnClearSoldCache").hidden = true;
+      $("btnClearSoldCache").disabled = true;
+    }
     $("tankCacheSummary").textContent = `Couldn't check: ${err.message}`;
   } finally {
     btn.disabled = false;
+  }
+}
+
+async function clearSoldTankCaches() {
+  if (state.jobRunning) {
+    toast("Wait for the running job to finish first.", "warn");
+    return;
+  }
+  const targets = soldCacheRecoverable.slice();
+  if (!targets.length) return;
+  const totalBytes = targets.reduce((sum, r) => sum + r.bytes, 0);
+  const staleWarn = soldCacheStale ? " Warning: your EU Garage snapshot is older than 90 days." : "";
+  if (!(await confirmDialog({
+    title: `Clear upscales for ${plural(targets.length, "vehicle", "vehicles")} not in garage?`,
+    text: `This deletes ${formatBytes(totalBytes)} of exclusive finished upscales for ${targets.map((r) => r.name).join(", ")}. `
+      + "Shared files, your config list, and installed game packages are not touched. If you add these vehicles back later, "
+      + `they must be upscaled again, which can take hours.${staleWarn}`,
+    action: "Clear", danger: true,
+  }))) return;
+  if (state.jobRunning) {
+    toast("Wait for the running job to finish first.", "warn");
+    return;
+  }
+  const btn = $("btnClearSoldCache");
+  const scanBtn = $("btnScanTankCache");
+  if (btn) btn.disabled = true;
+  if (scanBtn) scanBtn.disabled = true;
+  let clearedCount = 0;
+  let clearedFiles = 0;
+  let clearedBytes = 0;
+  let failedErr = "";
+  try {
+    for (const r of targets) {
+      const res = await apiFetch("/api/storage/tanks/clear", { method: "POST", body: JSON.stringify({ tank: r.key }) });
+      clearedCount += 1;
+      clearedFiles += Number(res.deleted_files || 0);
+      clearedBytes += Number(res.deleted_bytes || 0);
+      if ((res.errors || []).length) {
+        failedErr = `${plural(res.errors.length, "file", "files")} on ${r.name} couldn't be deleted.`;
+        break;
+      }
+    }
+    toast(failedErr
+      ? `Cleared ${clearedCount} of ${targets.length} tanks (${formatBytes(clearedBytes)}). ${failedErr}`
+      : `Cleared ${plural(clearedFiles, "finished upscale", "finished upscales")} (${formatBytes(clearedBytes)}) across ${plural(clearedCount, "vehicle", "vehicles")}.`,
+    failedErr ? "warn" : "ok");
+  } catch (err) {
+    toast(`Stopped after ${clearedCount} of ${targets.length} tanks: ${err.message}`, "err");
+  } finally {
+    if (scanBtn) scanBtn.disabled = false;
+    state.unusedCache = null;
+    await Promise.all([scanTankCache(), loadStorage()]);
+    updateMaintenanceButtons();
   }
 }
 
@@ -901,6 +1001,7 @@ export function bindSettings() {
   $("btnScanUnusedCache").addEventListener("click", scanUnusedCache);
   $("btnPruneUnusedCache").addEventListener("click", pruneUnusedCache);
   $("btnScanTankCache").addEventListener("click", scanTankCache);
+  $("btnClearSoldCache")?.addEventListener("click", clearSoldTankCaches);
   $("tankCacheList").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-clear-tank]");
     if (btn) clearTankCache(btn);

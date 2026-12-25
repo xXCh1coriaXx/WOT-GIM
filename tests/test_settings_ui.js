@@ -27,7 +27,7 @@ const source = bundle(files) + `
     nextSettingsSection, setupSummary, setupAllLabel, tabDotStates, settingsSectionDots, effectiveComputeMode, computeModeSummary,
     shortCardName, videoMemoryInfo, storageRows, storageFree, runSetupSteps, resolveDoneWaiters, trackFirstStart,
     cleanStaleVersions, pruneUnusedCache, moveStorage, loadStorage, bindSettings, setRadio, radioValue, SETTINGS_SECTIONS,
-    scanTankCache, clearTankCache, exportDiagnostics, tankCacheRows,
+    scanTankCache, clearTankCache, exportDiagnostics, tankCacheRows, soldVehicleCacheSummary,
     applyPreset, presetValue, renderTierBadges, renderShadowFeatureChips, GAME_PROGRAM_OPTIONS,
     renderAttachmentPackage: realRenderAttachmentPackage,
   };
@@ -374,6 +374,33 @@ test("per-tank upscales: biggest first, shown names, shared files kept", () => {
     { key: "b", name: "Tiger", files: 5, bytes: 500, shared: 0 },
     { key: "a", name: "server A", files: 2, bytes: 10, shared: 1 },
   ]);
+});
+
+test("soldVehicleCacheSummary detects not-in-garage exclusive caches and respects unknown/stale states", () => {
+  const { ui } = load();
+  const rows = [
+    { key: "owned", name: "Owned", files: 4, bytes: 400, shared: 1 },
+    { key: "sold", name: "Sold", files: 3, bytes: 300, shared: 0 },
+    { key: "sold_empty", name: "Empty", files: 0, bytes: 0, shared: 0 },
+  ];
+  const cfgTanks = [
+    { key: "owned", vehicle_dir: "G01_Owned" },
+    { key: "sold", vehicle_dir: "G02_Sold" },
+    { key: "sold_empty", vehicle_dir: "G03_Empty" },
+  ];
+  assert.equal(ui.soldVehicleCacheSummary(rows, cfgTanks, null).status, "unknown");
+  assert.equal(ui.soldVehicleCacheSummary(rows, cfgTanks, { ownership_state: "unknown" }).status, "unknown");
+  const ready = JSON.parse(JSON.stringify(ui.soldVehicleCacheSummary(rows, cfgTanks, {
+    ownership_state: "known",
+    snapshot_stale: true,
+    active_owned_dirs: ["g01_owned"],
+  })));
+  assert.equal(ready.status, "ready");
+  assert.equal(ready.stale, true);
+  assert.deepEqual(ready.soldKeys, ["sold", "sold_empty"]);
+  assert.deepEqual(ready.recoverable.map((r) => r.key), ["sold"]);
+  assert.equal(ready.totalBytes, 300);
+  assert.equal(ready.totalFiles, 3);
 });
 
 test("deleting one tank's upscales asks first, names the tank and size, and does nothing when declined", async () => {

@@ -998,10 +998,12 @@
                     <strong>Finished upscales per tank</strong>
                     <p class="muted">Deletes the finished upscales of one tank. Files another tank also uses stay. The tank needs them again at its next build, which can take hours.</p>
                     <p class="muted" id="tankCacheSummary" role="status">Check to see how much each tank uses.</p>
+                    <p class="muted" id="soldCacheSummary" role="status" hidden></p>
                     <table class="check-table storage-table" id="tankCacheTable" hidden><caption class="sr-only">Finished upscales per tank</caption><tbody id="tankCacheList"></tbody></table>
                   </div>
                   <div class="action-row">
                     <button type="button" class="btn btn-secondary btn-sm" id="btnScanTankCache">Check</button>
+                    <button type="button" class="btn btn-danger-ghost btn-sm" id="btnClearSoldCache" hidden disabled>Clear not-in-garage…</button>
                   </div>
                 </div>
               </section>

@@ -147,3 +147,28 @@ export function tankCacheRows(tanks, nameFor = () => "") {
     files: Number(t.files) || 0, bytes: Number(t.bytes) || 0, shared: Number(t.shared_files) || 0,
   })).sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name));
 }
+
+// Identify configured tanks with exclusive cache files that are absent from the active EU account snapshot.
+export function soldVehicleCacheSummary(rows, configTanks, accounts) {
+  const known = accounts?.ownership_state === "known" && Array.isArray(accounts?.active_owned_dirs);
+  if (!known) {
+    return { status: "unknown", stale: false, soldKeys: [], recoverable: [], totalBytes: 0, totalFiles: 0 };
+  }
+  const owned = new Set(accounts.active_owned_dirs.map((d) => String(d || "").trim().toLowerCase()).filter(Boolean));
+  const dirByKey = new Map((configTanks || []).map((t) => [t.key, String(t.vehicle_dir || "").trim().toLowerCase()]));
+  const soldKeys = [];
+  const recoverable = [];
+  let totalBytes = 0;
+  let totalFiles = 0;
+  for (const r of rows || []) {
+    const dir = dirByKey.get(r.key);
+    if (!dir || owned.has(dir)) continue;
+    soldKeys.push(r.key);
+    if (r.files > 0 && r.bytes > 0) {
+      recoverable.push(r);
+      totalBytes += r.bytes;
+      totalFiles += r.files;
+    }
+  }
+  return { status: "ready", stale: Boolean(accounts?.snapshot_stale || accounts?.stale), soldKeys, recoverable, totalBytes, totalFiles };
+}
