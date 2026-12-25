@@ -218,6 +218,11 @@ import { bindComparisonDialog } from "/static/comparison.js";
 
       bindPalette(boot.uiState?.palette);
       bindAudio(boot.uiState?.audio);
+      state.favoriteVehicles = new Set(
+        Array.isArray(boot.uiState?.favorite_vehicles)
+          ? boot.uiState.favorite_vehicles.map((v) => String(v || "").trim()).filter(Boolean)
+          : []
+      );
       await restoreSettingsSection(boot.uiState || {});
       // The startup tab is for launches; a reload goes back to the tab that was open.
       if (reloaded || !applyStartupTab()) restoreLastTab(boot.uiState);

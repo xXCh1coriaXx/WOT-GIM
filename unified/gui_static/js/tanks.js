@@ -162,6 +162,14 @@ export function camoLabels(items) {
   });
 }
 
+export const RECENT_PLAYED_DAYS = 30;
+
+export function isRecentlyPlayed(timestampMs, nowMs = Date.now(), days = RECENT_PLAYED_DAYS) {
+  const ts = Number(timestampMs);
+  if (!Number.isFinite(ts) || ts <= 0) return false;
+  return nowMs - ts <= days * 86400000;
+}
+
 // Verified equipped style names from /api/garage (legacy snapshots without catalog match stay unverified).
 export function equippedStyleSummary(garageVeh) {
   const styles = [];

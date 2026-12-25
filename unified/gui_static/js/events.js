@@ -8,7 +8,7 @@ import { TANK_EDITS, tankInfo } from "./tanks.js";
 import { hasUnsavedEdits, renderActivityQueue, updateApplyArea } from "./draft.js";
 import { bindCloseFlow } from "./close.js";
 import { bindShell, confirmDialog, setDrawerOpen, showPage } from "./shell.js";
-import { bindGarageFilters, renderGarageTiles, renderMyTanks } from "./dashboard.js";
+import { bindGarageFilters, renderGarageTiles, renderMyTanks, toggleFavoriteVehicle } from "./dashboard.js";
 import {
   addPickedTanks, addVehicleToConfig, pickTank, getVehicleState, loadActiveVehicleTextures, loadCatalog, openVehicleSizeLabels,
   invalidateVehicleTextures, renderActiveVehicleTextures, renderCamoCatalog, renderCatalogPage, renderCurrentAttachmentSelections,
@@ -218,6 +218,11 @@ import { openTextureComparison } from "../comparison.js";
       mutateDraftTank(dialog.dataset.key, t => TANK_EDITS.quality(t, choice.dataset.scale), { refreshTextures: true });
     });
     $("myTanksGrid").addEventListener("click", (e) => {
+      const favBtn = e.target.closest("[data-favorite]");
+      if (favBtn) {
+        toggleFavoriteVehicle(favBtn.dataset.favorite);
+        return;
+      }
       const gear = e.target.closest("[data-quality]");
       if (gear) {
         const tank = state.draft?.tanks?.find(t => t.key === gear.dataset.quality);
@@ -314,6 +319,10 @@ import { openTextureComparison } from "../comparison.js";
     };
     $("vehQuality").addEventListener("change", onVehicleScaleChange);
     $("vehAnmScale").addEventListener("change", onVehicleScaleChange);
+    $("vehFavoriteBtn")?.addEventListener("click", () => {
+      const tank = (state.draft?.tanks || state.config?.tanks)?.find((t) => t.key === state.activeVehicle);
+      if (tank) toggleFavoriteVehicle(tank.vehicle_dir);
+    });
     $("vehOptEnabled").addEventListener("change", (e) => {
       if (!state.activeVehicle) return;
       mutateDraftTank(state.activeVehicle, (t) => TANK_EDITS.enabled(t, e.target.checked));

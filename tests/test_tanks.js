@@ -175,3 +175,13 @@ test("equippedStyleSummary returns only verified style names and tracks unverifi
     },
   );
 });
+
+test("isRecentlyPlayed checks the 30-day window and rejects invalid timestamps", () => {
+  const now = Date.UTC(2026, 11, 25);
+  assert.equal(api.RECENT_PLAYED_DAYS, 30);
+  assert.equal(api.isRecentlyPlayed(now - 5 * 86400000, now), true);
+  assert.equal(api.isRecentlyPlayed(now - 30 * 86400000, now), true);
+  assert.equal(api.isRecentlyPlayed(now - 31 * 86400000, now), false);
+  assert.equal(api.isRecentlyPlayed(0, now), false);
+  assert.equal(api.isRecentlyPlayed(null, now), false);
+});

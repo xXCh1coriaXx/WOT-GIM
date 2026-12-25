@@ -135,6 +135,18 @@ export function groupByDay(replays, now) {
   return groups;
 }
 
+// Latest replay timestamp (ms) per lower-cased vehicle_dir, for Garage "Recently played" filtering/sorting.
+export function latestPlayedByVehicle(replays) {
+  const latest = new Map();
+  for (const r of replays || []) {
+    const dir = String(r?.vehicle_dir || "").trim().toLowerCase();
+    if (!dir) continue;
+    const ms = replayDate(r)?.getTime() ?? 0;
+    if (ms > 0 && ms > (latest.get(dir) || 0)) latest.set(dir, ms);
+  }
+  return latest;
+}
+
 // The tanks that occur in the replays, with counts, by name. Only these make the tank list.
 export function replayTankOptions(replays, facts) {
   const counts = new Map();

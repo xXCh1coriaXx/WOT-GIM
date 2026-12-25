@@ -7,7 +7,7 @@ import {
 } from "./tanks.js";
 import { canQueueTarget, targetBadgeState, updateApplyArea } from "./draft.js";
 import { pushHistoryState } from "./shell.js";
-import { gameArtUrl, renderMyTanks, tankStatusInfo } from "./dashboard.js";
+import { gameArtUrl, isFavoriteVehicle, renderMyTanks, tankStatusInfo } from "./dashboard.js";
 import { openTextureComparison } from "../comparison.js";
 
   export function getVehicleState(key) {
@@ -208,6 +208,14 @@ import { openTextureComparison } from "../comparison.js";
     anmSel.value = anmOverride == null ? "" : String(anmOverride);
 
     $("vehOptEnabled").checked = tank.enabled !== false;
+    const favBtn = $("vehFavoriteBtn");
+    if (favBtn) {
+      const fav = isFavoriteVehicle(tank.vehicle_dir);
+      favBtn.setAttribute("aria-pressed", String(fav));
+      favBtn.setAttribute("aria-label", fav ? `Remove ${info.name} from favorites` : `Add ${info.name} to favorites`);
+      const labelEl = favBtn.querySelector("span");
+      if (labelEl) labelEl.textContent = fav ? "Favorited" : "Favorite";
+    }
     $("vehOptChassis").checked = Boolean(tank.include_chassis);
     $("vehOptBadges").checked = Boolean(tank.mark_badges);
     renderVehicleCompare(vehState);

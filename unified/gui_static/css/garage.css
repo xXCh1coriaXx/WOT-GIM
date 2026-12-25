@@ -71,10 +71,15 @@
   display:flex; align-items:center; gap: 8px;
 }
 .vehicle-controls { background: var(--bg-surface); border-top: 1px solid var(--border); box-shadow: inset 0 1px 0 var(--metal-ridge-top); padding: 4px 12px; justify-content:space-between; }
+.vehicle-controls-actions { display:flex; align-items:center; gap: 6px; }
 .vehicle-controls label, .vehicle-controls button { cursor:pointer; font: 600 13px var(--font-sans); min-height:36px; }
 .vehicle-controls button { background:transparent; color:var(--text-muted); border:0; padding:0 2px; }
 .vehicle-controls button:hover { color:var(--accent-hover); }
 .vehicle-controls svg { width:18px; height:18px; stroke:currentColor; stroke-width:1.75; fill:none; }
+.btn-star svg { width:16px; height:16px; stroke:currentColor; stroke-width:1.75; fill:none; }
+.btn-star[aria-pressed="true"] { color:var(--gold); }
+.btn-star[aria-pressed="true"] svg { fill:var(--gold); stroke:var(--gold); }
+#garageRecentWrap:has(input:disabled) { color:var(--text-dim); cursor:not-allowed; }
 .quality-choices { flex-wrap:wrap; margin-block:12px; }
 .quality-choices [aria-pressed=true] { border-color:var(--accent); color:var(--accent); background:var(--accent-soft); }
 .compact .vehicle-card { flex-direction:row; align-items:stretch; }

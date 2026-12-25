@@ -1282,6 +1282,16 @@ fn handle_get(
                 }
                 reply.insert("audio".into(), Value::Object(filtered));
             }
+            if let Some(favs) = st.get("favorite_vehicles").and_then(Value::as_array) {
+                let clean: Vec<Value> = favs
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|s| !s.is_empty() && s.len() <= 96)
+                    .take(500)
+                    .map(|s| Value::String(s.to_string()))
+                    .collect();
+                reply.insert("favorite_vehicles".into(), Value::Array(clean));
+            }
             if let Some(sec) = st
                 .get("settings_section")
                 .and_then(|v| v.as_str())
@@ -2350,7 +2360,8 @@ fn handle_mutating(
                 return send_json(stream, 400, &json!({"error": "Invalid ui-state data"}), false, close);
             };
             if !obj.contains_key("tab") && !obj.contains_key("dirty") && !obj.contains_key("settings_section") && !obj.contains_key("palette")
-                && !obj.contains_key("interface_mode") && !obj.contains_key("welcome_done") && !obj.contains_key("audio") {
+                && !obj.contains_key("interface_mode") && !obj.contains_key("welcome_done") && !obj.contains_key("audio")
+                && !obj.contains_key("favorite_vehicles") {
                 return send_json(stream, 400, &json!({"error": "Invalid ui-state data"}), false, close);
             }
             let mut changes = Map::new();
@@ -2403,6 +2414,32 @@ fn handle_mutating(
                     }
                 }
                 changes.insert("audio".into(), Value::Object(norm));
+            }
+            if let Some(favs) = obj.get("favorite_vehicles") {
+                let Some(arr) = favs.as_array() else {
+                    return send_json(stream, 400, &json!({"error": "Invalid favorite_vehicles"}), false, close);
+                };
+                if arr.len() > 500 {
+                    return send_json(stream, 400, &json!({"error": "Too many favorite vehicles (max 500)"}), false, close);
+                }
+                let mut seen = std::collections::HashSet::new();
+                let mut clean: Vec<Value> = Vec::with_capacity(arr.len());
+                for item in arr {
+                    let Some(raw) = item.as_str() else {
+                        return send_json(stream, 400, &json!({"error": "Invalid favorite vehicle entry"}), false, close);
+                    };
+                    let trimmed = raw.trim();
+                    if trimmed.is_empty()
+                        || trimmed.len() > 96
+                        || !trimmed.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '-'))
+                    {
+                        return send_json(stream, 400, &json!({"error": "Invalid favorite vehicle entry"}), false, close);
+                    }
+                    if seen.insert(trimmed.to_ascii_lowercase()) {
+                        clean.push(Value::String(trimmed.to_string()));
+                    }
+                }
+                changes.insert("favorite_vehicles".into(), Value::Array(clean));
             }
             if let Some(sec) = obj.get("settings_section") {
                 let Some(ss) = sec.as_str().filter(|s| valid_ui_tab(s)) else {

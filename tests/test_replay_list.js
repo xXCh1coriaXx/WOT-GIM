@@ -116,6 +116,19 @@ test("the row's spoken name has tank, map, result and time", () => {
   assert.match(api.replayRowLabel(replay({}), facts), /^E 50 Ausf\. M, Ruinberg, /);
 });
 
+test("latestPlayedByVehicle returns the newest replay timestamp per lower-cased vehicle_dir", () => {
+  const list = [
+    replay({ vehicle_dir: "G73_E50_Ausf_M", date_time: "01.12.2026 10:00:00" }),
+    replay({ vehicle_dir: "g73_e50_ausf_m", date_time: "20.12.2026 18:30:00" }),
+    replay({ vehicle_dir: "F147_AMX29_Belier", date_time: "", mtime: 1700000000 }),
+    replay({ vehicle_dir: "", date_time: "22.12.2026 12:00:00" }),
+  ];
+  const map = api.latestPlayedByVehicle(list);
+  assert.equal(map.size, 2);
+  assert.equal(map.get("g73_e50_ausf_m"), new Date(2026, 11, 20, 18, 30, 0).getTime());
+  assert.equal(map.get("f147_amx29_belier"), 1700000000 * 1000);
+});
+
 test("replay modes: F10 capture, the FSR test and the mods choice", () => {
   const view = (opts) => plain(api.replayModeView(opts));
   const ready = { installed: true, available: true, reason: "" };

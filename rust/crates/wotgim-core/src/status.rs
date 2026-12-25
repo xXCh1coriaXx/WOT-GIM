@@ -1987,6 +1987,16 @@ pub fn bootstrap_payload_result(
     if let Some(audio) = gui_state.get("audio").filter(|v| v.is_object()) {
         ui_state.insert("audio".into(), audio.clone());
     }
+    if let Some(favs) = gui_state.get("favorite_vehicles").and_then(Value::as_array) {
+        let clean: Vec<Value> = favs
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|s| !s.is_empty() && s.len() <= 96)
+            .take(500)
+            .map(|s| Value::String(s.to_string()))
+            .collect();
+        ui_state.insert("favorite_vehicles".into(), Value::Array(clean));
+    }
     if let Some(sec) = gui_state
         .get("settings_section")
         .and_then(|v| v.as_str())

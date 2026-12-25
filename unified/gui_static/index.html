@@ -180,7 +180,10 @@
               <option value="tier">Highest tier</option>
               <option value="name">Name</option>
               <option value="size">Largest package</option>
+              <option value="recent">Recently played</option>
             </select>
+            <label class="choice-inline"><input type="checkbox" id="garageFavorites"> Favorites</label>
+            <label class="choice-inline" id="garageRecentWrap"><input type="checkbox" id="garageRecent"> Recently played</label>
             <label class="choice-inline"><input type="checkbox" id="garagePending"> Needs update</label>
             <button type="button" class="btn btn-secondary btn-sm" id="garageList" aria-controls="myTanksGrid" aria-pressed="false">List view</button>
           </div>
@@ -594,6 +597,10 @@
               </div>
               <div class="tank-head-side">
                 <span class="pill-badge pill-neutral" id="vehHeaderBadge" role="status">Checking…</span>
+                <button type="button" class="btn btn-secondary btn-sm btn-star" id="vehFavoriteBtn" aria-pressed="false" aria-label="Add to favorites">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4 6.1 20.5l1.2-6.5L2.5 9.4l6.6-.9Z"/></svg>
+                  <span>Favorite</span>
+                </button>
                 <label class="toggle-row"><input type="checkbox" role="switch" id="vehOptEnabled"> Use in game</label>
               </div>
             </article>
