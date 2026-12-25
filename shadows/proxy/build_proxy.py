@@ -183,14 +183,18 @@ def verify_proxy_pe(proxy_dll: Path) -> None:
 
 
 def run_cmd(cmd: list[str], *, env: dict[str, str] | None = None, cwd: Path | None = None) -> None:
-    result = subprocess.run(
-        cmd,
-        env=env,
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
+    for _ in range(3):
+        result = subprocess.run(
+            cmd,
+            env=env,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        # Zig on Windows sometimes fails to open its own files while it checks its cache; the next try works.
+        if "file_open Unexpected" not in result.stderr:
+            break
     if result.returncode != 0:
         details = (result.stdout + result.stderr).strip()
         suffix = f"\n{details}" if details else ""
