@@ -676,4 +676,48 @@ test("apply summary names exact pending graphics options, combined native+CPU ch
   });
   assert.equal(diagSaveOnly.kind, "save-only");
   assert.equal(diagSaveOnly.text, "Diagnostic logs. Nothing to change in the game.");
+
+  // Unknown/missing-exe pending details are ignored (not misclassified as enabling or reverting)
+  const unverifiedPending = run({
+    status: {
+      ...okStatus(),
+      shadow_features: {
+        fast_taa: { state: "pending", detail: "WorldOfTanks.exe wasn't found" },
+        own_tank_sss: { state: "pending", detail: "Couldn't check the game" },
+      },
+    },
+    plan: { ...emptyPlan(), native_apply: true },
+    shadows: null,
+  });
+  assert.equal(unverifiedPending.text, "Applies game program changes.");
+
+  const draftOverUnverified = run({
+    status: {
+      ...okStatus(),
+      native_shadow: { ...nsBase, proxy_matches: false },
+      shadow_features: {
+        fast_taa: { state: "pending", detail: "Couldn't check the game" },
+      },
+    },
+    plan: { ...emptyPlan(), native_apply: true },
+    diff: { hasChanges: true, items: ["Graphics options"], payload: { patch: { shadows: { fast_taa: false } } } },
+    shadows: { universal_atlas: true, fast_taa: false },
+  });
+  assert.equal(draftOverUnverified.text, "Turns off TAA V8. Saves your settings too.");
+
+  // 3+ native options plus CPU optimizer keeps "CPU optimizer" visible in unit label
+  const manyPlusCpu = applyUnits(
+    { ...emptyPlan(), native_apply: true },
+    names,
+    {
+      status: { ...okStatus(), native_shadow: { ...nsBase, proxy_matches: false, cpu_opt_matches: false } },
+      diff: {
+        hasChanges: true,
+        items: ["Graphics options"],
+        payload: { patch: { shadows: { fast_taa: true, own_tank_sss: true, foliage_cull: true, cpu_opt: true } } },
+      },
+      shadows: { universal_atlas: true, fast_taa: true, own_tank_sss: true, foliage_cull: true, cpu_opt: true },
+    },
+  );
+  assert.equal(manyPlusCpu[0].label, "Crisp own-tank shadows, TAA V8, CPU optimizer and 1 more");
 });

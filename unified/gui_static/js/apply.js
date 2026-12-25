@@ -21,6 +21,9 @@ export function joinNames(names, max = 3) {
 const SHADOW_NATIVE_KEYS = ["exe_shadow_patch", "extend_shadow_detail", "universal_atlas"];
 const SHADOW_NATIVE_EDIT_KEYS = DEFAULT_GRAPHICS_SCHEMA.options.filter((o) => o.group === "native_shadow").map((o) => o.key);
 
+const KNOWN_ENABLE_PENDING = "Apply to game to use this";
+const KNOWN_REMOVE_PENDING = "Goes away at the next apply";
+
 function formatOptionValue(opt, value) {
   const num = shadowInt(opt, value);
   return opt.key === "atlas_scale" ? `${num}×` : `${num}`;
@@ -38,25 +41,31 @@ function pendingOptionLabels(status, diff, shadows, schema = DEFAULT_GRAPHICS_SC
     if (group && opt.group !== group) continue;
     const hasDraft = Object.hasOwn(shadowPatch, opt.key);
     const feat = features[opt.key];
-    const isSavedPending = feat?.state === "pending";
-    if (!hasDraft && !isSavedPending) continue;
+    const isActionablePending = feat?.state === "pending"
+      && (feat.detail === KNOWN_ENABLE_PENDING || feat.detail === KNOWN_REMOVE_PENDING);
+    if (!hasDraft && !isActionablePending) continue;
 
     if (opt.type === "int") {
       if (hasDraft) updating.push(`${opt.label} ${formatOptionValue(opt, shadows?.[opt.key])}`);
       continue;
     }
 
-    // Toggling a saved-pending option in draft reverts it toward what is already installed.
-    if (hasDraft && isSavedPending) continue;
+    // Toggling an actionable saved-pending option in draft reverts it toward what is already installed.
+    if (hasDraft && isActionablePending) continue;
 
     const want = shadows
       ? Boolean(shadows[opt.key])
-      : feat?.detail !== "Goes away at the next apply";
+      : feat?.detail === KNOWN_ENABLE_PENDING;
     if (want) enabling.push(opt.label);
     else disabling.push(opt.label);
   }
 
   return { enabling, disabling, updating, all: [...enabling, ...updating, ...disabling] };
+}
+
+function joinWithCpu(shadowNames) {
+  if (shadowNames.length < 3) return joinNames([...shadowNames, "CPU optimizer"], 3);
+  return `${shadowNames.slice(0, 2).join(", ")}, CPU optimizer and ${shadowNames.length - 2} more`;
 }
 
 function expandDiffItems(diff, shadows, schema = DEFAULT_GRAPHICS_SCHEMA) {
@@ -116,7 +125,7 @@ export function describeNativeChange(status, diff, shadows, schema = DEFAULT_GRA
     if (cpuOpts.all.length) {
       const cpuPart = cpuOpts.disabling.length && !cpuOpts.enabling.length ? "turns off CPU optimizer" : "updates CPU optimizer";
       return {
-        label: joinNames([...shadowOpts.all, "CPU optimizer"], 3),
+        label: joinWithCpu(shadowOpts.all),
         action: "apply",
         verb: `${shadowDesc.verb} and ${cpuPart}`,
         detail: `${shadowDesc.detail} and ${capFirst(cpuPart)}`,
@@ -179,7 +188,7 @@ export function describeNativeChange(status, diff, shadows, schema = DEFAULT_GRA
         ? "Remove CPU optimizer"
         : cpuInstalling ? "Install CPU optimizer" : "Update CPU optimizer";
       return {
-        label: joinNames([...shadowOpts.all, "CPU optimizer"], 3),
+        label: joinWithCpu(shadowOpts.all),
         action: "apply",
         verb: `${specific.verb} and ${cpuVerb}`,
         detail: `${specific.detail} and ${cpuDetail}`,
