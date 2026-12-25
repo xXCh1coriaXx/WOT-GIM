@@ -12,6 +12,7 @@ import time
 import unittest
 import zipfile
 from contextlib import closing
+from pathlib import Path
 from unittest import mock
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -333,6 +334,72 @@ class CacheReportTests(unittest.TestCase):
             self.assertTrue(os.path.isfile(live_file))
             self.assertTrue(os.path.isdir(keep_sub))
             self.assertTrue(os.path.isfile(outside_file))
+
+
+class StorageMigrationRaceTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.old = self._paths(os.path.join(tmp.name, "old"))
+        self.new = self._paths(os.path.join(tmp.name, "new"))
+        self.src = Path(self.old["out_dir"], "tank.wotmod")
+        self.dst = Path(self.new["out_dir"], "tank.wotmod")
+        self.src.parent.mkdir(parents=True)
+        self.dst.parent.mkdir(parents=True)
+        self.src.write_bytes(b"original")
+
+    def test_cleanup_rechecks_copied_and_skipped_files(self):
+        for skipped in (False, True):
+            for path, data in ((self.src, b"replacement"), (self.src, b"modified"), (self.dst, b"modified")):
+                with self.subTest(skipped=skipped, path=path, data=data):
+                    self.src.parent.mkdir(exist_ok=True)
+                    self.src.write_bytes(b"original")
+                    self.dst.unlink(missing_ok=True)
+                    if skipped:
+                        self.dst.write_bytes(b"original")
+                    plan = storage.migrate_storage_folders(self.old, self.new)
+                    path.write_bytes(data)
+                    result = storage.finalize_storage_migration_cleanup(plan["copied_sources"])
+                    self.assertTrue(result["errors"])
+                    self.assertEqual(result["removed_count"], 0)
+                    self.assertEqual(self.src.read_bytes(), data if path == self.src else b"original")
+
+    def test_concurrent_destination_creation_preserves_both_files(self):
+        def intervene(event):
+            if not self.dst.exists():
+                self.dst.write_bytes(b"external")
+
+        with self.assertRaises(FileExistsError):
+            storage.migrate_storage_folders(self.old, self.new, progress_cb=intervene)
+        self.assertEqual(self.dst.read_bytes(), b"external")
+        self.assertEqual(self.src.read_bytes(), b"original")
+        self.assertFalse(list(self.dst.parent.glob(".mig_*")))
+
+    def test_swapping_roots_cannot_delete_both_identical_files(self):
+        cache = Path(self.old["cache_dir"], self.src.name)
+        cache.parent.mkdir()
+        cache.write_bytes(self.src.read_bytes())
+        swapped = dict(cache_dir=self.old["out_dir"], out_dir=self.old["cache_dir"])
+        with self.assertRaisesRegex(ValueError, "overlap"):
+            storage.migrate_storage_folders(self.old, swapped)
+
+    def test_change_during_verification_preserves_source(self):
+        plan = storage.migrate_storage_folders(self.old, self.new)
+        digest = storage._file_sha256
+
+        def intervene(path):
+            value = digest(path)
+            if Path(path) == self.src:
+                self.src.write_bytes(b"new content")
+            return value
+
+        with mock.patch.object(storage, "_file_sha256", side_effect=intervene):
+            result = storage.finalize_storage_migration_cleanup(plan["copied_sources"])
+        self.assertTrue(result["errors"])
+        self.assertEqual(self.src.read_bytes(), b"new content")
+
+    def _paths(self, root):
+        return dict(cache_dir=os.path.join(root, "cache"), out_dir=os.path.join(root, "out"))
 
 
 class StorageMigrationTests(unittest.TestCase):
