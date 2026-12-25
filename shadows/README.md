@@ -72,4 +72,3 @@ The file is `<game>\win64\wot_cpu_opt.ini`, next to `version.dll`. The app write
 | `PythonGcOpt`, `PythonEnterOpt` | `1` | Less Python work in battle and when a tank appears |
 | `MarkerIdleOpt`, `MarkerHealthOpt` | `1` | Skips marker redraws that change nothing |
 | `UiPaceOpt` | `1` | Lets HUD animations wait in heavy frames |
-| `RenderSyncOpt` | `0` | Leave off: it made the slowest frames worse |

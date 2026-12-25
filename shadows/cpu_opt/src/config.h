@@ -29,9 +29,6 @@ struct CpuOptConfig {
     bool markerIdleOpt = false;
     bool markerHealthOpt = false;
 
-    // Track E: Render Sync & Proxy
-    bool renderSyncOpt = false;
-
     // Track F: UI Frame-Budget Pacing
     bool uiPaceOpt = false;
 };

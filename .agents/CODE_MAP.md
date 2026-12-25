@@ -1,21 +1,21 @@
 # CODE_MAP
 
 ## unified/
-core/config.py: normalize_shadows:27,effective_compute_mode:42,+1
+core/config.py: effective_compute_mode:24,ensure_unified_config:30
 core/deployer.py: record_applied_client:86,ClientDeploymentTarget:104,+5
 core/errors.py: ErrorCode:8,GimError:24,+7
-core/migrations.py: migrate_config_dict:119,backup_config_file:177,+1
+core/migrations.py: normalize_shadows:29,migrate_config_dict:119,+2
 core/planner.py: particle_override_conflicts:81,core_archive_matches:142,+13
 core/publish.py: Package:43,meta_owner:49,+12
 core/recipe.py: client_matches_manifest:59,effective_core_shadows:70,+1
-core/schema.py: shadow_int:55,repair_shadows:68,+1
+core/schema.py: shadow_int:50,repair_shadows:63,+1
 core/storage.py: migrate_storage_folders:71,finalize_storage_migration_cleanup:224
 core_recipe.py: texture_rules:33,engine_settings:72,+1
 diagnostics.py: sanitizer:27,sanitize_config:51,+1
 game_data_cache.py: installed_override:17,is_stale:57,+3
 garage_sync/attachments.py: clear_attachment_discovery_cache:389,resolve_attachment_assets:402
 garage_sync/mod_wotgim_garage.py: init:261,fini:274
-garage_sync/mod_wotgim_own_tank.py: shm_mapping_name:69,merge_bounds:97,+6
+garage_sync/mod_wotgim_own_tank.py: shm_mapping_name:68,merge_bounds:96,+6
 garage_sync/py27_pyc.py: check_py27_source_syntax:18,build_py27_exec_pyc:85
 garage_sync/reader.py: parse_account_identity:34,load_garage_snapshot_status:105,+3
 inspector/capture_api.py: capture_folder:21,picture:65,+2
@@ -45,7 +45,7 @@ types.py: ShadowsConfig:6,Config:30,+2
 unified_core.py: main:109
 uninstall_restore.py: read_applied_clients:11,drop_undo_files:22,+1
 verify_unified.py: get_git_info:94,get_unified_status:631,+2
-worker.py: build_parser:1071,main:1163
+worker.py: build_parser:1063,main:1149
 
 ## textures/scripts/
 app_paths.py: is_installed:46,resolve_data_root:51,+8
@@ -59,10 +59,9 @@ dml_upscaler.py: is_available:71,best_adapter:81,+12
 fast_upscaler.py: upscale_rgb_fast:8,upscale_dxt5nm_fast:37
 frametime_report.py: Capture:63,nearest_rank:172,+11
 hw_compute.py: get_kernel32:29,detect_cpu_topology:80,+6
-mip_splice_experiment.py: level_dims:30,native_level:34,+28
 packed_xml.py: PackedNode:12,parse_packed_xml:77,+1
 setup_models.py: load_legacy_pth_state_dict:110,download_bytes:157,+5
-streaming_variant.py: make_variant:25,inspect_variant:87,+1
+streaming_variant.py: make_variant:27,inspect_variant:89,+2
 tank_packer.py: texture_model:85,tank_cache_path:105,+6
 upscale_runner.py: effective_texture_compute_mode:6
 verify_mod.py: clear_sha256_cache:246,flush_sha256_cache:261,+10
@@ -79,14 +78,14 @@ effect.py: extract_stages:87,replace_stages:92
 exe_patches.py: split_lambdas:79,BinaryInspection:164,+3
 foam_textures.py: sharpen_foam:38,make_foam_textures:67
 particle_kernel.py: particle_specs:27,patch_dxbc:73
-patch_water_effects.py: count_water_delta_selectors:105,patch_trackslip_bytes:179,+5
-patch_xml_optimizations.py: has_4k_texture_mods:158,inspect_engine_config:236,+9
+patch_water_effects.py: count_water_delta_selectors:105,patch_trackslip_bytes:145,+5
+patch_xml_optimizations.py: has_4k_texture_mods:154,inspect_engine_config:233,+8
 profile_apply.py: shader_resources:77,shader_variant:83,+11
 profile_transaction.py: profile_lock:18,read_file:34,+1
-proxy_config.py: ProxySettings:49,load_ini:83,+1
+proxy_config.py: ProxySettings:49,load_ini:82,+1
 resource_probe.py: compile_resource_probe:43
 shadow_kernel.py: FilterRegisters:41,StockLayout:62,+3
-trace_analyze.py: fnv1a64:29,dxbc_blobs:36,+9
+trace_analyze.py: fnv1a64:7,dxbc_blobs:14
 validate_shader.py: check_bindings:31,shader_validator:37
 
 ## frame_inspector/
@@ -123,7 +122,7 @@ js/vehicles.js: -
 js/workspaces.js: showFeature:19,bindFeatures:54,+2
 
 ## rust/crates/
-wotgim-core/src/accounts.rs: unix_now:36,accounts_state_path:43,+30
+wotgim-core/src/accounts.rs: unix_now:36,accounts_state_path:43,+29
 wotgim-core/src/config.rs: config_io_lock:43,fixed_models_json:47,+30
 wotgim-core/src/cpu_topology.rs: CpuTopology:3,hybrid:10,+2
 wotgim-core/src/dds.rs: DdsHeader:15,encoding_name:28,+19
@@ -140,5 +139,5 @@ wotgim-core/src/status.rs: sha256_file_cached:91,flush_sha256_cache:123,+23
 wotgim-core/src/win32.rs: DxgiAdapterInfo:7,ProcessMemoryInfo:18,+31
 wotgim-core/src/worker.rs: JobRecord:22,to_json:33,+18
 wotgim-host/build.rs: main:170
-wotgim-host/src/http_server.rs: HostCallbacks:75,HeadlessCallbacks:88,+8
+wotgim-host/src/http_server.rs: HostCallbacks:74,HeadlessCallbacks:87,+8
 wotgim-host/src/main.rs: main:470

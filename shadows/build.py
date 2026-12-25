@@ -120,7 +120,6 @@ EFFECT_SPECS: tuple[EffectSpec, ...] = (
 
 # Opt-in: only an explicit member list selects them, so default and standalone builds are unchanged.
 PARTICLE_SPECS = particle_specs(EffectSpec)
-PARTICLE_RESOURCES = frozenset(f"res/{spec.path}" for spec in PARTICLE_SPECS)
 
 
 SCENERY_SHADOW_SPECS = tuple(
@@ -257,15 +256,6 @@ def _build_spec_members(specs: Collection[EffectSpec], inputs: Collection[bytes]
         f"res/{spec.path}": build_effect(spec, stock_fxo)
         for spec, stock_fxo in zip(specs, inputs, strict=True)
     }
-
-
-def _build_members(client: Path, specs: Collection[EffectSpec]) -> dict[str, bytes]:
-    with ZipFile(client / "res/packages/shaders.pkg") as stock:
-        inputs = [stock.read(spec.path) for spec in specs]
-    for spec, stock_fxo in zip(specs, inputs, strict=True):
-        if sha256(stock_fxo).hexdigest() != spec.sha256:
-            raise ValueError(f"Stock shader has an unexpected SHA-256 in {spec.path}")
-    return _build_spec_members(specs, inputs)
 
 
 def make_mod(client: Path, *, probe: bool = False, reuse_verified: bool = False,

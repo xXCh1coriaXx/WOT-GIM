@@ -23,6 +23,7 @@
   - Setup refuses a colour model download that does not match the expected file.
 - **Shadows and reflections:**
   - **Crisp own-tank shadows** no longer blink for single frames while your tank moves. In one replay they dropped out about 100 times in 40 seconds; after the fix, not once in over three minutes.
+  - The mod no longer touches a graphics device the game has already closed, which could crash the game when it reset or quit.
   - If the graphics card has no room for the enlarged shadow maps, the game's own size is used instead of passing the error on to the game.
   - Reflections near the bottom edge of the screen no longer miss objects at resolutions such as 2560×1440.
 - **Interface fixes:**
@@ -31,7 +32,7 @@
   - A failed job stays named in the footer, and defeats in the battle list are easier to read.
   - Notifications make a sound without a sound file, and Settings says where to put your own background music.
   - The Development task list keeps its scroll position.
-- **CPU optimizer:** removed the custom memory allocator, which was already switched off, and `AutoExitBattleSec`, which did nothing. Installed copies show as out of date until the next Apply.
+- **CPU optimizer:** removed the custom memory allocator and the `RenderSyncOpt` experiment, which were already switched off, and `AutoExitBattleSec`, which did nothing. Installed copies show as out of date until the next Apply.
 - **Extended scenery detail** (not yet compared by eye in a battle) costs less processor time: the shadow index it enlarges is filled with a faster loop, with identical shadows. In two replays each way on one PC, a frame took 5.05 ms instead of 5.32 ms to prepare (4.42 ms with the option off).
 - **Development:** the spike profiler (`Profile=1`) also samples the TBB worker threads, and `ProfileFromFrame` lets it record the start of a battle.
 - **Shader fixes and speed** (not yet tried in game; measured on one saved frame at 2560×1440):

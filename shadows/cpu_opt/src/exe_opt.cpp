@@ -7,20 +7,13 @@
 #include "os_sched.h"
 #include "ui_pacer.h"
 
-#include <intrin.h>
 #include <stdint.h>
 #include <string.h>
 
 namespace {
 
-static DWORD g_mainTid = 0;
-static LARGE_INTEGER g_qpcFreq = {};
-static uint64_t g_spinBudgetTicks = 0;
-
-using PFN_WaitForSingleObject = DWORD(WINAPI*)(HANDLE, DWORD);
 using PFN_RenderSystemDeviceAccess = void* (__fastcall*)(void* self, int arg2);
 
-static PFN_WaitForSingleObject g_origWFSO = &WaitForSingleObject;
 static PFN_RenderSystemDeviceAccess g_origRenderSystemDeviceAccess = nullptr;
 
 using PFN_ScaleformUpdate = void(__fastcall*)(void* self, float dt);
@@ -151,46 +144,14 @@ static void __fastcall Hook_ScaleformUpdate(void* self, float dt) {
     g_origScaleformUpdate(self, slot->deferral.TakeDt(dt));
 }
 
-static DWORD WINAPI Hook_WaitForSingleObject(HANDLE hHandle, DWORD dwMilliseconds) {
-    if (dwMilliseconds == INFINITE && GetCurrentThreadId() == g_mainTid && hHandle != nullptr) {
-        for (int i = 0; i < 6; ++i) {
-            DWORD r = g_origWFSO(hHandle, 0);
-            if (r != WAIT_TIMEOUT) return r;
-            _mm_pause();
-            _mm_pause();
-            _mm_pause();
-            _mm_pause();
-        }
-    }
-    return g_origWFSO(hHandle, dwMilliseconds);
-}
-
-static volatile LONG g_enableRenderPreSpin = 0;
 static volatile LONG g_enableCondvarRecord = 0;
 static volatile LONG g_fn2a24880Hooked = 0;
 
-// Shared fn_2a24880 (RenderSystemDeviceAccess) detour so both RenderSyncOpt
-// (35us lock-free pre-spin) and UiPaceOpt (render condvar capture for boost)
-// can run simultaneously without colliding on the same prologue.
+// fn_2a24880 (RenderSystemDeviceAccess) detour: UiPaceOpt takes the render condvar from it for the boost.
 static void* __fastcall Hook_RenderSystemDeviceAccess(void* self, int arg2) {
     if (g_enableCondvarRecord && g_renderCondvar == nullptr && self != nullptr) {
         void* cnd = static_cast<uint8_t*>(self) + 0xf0;
         InterlockedCompareExchangePointer(&g_renderCondvar, cnd, nullptr);
-    }
-    if (g_enableRenderPreSpin && self && g_spinBudgetTicks > 0) {
-        auto* devPtr = *reinterpret_cast<void* const*>(static_cast<const uint8_t*>(self) + 0x8);
-        if (devPtr) {
-            auto* pending = reinterpret_cast<volatile uint64_t*>(static_cast<uint8_t*>(self) + 0x98);
-            if (*pending != 0) {
-                LARGE_INTEGER t0, t1;
-                QueryPerformanceCounter(&t0);
-                do {
-                    _mm_pause();
-                    if (*pending == 0) break;
-                    QueryPerformanceCounter(&t1);
-                } while (static_cast<uint64_t>(t1.QuadPart - t0.QuadPart) < g_spinBudgetTicks);
-            }
-        }
     }
     return g_origRenderSystemDeviceAccess(self, arg2);
 }
@@ -221,34 +182,6 @@ static bool EnsureFn2a24880Detoured(uintptr_t imgBase) {
 }
 
 } // namespace
-
-void InitExeOptimizer(DWORD mainThreadId) {
-    g_mainTid = mainThreadId;
-    QueryPerformanceFrequency(&g_qpcFreq);
-    g_spinBudgetTicks = static_cast<uint64_t>(g_qpcFreq.QuadPart) * 35ULL / 1000000ULL;
-
-    uintptr_t imgBase = 0;
-    if (!IsExpectedWotExe(&imgBase)) {
-        OptLog(1, "ExeOptimizer skipped: EXE signature mismatch");
-        return;
-    }
-
-    HMODULE hExe = GetModuleHandleW(nullptr);
-    void* orig = nullptr;
-    if (HookModuleIAT(hExe, "KERNEL32.dll", "WaitForSingleObject",
-                      reinterpret_cast<void*>(&Hook_WaitForSingleObject), &orig)) {
-        if (orig) g_origWFSO = reinterpret_cast<PFN_WaitForSingleObject>(orig);
-        OptLog(1, "Hooked WorldOfTanks.exe!WaitForSingleObject (hybrid micro-spin on Main Thread)");
-    }
-
-    InterlockedExchange(&g_enableRenderPreSpin, 1);
-    if (EnsureFn2a24880Detoured(imgBase)) {
-        OptLog(1, "Detoured fn_2a24880 (RenderSystemDeviceAccess 35us lock-free pre-spin)");
-    }
-}
-
-void ShutdownExeOptimizer() {
-}
 
 static void TryBoostFromCnd(void* cnd) {
     void* target = g_renderCondvar;

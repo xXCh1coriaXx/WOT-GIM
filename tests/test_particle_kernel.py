@@ -67,7 +67,6 @@ CLIENT = PACKAGE.parents[2]
 class ManagedParticleBuildTests(unittest.TestCase):
     def test_particles_are_selected_only_by_an_explicit_member_list(self):
         self.assertFalse({spec.path for spec in build.PARTICLE_SPECS} & {spec.path for spec in build.EFFECT_SPECS})
-        self.assertEqual(build.PARTICLE_RESOURCES, {f"res/{spec.path}" for spec in SPECS})
         self.assertIn("particle_kernel.py", build.SHADOW_RECIPE_SOURCES)
 
     @unittest.skipUnless(PACKAGE.is_file() and (CLIENT / "version.xml").is_file(), "World of Tanks not found")

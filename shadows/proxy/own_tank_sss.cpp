@@ -28,14 +28,6 @@ struct SssCbData {
 };
 static_assert(sizeof(SssCbData) == 224, "SssCbData must be 224 bytes");
 
-template <typename T>
-void SafeRelease(T*& p) {
-    if (p) {
-        p->Release();
-        p = nullptr;
-    }
-}
-
 bool IsBgraFormat(DXGI_FORMAT fmt) {
     return fmt == DXGI_FORMAT_B8G8R8A8_UNORM || fmt == DXGI_FORMAT_B8G8R8A8_TYPELESS;
 }

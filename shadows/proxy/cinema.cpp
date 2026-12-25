@@ -35,14 +35,6 @@ double Seconds() {
     return static_cast<double>(now.QuadPart) / static_cast<double>(frequency.QuadPart);
 }
 
-template <typename T>
-void SafeRelease(T*& p) {
-    if (p) {
-        p->Release();
-        p = nullptr;
-    }
-}
-
 float Clamp(float v, float lo, float hi) {
     return v != v ? lo : (v < lo ? lo : (v > hi ? hi : v));  // NaN counts as the lowest
 }

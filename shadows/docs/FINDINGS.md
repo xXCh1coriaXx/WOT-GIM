@@ -42,7 +42,7 @@
 
 ## Traps & Verification
 
-- Rerun `trace_analyze.py index` per client. `0x2AC479F` writes 0, skips target query. Grading #10 `a08e2541a2268f79`.
+- `0x2AC479F` writes 0, skips target query. Grading #10 `a08e2541a2268f79`.
 - Shader code: `effect.extract_stages` + `D3DDisassemble`. BGRA8 `o0.x` = byte 2. Mask x: `dynamic_shadows#7/#18`, `volumetric_shadows#1`; y,z: `asm#35`. `ssr.10#8` uses signed water depth.
 - Exclude VS `5a527ae32f546d53` (shared), `f70c92547a9fad77` (destructibles), `5eeb460ed85b83b4` (tracks), `e5b96c3e05b117b4` (skinned).
 - 1× + 0.5 cm bias had diagonal banding; 2 cm cap changed 1–4% masks (3× identical).

@@ -92,6 +92,9 @@ ProxyConfig g_config = {
     0,        // taaSharpness
     false,    // taaJitter16
     false,    // ssrV34
+    false,    // ssrSurfaces
+    false,    // ssrWaterRec
+    false,    // waterSurface
     false     // foliageCull
 };
 

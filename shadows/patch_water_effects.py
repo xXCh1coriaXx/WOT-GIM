@@ -122,40 +122,6 @@ def count_water_delta_selectors(node: PackedNode, str_names: list[str], in_water
     return count
 
 
-def _extract_effect_water_trees(raw: bytes) -> dict[str, list]:
-    """Return {effect_group_name: [decoded <key>water</key> subtrees]} for parity comparison."""
-    _, strings, root = parse_packed_xml(raw)
-    str_names = [s.decode("latin1", errors="replace") for s in strings]
-
-    def to_simple_tree(node: PackedNode) -> list:
-        out = []
-        for child in node.children:
-            cname = _node_name(child, str_names)
-            if child.is_section:
-                out.append((cname, to_simple_tree(child)))
-            else:
-                out.append((cname, _decode_leaf(child.ctype, child.own_data)))
-        return out
-
-    def find_water_subtrees(simple_tree: list) -> list:
-        if any(k == "key" and v == "water" for k, v in simple_tree if not isinstance(v, list)):
-            return [simple_tree]
-        found = []
-        for _, v in simple_tree:
-            if isinstance(v, list):
-                found.extend(find_water_subtrees(v))
-        return found
-
-    effects_node = next((c for c in root.children if c.is_section and _node_name(c, str_names) == "effects"), None)
-    if effects_node is None:
-        return {}
-    return {
-        _node_name(group, str_names): find_water_subtrees(to_simple_tree(group))
-        for group in effects_node.children
-        if group.is_section
-    }
-
-
 def _strip_water_from_simple_trees(raw: bytes) -> dict[str, object]:
     """Extract all top-level sections and all non-water leaves so we can prove non-water data is untouched."""
     _, strings, root = parse_packed_xml(raw)
@@ -238,8 +204,8 @@ def build_water_effects_wotmod(client: Path, out_wotmod: Path) -> tuple[int, str
     return unwrapped_count, sha256(contents).hexdigest()
 
 
-def verify_water_wotmod(wotmod_path: Path, ru_scripts_pkg: Path | None = None) -> dict[str, object]:
-    """Verify the built .wotmod structure, compression, water selectors, and optional RU parity."""
+def verify_water_wotmod(wotmod_path: Path) -> dict[str, object]:
+    """Verify the built .wotmod structure, compression and water selectors."""
     if not wotmod_path.is_file():
         raise FileNotFoundError(f"Missing wotmod: {wotmod_path}")
 
@@ -269,18 +235,6 @@ def verify_water_wotmod(wotmod_path: Path, ru_scripts_pkg: Path | None = None) -
         "sha256": sha256(patched_bytes).hexdigest(),
     }
 
-    if ru_scripts_pkg is not None and ru_scripts_pkg.is_file():
-        with zipfile.ZipFile(ru_scripts_pkg, "r") as zru:
-            ru_bytes = zru.read(TRACKSLIP_PKG_MEMBER)
-        eu_trees = _extract_effect_water_trees(patched_bytes)
-        ru_trees = _extract_effect_water_trees(ru_bytes)
-        shared = sorted(set(eu_trees) & set(ru_trees))
-        matched = [k for k in shared if eu_trees[k] == ru_trees[k]]
-        mismatched = [k for k in shared if eu_trees[k] != ru_trees[k]]
-        result["ru_shared_groups"] = len(shared)
-        result["ru_matched_groups"] = len(matched)
-        result["ru_mismatched_groups"] = mismatched
-
     return result
 
 
@@ -288,12 +242,6 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client", type=Path, default=DEFAULT_CLIENT, help="WoT EU client directory")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT_WOTMOD, help="Output .wotmod path")
-    parser.add_argument(
-        "--verify-ru",
-        type=Path,
-        default=None,
-        help="Optional Lesta RU scripts.pkg to verify 1:1 structural parity of water blocks",
-    )
     return parser.parse_args()
 
 
@@ -302,13 +250,8 @@ def main() -> int:
     unwrapped, wotmod_sha = build_water_effects_wotmod(args.client, args.out)
     print(f"Built {args.out} ({args.out.stat().st_size} bytes, SHA-256={wotmod_sha})")
     print(f"Unwrapped shallow-water deltaR/deltaL wrappers: {unwrapped}")
-    summary = verify_water_wotmod(args.out, args.verify_ru)
+    summary = verify_water_wotmod(args.out)
     print(f"Verified PackedSection: xml_bytes={summary['xml_bytes']}, remaining_delta_wrappers={summary['remaining_delta_wrappers']}")
-    if "ru_shared_groups" in summary:
-        print(f"RU parity check: {summary['ru_matched_groups']}/{summary['ru_shared_groups']} shared tank groups match identically")
-        if summary["ru_mismatched_groups"]:
-            print(f"MISMATCHED GROUPS: {summary['ru_mismatched_groups']}")
-            return 1
     return 0
 
 

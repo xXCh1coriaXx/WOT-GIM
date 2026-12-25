@@ -45,7 +45,6 @@ class PackagingManifestTests(unittest.TestCase):
             "unified/gui_static/favicon.ico",
             "unified/gui_static/comparison.js",
             "frame_inspector/frame.py",
-            "shadows/shader_index.json",
             "shadows/proxy/build_proxy.py",
             "shadows/proxy/eu_shadow_proxy.ini",
             "shadows/cpu_opt/build_cpu_opt.py",

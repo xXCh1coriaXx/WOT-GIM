@@ -98,10 +98,6 @@ def _encode_int(val: int) -> bytes:
     return struct.pack("<i", val)
 
 
-def _encode_bool(val: bool) -> bytes:
-    return b"\x01" if val else b""
-
-
 def _encode_float_like(orig_ctype: int, val: float) -> tuple[int, bytes]:
     if orig_ctype == 3:
         return 3, struct.pack("<f", val)
@@ -209,13 +205,14 @@ def _apply_engine_streaming_tuning(root: PackedNode, str_names: list[str]) -> No
             child.own_data = _encode_int(1)
 
 
-def _read_engine_values(root: PackedNode, str_names: list[str]) -> dict[str, object]:
-    def _read_int(path: tuple[str, ...]) -> int:
-        leaf = _get_leaf_by_path(root, str_names, path)
-        if leaf is None:
-            raise KeyError(f"Missing int leaf: {'/'.join(path)}")
-        return int(_decode_leaf(leaf.ctype, leaf.own_data))
+def _read_int(root: PackedNode, str_names: list[str], path: tuple[str, ...]) -> int:
+    leaf = _get_leaf_by_path(root, str_names, path)
+    if leaf is None:
+        raise KeyError(f"Missing int leaf: {'/'.join(path)}")
+    return int(_decode_leaf(leaf.ctype, leaf.own_data))
 
+
+def _read_engine_values(root: PackedNode, str_names: list[str]) -> dict[str, object]:
     def _read_bool(path: tuple[str, ...]) -> bool:
         leaf = _get_leaf_by_path(root, str_names, path)
         if leaf is None:
@@ -224,12 +221,12 @@ def _read_engine_values(root: PackedNode, str_names: list[str]) -> dict[str, obj
 
     return {
         "enableBalanceCPU": _read_bool(("enableBalanceCPU",)),
-        "gameface_maxThreads": _read_int(("gameface", "taskSystem", "maxThreads")),
-        "gameface_minThreads": _read_int(("gameface", "taskSystem", "minThreads")),
-        "gameface_cpuCoresThreshold": _read_int(("gameface", "taskSystem", "cpuCoresThreshold")),
-        "log_maxSizeKB": _read_int(("logging", "file", "maxSizeKB")),
-        "log_trimToKB": _read_int(("logging", "file", "trimToKB")),
-        "log_messageLength": _read_int(("logging", "file", "messageLength")),
+        "gameface_maxThreads": _read_int(root, str_names, ("gameface", "taskSystem", "maxThreads")),
+        "gameface_minThreads": _read_int(root, str_names, ("gameface", "taskSystem", "minThreads")),
+        "gameface_cpuCoresThreshold": _read_int(root, str_names, ("gameface", "taskSystem", "cpuCoresThreshold")),
+        "log_maxSizeKB": _read_int(root, str_names, ("logging", "file", "maxSizeKB")),
+        "log_trimToKB": _read_int(root, str_names, ("logging", "file", "trimToKB")),
+        "log_messageLength": _read_int(root, str_names, ("logging", "file", "messageLength")),
     }
 
 
@@ -356,21 +353,15 @@ def restore_engine_config(client: Path) -> str:
 
 
 def _read_streaming_values(root: PackedNode, str_names: list[str]) -> dict[str, int]:
-    def _read_int(path: tuple[str, ...]) -> int:
-        leaf = _get_leaf_by_path(root, str_names, path)
-        if leaf is None:
-            raise KeyError(f"Missing int leaf: {'/'.join(path)}")
-        return int(_decode_leaf(leaf.ctype, leaf.own_data))
-
     return {
-        "nolimits": _read_int(("nolimits",)),
-        "flatteningFactor": _read_int(("flatteningFactor",)),
-        "loadrate": _read_int(("loadrate",)),
-        "textures_content": _read_int(("textures", "content")),
-        "textures_buildingTiles": _read_int(("textures", "buildingTiles")),
-        "textures_tanks": _read_int(("textures", "tanks")),
-        "geometry_static": _read_int(("geometry", "static")),
-        "geometry_tanks": _read_int(("geometry", "tanks")),
+        "nolimits": _read_int(root, str_names, ("nolimits",)),
+        "flatteningFactor": _read_int(root, str_names, ("flatteningFactor",)),
+        "loadrate": _read_int(root, str_names, ("loadrate",)),
+        "textures_content": _read_int(root, str_names, ("textures", "content")),
+        "textures_buildingTiles": _read_int(root, str_names, ("textures", "buildingTiles")),
+        "textures_tanks": _read_int(root, str_names, ("textures", "tanks")),
+        "geometry_static": _read_int(root, str_names, ("geometry", "static")),
+        "geometry_tanks": _read_int(root, str_names, ("geometry", "tanks")),
     }
 
 
@@ -551,37 +542,6 @@ def build_visual_xml_wotmod(client: Path, out_wotmod: Path) -> dict[str, object]
         "sha256": sha256(contents).hexdigest(),
         "blend_threshold": blend_threshold,
     }
-
-
-def verify_visual_wotmod_bytes(client: Path, contents: bytes) -> dict[str, bool]:
-    """Check an installed visual .wotmod. Older builds that also carry texture rules are valid but outdated."""
-    terrain_member = f"res/{TERRAIN2_PKG_MEMBER}"
-    try:
-        with zipfile.ZipFile(BytesIO(contents), "r") as zin:
-            outdated = f"res/{TDL_PKG_MEMBER}" in zin.namelist()
-            validate_mod_package(
-                contents, {terrain_member, f"res/{TDL_PKG_MEMBER}"} if outdated else {terrain_member})
-            terrain_bytes = zin.read(terrain_member)
-
-        magic, strings, root = parse_packed_xml(terrain_bytes)
-        names = [s.decode("latin1", errors="replace") for s in strings]
-        leaf = _get_leaf_by_path(root, names, ("blendGlobalThreshold",))
-        if (
-            serialize_packed_xml(magic, strings, root) != terrain_bytes
-            or leaf is None
-            or leaf.is_section
-            or abs(float(_decode_leaf(leaf.ctype, leaf.own_data)) - 1.0) > 1e-4
-        ):
-            return {"valid": False, "up_to_date": False}
-    except Exception:
-        return {"valid": False, "up_to_date": False}
-
-    try:
-        with zipfile.ZipFile(client / "res/packages/misc.pkg", "r") as zin:
-            expected, _ = _patch_terrain2_bytes(zin.read(TERRAIN2_PKG_MEMBER))
-    except Exception:
-        return {"valid": True, "up_to_date": False}
-    return {"valid": True, "up_to_date": not outdated and terrain_bytes == expected}
 
 
 def parse_args() -> argparse.Namespace:

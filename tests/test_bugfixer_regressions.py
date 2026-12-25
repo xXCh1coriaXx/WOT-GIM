@@ -129,28 +129,14 @@ class TestTerrainBlendingPackage(unittest.TestCase):
             zf.writestr("system/data/terrain2.xml", raw)
         self.zipfile, self.io = zipfile, io
 
-    def _build(self):
+    def test_package_holds_only_the_terrain_setting(self):
         from shadows import patch_xml_optimizations as visuals
 
         out = self.client / "visual.wotmod"
         with unittest.mock.patch.object(visuals, "check_client"):
             visuals.build_visual_xml_wotmod(self.client, out)
-        return visuals, out.read_bytes()
-
-    def test_package_holds_only_the_terrain_setting(self):
-        visuals, contents = self._build()
-        with self.zipfile.ZipFile(self.io.BytesIO(contents)) as zf:
+        with self.zipfile.ZipFile(out) as zf:
             self.assertEqual(zf.namelist(), ["res/system/data/terrain2.xml"])
-        self.assertEqual(visuals.verify_visual_wotmod_bytes(self.client, contents),
-                         {"valid": True, "up_to_date": True})
-
-    def test_package_with_the_old_texture_rules_is_recognized_as_outdated(self):
-        visuals, contents = self._build()
-        buf = self.io.BytesIO(contents)
-        with self.zipfile.ZipFile(buf, "a") as zf:
-            zf.writestr("res/system/data/texture_detail_levels.xml", b"old rules")
-        self.assertEqual(visuals.verify_visual_wotmod_bytes(self.client, buf.getvalue()),
-                         {"valid": True, "up_to_date": False})
 
 
 class VerifyCamoDeadlockGuardTests(unittest.TestCase):

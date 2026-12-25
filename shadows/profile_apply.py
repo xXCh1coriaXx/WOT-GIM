@@ -162,12 +162,6 @@ def _effective_streaming_mode(
 
 PROFILE_NAMES = {"universal": "Universal", "replay": "Replay Original", "stock": "Stock"}
 
-STREAMING_LABELS = {
-    "stock": "Stock",
-    "midrange": "Midrange (8 GB VRAM)",
-    "enthusiast": "Enthusiast (16 GB+ VRAM)",
-}
-
 def ensure_game_closed() -> None:
     if is_wot_running():
         from unified.core.errors import GameRunningError
@@ -262,9 +256,8 @@ def stage_client_files(
     universal_shadow_patch = universal and settings.universal_shadow_patch
     if settings.extend_shadow_detail and not universal_shadow_patch:
         raise ValueError("Extended detailed shadows require Universal's extended shadow distances.")
-    patch_replay_exe = replay and settings.patch_disk
     any_uni_exe = universal_shadow_patch or universal_atlas
-    patch_exe = any_uni_exe or patch_replay_exe
+    patch_exe = any_uni_exe or replay
     shadow_settings = ProxySettings(extend_shadow_detail=settings.extend_shadow_detail)
     exe_matches = any_uni_exe and _matches_verified_exe(
         client / EXE_REL_PATH,
@@ -290,7 +283,7 @@ def stage_client_files(
                 keep_stock_distances=not universal_shadow_patch,
             )
             expected = ("SHADOWS_ONLY",) if universal_shadow_patch else ("CASTER_ONLY",)
-        elif patch_replay_exe:
+        elif replay:
             patch_exe_on_disk(staged_exe, settings)
             expected = ("STOCK", "SHADOWS_ONLY", "VISUALS_ONLY", "PARTIAL", "PATCHED")
         else:

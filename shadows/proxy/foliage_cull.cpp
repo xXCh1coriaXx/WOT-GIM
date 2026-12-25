@@ -9,14 +9,6 @@ namespace {
 constexpr UINT kMinWidth = 640u;
 constexpr ULONGLONG kStaleMs = 250ull;  // no pyramid this recent: draw everything
 
-template <typename T>
-void SafeRelease(T*& p) {
-    if (p) {
-        p->Release();
-        p = nullptr;
-    }
-}
-
 UINT NextPow2(UINT v) {
     UINT p = 1;
     while (p < v) {

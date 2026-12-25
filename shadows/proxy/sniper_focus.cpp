@@ -801,14 +801,6 @@ void Install(uint8_t* base) {
     ProxyLog(1, "Shadow cascade hooks installed at RVAs 0x%x, 0x%x", RVA_SNIPER_CORNER_CALL, RVA_SNIPER_RANGE_CALL);
 }
 
-template <typename T>
-void SafeRelease(T*& p) {
-    if (p) {
-        p->Release();
-        p = nullptr;
-    }
-}
-
 void AimProbe::NoteRenderTargets(UINT count, ID3D11RenderTargetView* const* views) {
     if (count < 4 || !views || !views[0] || !views[1] || !views[2] || !views[3] ||
         views[0] == m_lastGBufferView) {

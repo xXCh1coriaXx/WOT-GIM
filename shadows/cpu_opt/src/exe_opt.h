@@ -4,8 +4,6 @@
 #endif
 #include <windows.h>
 
-void InitExeOptimizer(DWORD mainThreadId);
-void ShutdownExeOptimizer();
 void InitUiPacer(DWORD mainThreadId);
 void ShutdownUiPacer();
 void SetBattleUiActive(bool active);

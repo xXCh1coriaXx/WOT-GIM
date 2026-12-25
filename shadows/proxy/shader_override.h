@@ -3,6 +3,14 @@
 #include "config.h"
 #include <d3d11.h>
 
+template <typename T>
+void SafeRelease(T*& p) {
+    if (p) {
+        p->Release();
+        p = nullptr;
+    }
+}
+
 namespace shader_override {
 
 enum class Id {

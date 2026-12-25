@@ -23,14 +23,6 @@ constexpr float kJitterShift[4][2] = {
 constexpr GUID kIID_IDXGIDevice = {0x54ec77fa, 0x1377, 0x44e6, {0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c}};
 constexpr UINT kNvidia = 0x10de;
 
-template <typename T>
-void SafeRelease(T*& p) {
-    if (p) {
-        p->Release();
-        p = nullptr;
-    }
-}
-
 uint32_t Read32(const uint8_t* p) {
     uint32_t v;
     memcpy(&v, p, 4);
@@ -670,13 +662,6 @@ void Pass::Release() {
     SafeRelease(m_cb);
     SafeRelease(m_point);
     SafeRelease(m_linear);
-}
-
-void StoreJitterPair(float* dst, float x, float y) {
-    LONG64 packed = 0;
-    const float pair[2] = {x, y};
-    memcpy(&packed, pair, sizeof(packed));
-    InterlockedExchange64(reinterpret_cast<volatile LONG64*>(dst), packed);
 }
 
 }  // namespace fast_taa

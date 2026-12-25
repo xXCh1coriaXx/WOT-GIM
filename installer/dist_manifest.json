@@ -37,7 +37,6 @@
       "frame_inspector/*.py"
     ],
     "shadow_runtime_assets": [
-      "shadows/shader_index.json",
       "shadows/*.hlsl",
       "shadows/proxy/eu_shadow_proxy.ini",
       "shadows/cpu_opt/wot_cpu_opt.ini"

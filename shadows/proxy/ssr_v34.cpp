@@ -23,14 +23,6 @@ constexpr uint64_t kWaterMergePs = 0x193b836ec32053cfull;
 
 constexpr ULONGLONG kReportMs = 30000;
 
-template <typename T>
-void SafeRelease(T*& p) {
-    if (p) {
-        p->Release();
-        p = nullptr;
-    }
-}
-
 uint32_t Read32(const uint8_t* p) {
     uint32_t v;
     memcpy(&v, p, 4);

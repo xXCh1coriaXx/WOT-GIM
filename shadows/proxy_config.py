@@ -49,7 +49,6 @@ def _clamp_int(val: int, lo: int, hi: int) -> int:
 class ProxySettings:
     enabled: bool = True
     binary_patch: bool = True
-    patch_disk: bool = True
     atlas_scale: int = 3
     tree_atlas_scale: int = 1
     scenery_distance_detail: bool = False

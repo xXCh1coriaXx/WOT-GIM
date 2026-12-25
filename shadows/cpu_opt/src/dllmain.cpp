@@ -70,7 +70,6 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID lpvReserved) {
             const CpuOptConfig& cfg = GetCpuOptConfig();
             InitOsSched(mainTid);
             if (cfg.tbbOptimize) InitTbbOptimizer();
-            if (cfg.renderSyncOpt) InitExeOptimizer(mainTid);
             if (cfg.uiPaceOpt) InitUiPacer(mainTid);
             InitPythonOptimizer();
             InitFrameTracker(mainTid);
@@ -85,7 +84,6 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID lpvReserved) {
             ShutdownFrameTracker();
             ShutdownPythonOptimizer();
             ShutdownUiPacer();
-            ShutdownExeOptimizer();
             ShutdownTbbOptimizer();
             ShutdownOsSched();
             CloseOptLog();

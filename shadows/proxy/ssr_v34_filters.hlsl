@@ -1,9 +1,6 @@
 // SSR v3.4 fused compute filter chain (SSR RGBA16F mips 1..3, WATER R11G11B10F mips 1..3).
 // One dispatch per mip replaces downsample, copy, horizontal blur, and vertical blur (4 draws -> 1 CS).
 // Dynamic dimensions via GetDimensions(); safe for arbitrary/odd resolutions (e.g. 1280x684).
-#ifndef TILE
-#define TILE 16
-#endif
 #define PAD 4
 #define E (TILE + 2 * PAD)
 #ifdef SSR

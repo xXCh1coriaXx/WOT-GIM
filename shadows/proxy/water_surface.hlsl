@@ -2,9 +2,6 @@
 // sharper waves and foam, clearer shallows and steadier reflections at a lower cost than the game's shader.
 // build_proxy.py compiles it once per row of water_surface_variants.h and passes the switches (HAS_*) and the stock
 // buffer slots (S_*, T_*), so the blob can replace the game's one directly.
-#ifndef HAS_ENHANCED
-#define HAS_ENHANCED 1  // 0 = the stock picture, for the parity check only
-#endif
 #ifndef FOAM_BREAKUP
 #define FOAM_BREAKUP 1.0     // how much the fine foam copy breaks up thin foam
 #define FOAM_SHADING .35     // bubble shading inside foam
@@ -166,7 +163,6 @@ float coastFoam(float3 low,out float bubbles){
 #else
     float foam=tCoast.SampleGrad(sCoast,uv,dx,dy).w;
 #endif
-#if HAS_ENHANCED
     // A finer copy of the same pattern breaks the blurry patches into lace. It averages out with distance through its mips.
     const float fine=3.7;
 #if HAS_DIRECTIONS
@@ -179,9 +175,6 @@ float coastFoam(float3 low,out float bubbles){
     float lace=lerp(1+(ratio-1)*FOAM_BREAKUP,1,body*body);
     bubbles=lerp(1,clamp(ratio,.6,1.5),FOAM_SHADING);
     return saturate(body*max(lace,0))*edge;
-#else
-    return saturate((foam+mask-1)*cb0[27].x)*edge;
-#endif
 }
 #endif
 
@@ -228,7 +221,6 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
     float3 N=first.xyz;
     float rough=saturate(first.w),strength=amplitude.x*saturate(cb0[31].w);
 #endif
-#if HAS_ENHANCED
     // Small ripples from the same wave texture, gone before they get smaller than a pixel.
     float ripple=strength*saturate(.35-(level+log2(RIPPLE_SCALE))*.5);
     {
@@ -239,7 +231,6 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
             N=normalize(N+float3(a.x*.8-a.y*.6,0,a.x*.6+a.y*.8)*(ripple*RIPPLE_STRENGTH));
         }
     }
-#endif
 
 #if !HAS_SECOND
     // The stock shader adds a wake to a single wave layer before it normalises the sum.
@@ -285,10 +276,8 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
     if(p.y<floor.y){bent=uv;floor=bed;}
     float3 down=floor-p;
     float down2=dot(down,down),path=sqrt(down2),travel=depth+gap.y;
-#if HAS_ENHANCED
     // Clearer over the first part of the depth, the map's own absorption below it.
     travel*=lerp(SHALLOW_CLARITY,1,smooth01(saturate(travel*cb0[37].w*.7)));
-#endif
     float clarity=min(exp2(-travel*cb0[37].w*1.442695),1);
 
     float3 refraction=0;
@@ -319,20 +308,14 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
 
     // Sun glint.
     float gloss=1-.7*rough;gloss=.75*sqrt(gloss*sqrt(gloss));
-#if HAS_ENHANCED
     gloss=lerp(gloss,.1,saturate(foam*8));
-#else
-    if(foam>.01)gloss=.1;
-#endif
     float3 H=normalize(V-sun);
     float NH=saturate(dot(N,H)),LH=dot(-sun,H),lit=saturate(NL);
     float a2=1-gloss;a2*=a2;a2*=a2;
     float kv=a2*.5,a4=a2*a2;
-#if HAS_ENHANCED
     // Wave slopes inside one pixel widen the highlight, so glints do not sparkle on and off.
     float3 Nx=ddx(N),Ny=ddy(N);
     a4=saturate(a4+min(WIDEN*(dot(Nx,Nx)+dot(Ny,Ny)),.18));
-#endif
     float t=(NH*a4-NH)*NH+1;
     float spec=a4/(t*t*3.1415925)*(.25/((abs(NV)*(1-kv)+kv)*(lit*(1-kv)+kv)))*(exp2(LH*(LH*-5.55473-6.98316))*.9800256+.0199744);
     float3 shine=shadow*clamp(light*(lit*spec),0,200000);
@@ -340,9 +323,7 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
     // The reflection is read off the wave slope, nearer the centre when that lands on something in front of the water.
     float blur=2*lerp(rough,1,saturate(foam*50));
     float2 slope=(N.x*cb3[0].xz+N.z*cb3[2].xz)*sqrt(max(min(cb3[8].x,cb3[9].y),1))*10/(p.x*cb3[0].z+p.y*cb3[1].z+p.z*cb3[2].z+cb3[3].z);
-#if HAS_ENHANCED
     slope*=rcp(max(length(slope)/SLOPE_LIMIT,1));
-#endif
     float2 at=clamp(uv+slope,0,texLimit);
     float3 hit=eye-worldAt(at-cb1[3].xy,saturate(at)*texScale);
     [branch] if(dot(hit,hit)<dist2){
