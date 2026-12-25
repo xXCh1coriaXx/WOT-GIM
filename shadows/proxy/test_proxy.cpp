@@ -3030,7 +3030,6 @@ int main(int argc, char** argv) {
     immCtx->Flush();
 
     SafeRelease(atlas16Srv);
-    SafeRelease(atlas16Dsv);
     SafeRelease(mainAtlas16);
     SafeRelease(atlasStaging);
     SafeRelease(dsState);
@@ -3042,9 +3041,24 @@ int main(int argc, char** argv) {
     SafeRelease(factory);
     SafeRelease(immCtx);
 
+    // Scale 1 = proxy disabled: device is the runtime's own, which an open view keeps alive.
+    if (expectedScale == 1) SafeRelease(atlas16Dsv);
+    const SIZE_T deviceBytes = expectedScale > 1 ? HeapSize(GetProcessHeap(), 0, device) : 0;
+    CHECK(deviceBytes != static_cast<SIZE_T>(-1), "proxyDevice is not on the process heap");
     ULONG finalRef = device->Release();
     device = nullptr;
     CHECK(finalRef == 0, "proxyDevice refcount was not 0 after final Release()");
+
+    // A shadow view that outlives the device must not reach the freed wrapper (0xFF = lock held: hangs).
+    void* reused[64]{};
+    for (void*& block : reused) {
+        block = deviceBytes ? HeapAlloc(GetProcessHeap(), 0, deviceBytes) : nullptr;
+        if (block) std::memset(block, 0xFF, deviceBytes);
+    }
+    SafeRelease(atlas16Dsv);
+    for (void* block : reused) {
+        if (block) HeapFree(GetProcessHeap(), 0, block);
+    }
 
     DestroyWindow(hwnd);
     UnregisterClassW(wc.lpszClassName, wc.hInstance);

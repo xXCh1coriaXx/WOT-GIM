@@ -161,6 +161,7 @@ ProxyDevice::ProxyDevice(ID3D11Device* realDevice, ID3D11DeviceContext* realImme
             m_dxgiDev = new ProxyDXGIDevice(this, realDxgi, realDxgi1);
         }
     }
+    m_dsvEvictLink->dev = this;
     m_immCtx = new ProxyContext(this, realImmediateContext, true);
     if (GetProxyConfig().enabled) {
         ApplyWotBinaryPatches();
@@ -168,6 +169,10 @@ ProxyDevice::ProxyDevice(ID3D11Device* realDevice, ID3D11DeviceContext* realImme
 }
 
 ProxyDevice::~ProxyDevice() {
+    AcquireSRWLockExclusive(&m_dsvEvictLink->lock);
+    m_dsvEvictLink->dev = nullptr;
+    ReleaseSRWLockExclusive(&m_dsvEvictLink->lock);
+    m_dsvEvictLink->Release();
     for (LONG i = 0; i < m_frontCullVsCount; ++i) {
         m_frontCullVs[i]->Release();
     }

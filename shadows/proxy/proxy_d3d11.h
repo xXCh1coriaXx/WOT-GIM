@@ -227,6 +227,15 @@ public:
         }
         return false;
     }
+    // Shared with every notifier: a view can outlive the device wrapper, which clears dev.
+    struct DsvEvictLink {
+        volatile LONG ref = 1;
+        SRWLOCK lock = SRWLOCK_INIT;
+        ProxyDevice* dev = nullptr;
+        void Release() {
+            if (InterlockedDecrement(&ref) == 0) delete this;
+        }
+    };
     void RecordShadowDsvFast(ID3D11DepthStencilView* dsv, const ShadowAtlasTag& tag) {
         if (!dsv || (tag.scale <= 1 && tag.upgradedFormat == 0)) {
             return;
@@ -236,8 +245,10 @@ public:
         // without holding a strong reference that could block ResizeBuffers).
         class DsvEvictNotifier final : public IUnknown {
         public:
-            DsvEvictNotifier(ProxyDevice* dev, ID3D11DepthStencilView* target)
-                : m_ref(1), m_dev(dev), m_target(target) {}
+            DsvEvictNotifier(DsvEvictLink* link, ID3D11DepthStencilView* target)
+                : m_ref(1), m_link(link), m_target(target) {
+                InterlockedIncrement(&link->ref);
+            }
             HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override {
                 if (!ppv) return E_POINTER;
                 if (riid == IID_IUnknown) {
@@ -252,14 +263,17 @@ public:
             ULONG STDMETHODCALLTYPE Release() override {
                 ULONG r = InterlockedDecrement(&m_ref);
                 if (r == 0) {
-                    m_dev->EvictShadowDsvFast(m_target);
+                    AcquireSRWLockExclusive(&m_link->lock);
+                    if (m_link->dev) m_link->dev->EvictShadowDsvFast(m_target);
+                    ReleaseSRWLockExclusive(&m_link->lock);
+                    m_link->Release();
                     delete this;
                 }
                 return r;
             }
         private:
             volatile LONG m_ref;
-            ProxyDevice* m_dev;
+            DsvEvictLink* m_link;
             ID3D11DepthStencilView* m_target;
         };
         static const GUID kGuidDsvEvict = {
@@ -292,7 +306,7 @@ public:
             InterlockedExchange(&m_shadowDsvFastOverflow, 1);
         }
         ReleaseSRWLockExclusive(&m_frontCullLock);
-        auto* notifier = new (std::nothrow) DsvEvictNotifier(this, dsv);
+        auto* notifier = new (std::nothrow) DsvEvictNotifier(m_dsvEvictLink, dsv);
         if (notifier) {
             dsv->SetPrivateDataInterface(kGuidDsvEvict, notifier);
             notifier->Release();
@@ -583,6 +597,7 @@ private:
         ID3D11DepthStencilView* volatile dsv;
         ShadowAtlasTag tag;
     };
+    DsvEvictLink* m_dsvEvictLink = new DsvEvictLink;
     volatile LONG m_shadowDsvFastCount;
     volatile LONG m_shadowDsvFastOverflow;
     ShadowDsvFastEntry m_shadowDsvFast[kShadowDsvFastCap];
