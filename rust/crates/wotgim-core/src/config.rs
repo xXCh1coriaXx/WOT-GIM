@@ -388,7 +388,11 @@ pub(crate) fn write_then_rename(tmp: &Path, dest: &Path, bytes: &[u8]) -> std::i
         f.write_all(bytes)?;
         f.sync_all()
     });
-    let mut result = written.and_then(|()| fs::rename(tmp, dest));
+    if let Err(err) = written {
+        let _ = fs::remove_file(tmp);
+        return Err(err);
+    }
+    let mut result = fs::rename(tmp, dest);
     for _ in 0..10 {
         if result.is_ok() || !tmp.exists() {
             break;
@@ -1203,6 +1207,23 @@ pub(crate) mod tests {
     }
 
     #[cfg(windows)]
+    #[test]
+    fn a_failed_write_never_replaces_the_old_file() {
+        let dir = std::env::temp_dir().join(format!("wotgim_failed_write_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (tmp, dest) = (dir.join("c.tmp"), dir.join("c.json"));
+        fs::write(&dest, "old").unwrap();
+        // Another handle's lock lets the file be created but makes writing its contents fail.
+        let locked = fs::File::create(&tmp).unwrap();
+        locked.lock().unwrap();
+        let result = write_then_rename(&tmp, &dest, b"new");
+        let kept = fs::read_to_string(&dest);
+        drop(locked);
+        let _ = fs::remove_dir_all(&dir);
+        assert!(result.is_err(), "a failed write must be reported");
+        assert_eq!(kept.unwrap(), "old");
+    }
+
     #[test]
     fn save_config_reports_a_blocked_rename_and_keeps_the_old_file() {
         let dir = std::env::temp_dir().join(format!("wotgim-atomic-{}", std::process::id()));
