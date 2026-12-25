@@ -401,6 +401,38 @@ class StorageMigrationRaceTests(unittest.TestCase):
     def _paths(self, root):
         return dict(cache_dir=os.path.join(root, "cache"), out_dir=os.path.join(root, "out"))
 
+    def test_worker_rechecks_configuration_and_cancellation_before_commit(self):
+        from unified import worker
+        from textures.scripts import wot_discovery
+
+        old = {"paths": dict(self.old, custom_folders=True)}
+        args = mock.Mock(config="unused", paths_json=json.dumps(dict(self.new, custom_folders=True)))
+        for action, error in (("settings", RuntimeError), ("cancel", storage.BuildCancelled),
+                              ("save_failure", OSError)):
+            with self.subTest(action=action):
+                cancel = threading.Event()
+                fresh = {"paths": dict(old["paths"])}
+
+                def config_reads():
+                    yield old
+                    if action == "settings":
+                        fresh["paths"]["cache_dir"] += "-changed"
+                    if action == "cancel":
+                        cancel.set()
+                    yield fresh
+
+                with mock.patch.object(unified_core, "ensure_unified_config", side_effect=config_reads()), \
+                        mock.patch.object(wot_discovery, "save_config") as save, \
+                        mock.patch.object(unified_core, "finalize_storage_migration_cleanup") as cleanup:
+                    if action == "save_failure":
+                        save.side_effect = OSError("disk full")
+                    with self.assertRaises(error):
+                        worker._run_migrate(args, mock.Mock(), cancel)
+                    if action != "save_failure":
+                        save.assert_not_called()
+                    cleanup.assert_not_called()
+                    self.assertEqual(self.src.read_bytes(), b"original")
+
 
 class StorageMigrationTests(unittest.TestCase):
     def _paths(self, root: str) -> dict:

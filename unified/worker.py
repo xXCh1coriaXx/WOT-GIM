@@ -723,6 +723,7 @@ def _run_setup(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_event
 
 
 def _run_migrate(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_event: threading.Event) -> int:
+    from textures.scripts.build_mod import BuildCancelled
     from textures.scripts.wot_discovery import CONFIG_IO_LOCK, normalize_paths, save_config
     from unified.unified_core import (
         ensure_unified_config,
@@ -737,6 +738,7 @@ def _run_migrate(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_eve
     with CONFIG_IO_LOCK:
         cfg = ensure_unified_config(args.config)
         old_paths = _runtime_paths(cfg)
+        original_settings = normalize_paths(cfg.get("paths"))
         norm_paths = normalize_paths(raw_paths)
         new_paths = _runtime_paths({**cfg, "paths": norm_paths})
 
@@ -747,20 +749,24 @@ def _run_migrate(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_eve
         for k in ("cache_dir", "out_dir")
     )
     pcb = _make_progress_cb(emitter, "storage:migrate", "migrate")
-    if not needs_move:
-        with mutation_lock(old_paths["out_dir"], new_paths["out_dir"]), CONFIG_IO_LOCK:
-            fresh = ensure_unified_config(args.config)
-            fresh["paths"] = norm_paths
-            save_config(fresh, args.config)
-        emitter.emit("result", ok=True, moved=False, paths=new_paths, message="Storage folders updated")
-        return 0
 
-    with mutation_lock(old_paths["out_dir"], new_paths["out_dir"]):
-        res = migrate_storage_folders(old_paths, new_paths, move_files=True, progress_cb=pcb, cancel_event=cancel_event)
+    def commit_paths() -> None:
         with CONFIG_IO_LOCK:
             fresh = ensure_unified_config(args.config)
+            if cancel_event.is_set():
+                raise BuildCancelled()
+            if normalize_paths(fresh.get("paths")) != original_settings:
+                raise RuntimeError("Storage settings changed during migration. Refresh settings and retry.")
             fresh["paths"] = norm_paths
             save_config(fresh, args.config)
+
+    with mutation_lock(old_paths["out_dir"], new_paths["out_dir"], old_paths["cache_dir"], new_paths["cache_dir"]):
+        if not needs_move:
+            commit_paths()
+            emitter.emit("result", ok=True, moved=False, paths=new_paths, message="Storage folders updated")
+            return 0
+        res = migrate_storage_folders(old_paths, new_paths, move_files=True, progress_cb=pcb, cancel_event=cancel_event)
+        commit_paths()
         cleanup = finalize_storage_migration_cleanup(res["copied_sources"])
     emitter.emit("result", ok=True, moved=True, paths=new_paths, message="Storage folders moved",
                  data={**res, "cleanup": cleanup})
