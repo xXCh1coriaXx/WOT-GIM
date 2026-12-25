@@ -182,6 +182,25 @@ import { patchDayLine } from "./apply.js";
       count.className = "muted";
       count.textContent = " " + [...switches].filter((input) => input.checked).length + " of " + switches.length + " on";
     }
+    for (const btn of document.querySelectorAll('#graphicsNav button[role="tab"]')) {
+      const panel = $(btn.getAttribute("aria-controls"));
+      const switches = panel ? panel.querySelectorAll('input[type="checkbox"][role="switch"]') : [];
+      const total = switches.length;
+      let badge = btn.querySelector(".nav-count");
+      if (!badge) {
+        badge = document.createElement("span");
+        badge.className = "nav-count";
+        badge.setAttribute("aria-hidden", "true");
+        btn.appendChild(badge);
+      }
+      if (total === 0) {
+        badge.hidden = true;
+      } else {
+        const on = [...switches].filter((input) => input.checked).length;
+        badge.hidden = false;
+        badge.textContent = `${on}/${total}`;
+      }
+    }
     const features = state.status?.shadow_features;
     document.querySelectorAll("#panel-shadows [data-sh-state]").forEach((el) => {
       const key = el.dataset.shState;

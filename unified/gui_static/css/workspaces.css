@@ -24,9 +24,12 @@
 .graphics-layout { grid-template-columns:minmax(0,1.55fr) minmax(330px,1fr); }
 .graphics-nav { flex-direction:column; position:sticky; top:82px; gap:4px; }
 .graphics-nav button, .settings-nav button { text-align:left; font:700 17px var(--font-heading); padding:13px 15px; }
+.graphics-nav button { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.nav-count { font:600 var(--text-2xs) var(--font-mono); font-variant-numeric:tabular-nums; color:var(--text-muted); padding:1px 5px; border:1px solid var(--border); border-radius:var(--radius); background:var(--bg-surface); flex-shrink:0; }
 .graphics-nav button[aria-selected="true"], .settings-nav button[aria-selected="true"] {
   border-left:3px solid var(--accent); color:var(--accent-hover); box-shadow:inset 0 1px 0 var(--bevel-light); background:linear-gradient(90deg,var(--accent-soft),var(--panel-top) 90%);
 }
+.graphics-nav button[aria-selected="true"] .nav-count { border-color:var(--accent); color:var(--text-main); }
 .graphics-options .option { border-left:3px solid transparent; padding-inline:12px; }
 .graphics-options .inspected { border-left-color:var(--accent); background:linear-gradient(90deg,var(--accent-soft),transparent); }
 .graphics-side { position:sticky; top:82px; }

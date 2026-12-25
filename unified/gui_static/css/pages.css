@@ -2778,9 +2778,19 @@ button.tank-card:hover,
 }
 
 .day-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin: var(--space-4) 0 var(--space-2);
   color: var(--gold);
   font-size: var(--text-lg);
+}
+
+.day-heading::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, var(--border-strong), transparent);
 }
 
 .replay-rows {
@@ -2904,6 +2914,31 @@ button.tank-card:hover,
 .result-loss { color: var(--err-text); }
 
 .result-draw { color: var(--text-muted); }
+
+.replay-row:has(.result-win):not([aria-pressed="true"]) { border-left: 3px solid var(--green); }
+.replay-row:has(.result-loss):not([aria-pressed="true"]) { border-left: 3px solid var(--red); }
+.replay-row:has(.result-draw):not([aria-pressed="true"]) { border-left: 3px solid var(--border-strong); }
+
+.setting-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+.setting-line .select {
+  width: 280px;
+  max-width: 100%;
+}
+
+@media (max-width: 640px) {
+  .setting-line .select {
+    width: 100%;
+    min-width: 0;
+  }
+}
 
 .replay-none {
   margin-top: var(--space-4);
