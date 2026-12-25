@@ -185,7 +185,7 @@ Every option on the **Graphics** tab is clearly tagged **Mod package** (`.wotmod
 | <!--opt:own_tank_sss-->**Crisp own-tank shadows** | Game program | Fine contact shadows on your turret, gun, hatches, and 3D attachments. Needs *High-resolution shadows*. |
 | <!--opt:particle_optimization-->**Particle optimization V3** | Mod package | Smoke and fire skip hidden pixels sooner. Remove standalone `WOT-GIM-particles` mods if flagged **Duplicate mod**. |
 | <!--opt:fast_taa-->**TAA V8** | Game program | **Next beta.** Replaces stock TAA with a single faster pass and 0–10 sharpening (stock TAA stays available when off or on fallback). Needs *High-resolution shadows*. |
-| <!--opt:foliage_cull-->**Faster bushes** | Game program | Skips occluded bush/grass leaves to lower GPU cost in dense foliage. Needs *High-resolution shadows*. **Known issue:** in a saved battle frame it skipped no leaves. The next beta has a fix, not yet tried in game. |
+| <!--opt:foliage_cull-->**Faster bushes** | Game program | Skips occluded bush/grass leaves to lower GPU cost in dense foliage. Needs *High-resolution shadows*. **Known issue:** in a saved battle frame it skipped no leaves. The next beta has a fix: a replay looks the same with it on and off, and the saving in battle is not measured yet. |
 
 ### Essential Controls
 
