@@ -35,3 +35,7 @@ constexpr unsigned RVA_CPU_GFX_ADD_OPT_PLAYLIST = 0x184c920u;
 constexpr unsigned RVA_CPU_AS3_MARK_PLAYLIST = 0x19deb00u;
 constexpr unsigned RVA_CPU_AS3_NOTIFY_HASH = 0x19d1660u;
 constexpr unsigned RVA_CPU_AS3_GOTO_CLEANUP = 0x19cde40u;
+constexpr unsigned RVA_CPU_GFX_UPDATE_TRANSFORM = 0x18a78e0u;
+constexpr unsigned RVA_CPU_GFX_NODE_CHANGES = 0x17ff630u;
+constexpr unsigned RVA_CPU_GFX_QUEUE_UPDATE = 0x18a8d70u;
+constexpr unsigned RVA_CPU_GFX_NODE_DATA = 0x17e1270u;

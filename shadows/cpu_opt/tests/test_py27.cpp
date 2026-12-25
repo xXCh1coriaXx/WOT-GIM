@@ -116,8 +116,14 @@ class TypeDesc(object):
     def makeCompactDescr(self):
         return self.name
 
+_outfit_data_calls = []
+def getOutfitData(appearance, outfit, vDesc, isDamaged):
+    _outfit_data_calls.append(appearance)
+    return [outfit.pack()]
+m_camo.getOutfitData = getOutfitData
 def updateFashions(appearance, cgfQueue=None):
     appearance.outfit_rebuilds += 1
+    appearance.component = m_camo.getOutfitData(appearance, appearance.outfit, appearance.typeDescriptor, False)
     if appearance.fail:
         raise ValueError('stock failure')
     # Retain the original harness's synthetic outfit workload.
@@ -148,7 +154,36 @@ class CompoundAppearance(CommonTankAppearance):
         super(CompoundAppearance, self)._attachStickers(collisions)
         self.update_stickers_calls += 1
 
+class ModeDescr(object):
+    __slots__ = ('text', 'optionalDevices', 'miscAttrs', 'hasSiegeMode', '__secret', 'unset')
+    def __init__(self, text, siege):
+        self.text, self.hasSiegeMode, self.__secret = text, siege, 'kept'
+        self.optionalDevices, self.miscAttrs = [None], {'a': 1}
+    def secret(self):
+        return self.__secret
+class PairDescr(object):
+    hasSiegeMode = True
+    def __init__(self, default, siege):
+        self.defaultVehicleDescr, self.siegeVehicleDescr, self.mode = default, siege, 'default'
+_parsed = []
+def _parse(text, siege):
+    _parsed.append(text)
+    return PairDescr(ModeDescr(text, True), ModeDescr(text, True)) if siege else ModeDescr(text, False)
+class ClientArena(object):
+    def __init__(self):
+        self.battleModifiers = object()
+    def getVehicleType(self, vehInfo, compDescr):
+        return _parse(compDescr, compDescr.startswith('siege')) if compDescr else None
+make_mod('ClientArena').ClientArena = ClientArena
+_arena_now = ClientArena()
+m_bw.player = lambda: type('Player', (object,), {'arena': _arena_now})()
+m_veh._stripVehCompDescrIfRoaming = lambda text: text
+
 class Vehicle(object):
+    battleModifiers = property(lambda self: _arena_now.battleModifiers)
+    vehPostProgression, customRoleSlotTypeId = (), 0
+    def getDescr(self, respawnCompactDescr):
+        return _parse(respawnCompactDescr or self.publicInfo.compDescr, False)
     def __init__(self):
         self._Vehicle__prevDamageStickerCodes = frozenset()
         self.appearance = None
@@ -367,6 +402,60 @@ m_camo.updateFashions(loaded, object())
 loaded._CompoundAppearance__applyVehicleOutfit()
 loaded._CompoundAppearance__applyVehicleOutfit()
 assert loaded.outfit_rebuilds == 2
+
+# It does reuse the values the preload worked out, once, and only while nothing changed.
+assert _outfit_data_calls == [loaded] and loaded.component == ['camoA']
+for attr, value in (('outfit', Outfit('camoB')), ('compoundModel', object()), ('damageState', DamageState(1))):
+    del _outfit_data_calls[:]
+    app = CompoundAppearance()
+    m_camo.updateFashions(app, object())
+    setattr(app, attr, value)
+    app._CompoundAppearance__applyVehicleOutfit()
+    assert len(_outfit_data_calls) == 2 and app.component == [app.outfit.pack()], attr
+app = CompoundAppearance()
+m_camo.updateFashions(app, object())
+app.fail = True
+try:
+    app._CompoundAppearance__applyVehicleOutfit()
+    raise AssertionError('stock exception swallowed')
+except ValueError:
+    pass
+app.fail = False
+del _outfit_data_calls[:]
+app._CompoundAppearance__applyVehicleOutfit()
+assert _outfit_data_calls == [app]
+
+# A tank that appears gets its own copy of the description the arena already parsed.
+def _enter(text, progression=(), slot=0, respawn=None):
+    veh = m_veh.Vehicle()
+    veh.publicInfo = type('Info', (object,), {'compDescr': text})()
+    veh.vehPostProgression, veh.customRoleSlotTypeId = progression, slot
+    del _parsed[:]
+    return veh.getDescr(respawn)
+_info = {'vehPostProgression': [3, 4], 'customRoleSlotTypeId': 2}
+_kept = _arena_now.getVehicleType(_info, 'plain')
+_pair = _arena_now.getVehicleType(_info, 'siege')
+assert _arena_now.getVehicleType(_info, '') is None
+_got = _enter('plain', [3, 4], 2)
+assert not _parsed and _got is not _kept and type(_got) is ModeDescr
+assert (_got.text, _got.secret(), hasattr(_got, 'unset')) == ('plain', 'kept', False)
+_got.optionalDevices[0] = 'x'
+_got.miscAttrs['a'] = 2
+assert _kept.optionalDevices == [None] and _kept.miscAttrs == {'a': 1}
+_pair.mode = 'siege'
+_got = _enter('siege', [3, 4], 2)
+assert not _parsed and _got.mode == 'default' and _got.siegeVehicleDescr is not _pair.siegeVehicleDescr
+for args in (('other', [3, 4], 2), ('plain', [3], 2), ('plain', [3, 4], 0), ('plain', [3, 4], 2, 'respawn')):
+    _enter(*args)
+    assert len(_parsed) == 1, args
+_arena_now.battleModifiers = object()
+_enter('plain', [3, 4], 2)
+assert _parsed == ['plain']
+_arena_now = ClientArena()
+_enter('plain', [3, 4], 2)
+assert _parsed == ['plain']
+assert sys._wot_cpu_opt_stats['descr_hits'] == 2 and sys._wot_cpu_opt_stats['descr_misses'] == 5
+assert sys._wot_cpu_opt_stats['errors'] == [], sys._wot_cpu_opt_stats['errors']
 
 def preload():
     app = CompoundAppearance()

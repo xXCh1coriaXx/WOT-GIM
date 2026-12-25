@@ -6,4 +6,5 @@
 
 void InitUiPacer(DWORD mainThreadId);
 void ShutdownUiPacer();
+void InitHiddenUiSkip();
 void SetBattleUiActive(bool active);

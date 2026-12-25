@@ -3,6 +3,7 @@
 #include "config.h"
 #include "frame_tracker.h"
 #include "hook_utils.h"
+#include "hidden_ui.h"
 #include "generated_manifest.h"
 #include "os_sched.h"
 #include "ui_pacer.h"
@@ -59,6 +60,27 @@ static PFN_GfxRemoveFromList g_origRemoveFromPlayList = nullptr;
 static PFN_GfxRemoveFromList g_origRemoveFromOptPlayList = nullptr;
 static PFN_As3NotifyHash g_fnAs3NotifyHash = nullptr;
 static PFN_As3GotoCleanup g_fnAs3GotoCleanup = nullptr;
+
+// Render thread only: see hidden_ui.h.
+using PFN_GfxUpdateTransform = void(__fastcall*)(uint8_t* node, void* hal, void* data, void* args, unsigned flags);
+using PFN_GfxNodeChanges = void(__fastcall*)(void* hal, void* context, uint8_t** pages, bool viewportChanged);
+using PFN_GfxQueueUpdate = void(__fastcall*)(uint8_t* root, uint8_t* node, unsigned flags);
+using PFN_GfxNodeData = const uint8_t*(__fastcall*)(void* entry);
+static PFN_GfxUpdateTransform g_origUpdateTransform = nullptr;
+static PFN_GfxNodeChanges g_origNodeChanges = nullptr;
+static PFN_GfxQueueUpdate g_fnQueueUpdate = nullptr;
+static PFN_GfxNodeData g_fnNodeData = nullptr;
+
+static void __fastcall Hook_GfxUpdateTransform(uint8_t* node, void* hal, void* data, void* args, unsigned flags) {
+    if (!hidden_ui::CanSkip(node)) g_origUpdateTransform(node, hal, data, args, flags);
+}
+
+static void __fastcall Hook_GfxNodeChanges(void* hal, void* context, uint8_t** pages, bool viewportChanged) {
+    hidden_ui::QueueShown(*pages, [](uint8_t* node) {
+        return (g_fnNodeData(hidden_ui::At<void*>(node, 0x28))[0xa] & 1) != 0;
+    }, g_fnQueueUpdate);
+    g_origNodeChanges(hal, context, pages, viewportChanged);
+}
 
 static uint8_t* g_optRebuildTail = nullptr;
 static unsigned long long g_sfOptFastLinks = 0;
@@ -296,7 +318,6 @@ static void __fastcall Hook_GfxAdvancePlayList(void* rawMovieImpl, uint8_t nextF
 
         uint8_t* prevTail = g_optRebuildTail;
         g_optRebuildTail = nullptr;
-
         uint8_t* node = *reinterpret_cast<uint8_t* const*>(movieImpl + 0x5328);
         while (node != nullptr) {
             uint8_t* next = *reinterpret_cast<uint8_t* const*>(node + 0x98);
@@ -608,6 +629,43 @@ void InitUiPacer(DWORD mainThreadId) {
     } else {
         OptLog(1, "WARNING: AS3 MarkPlayList prologue mismatch; skipping");
     }
+}
+
+void InitHiddenUiSkip() {
+    uintptr_t imgBase = 0;
+    if (!IsExpectedWotExe(&imgBase)) {
+        OptLog(1, "Hidden HUD skip off: EXE signature mismatch");
+        return;
+    }
+    static const uint8_t kUpdatePrologue[15] = {
+        0x48, 0x8b, 0xc4, 0x4c, 0x89, 0x40, 0x18, 0x48, 0x89, 0x50, 0x10, 0x48, 0x89, 0x48, 0x08
+    };
+    static const uint8_t kChangesPrologue[15] = {
+        0x44, 0x88, 0x4c, 0x24, 0x20, 0x48, 0x89, 0x54, 0x24, 0x10, 0x53, 0x56, 0x57, 0x41, 0x56
+    };
+    static const uint8_t kQueuePrologue[13] = {
+        0x83, 0x7a, 0x4c, 0x00, 0x7c, 0x17, 0x48, 0x8b, 0x81, 0xb0, 0x00, 0x00, 0x00
+    };
+    static const uint8_t kDataPrologue[13] = {
+        0x4c, 0x8b, 0xc1, 0x48, 0xb8, 0x67, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66
+    };
+    void* update = reinterpret_cast<void*>(imgBase + RVA_CPU_GFX_UPDATE_TRANSFORM);
+    void* changes = reinterpret_cast<void*>(imgBase + RVA_CPU_GFX_NODE_CHANGES);
+    g_fnQueueUpdate = reinterpret_cast<PFN_GfxQueueUpdate>(imgBase + RVA_CPU_GFX_QUEUE_UPDATE);
+    g_fnNodeData = reinterpret_cast<PFN_GfxNodeData>(imgBase + RVA_CPU_GFX_NODE_DATA);
+    void *origChanges = nullptr, *origUpdate = nullptr;
+    // The update on showing goes in first: alone it is harmless, but the skip needs it.
+    bool ok = memcmp(update, kUpdatePrologue, sizeof(kUpdatePrologue)) == 0 &&
+              memcmp(changes, kChangesPrologue, sizeof(kChangesPrologue)) == 0 &&
+              memcmp(reinterpret_cast<void*>(g_fnQueueUpdate), kQueuePrologue, sizeof(kQueuePrologue)) == 0 &&
+              memcmp(reinterpret_cast<const void*>(g_fnNodeData), kDataPrologue, sizeof(kDataPrologue)) == 0 &&
+              InstallDetour64(changes, reinterpret_cast<void*>(&Hook_GfxNodeChanges), sizeof(kChangesPrologue), &origChanges);
+    if (ok) {
+        g_origNodeChanges = reinterpret_cast<PFN_GfxNodeChanges>(origChanges);
+        ok = InstallDetour64(update, reinterpret_cast<void*>(&Hook_GfxUpdateTransform), sizeof(kUpdatePrologue), &origUpdate);
+        g_origUpdateTransform = reinterpret_cast<PFN_GfxUpdateTransform>(origUpdate);
+    }
+    OptLog(1, "Hidden HUD skip=%d", ok);
 }
 
 void ShutdownUiPacer() {

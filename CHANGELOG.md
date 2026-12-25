@@ -40,6 +40,9 @@
   - With several accounts, that choice goes to the account the Garage data came from, not the one selected in the app.
   - After **Remove everything** or a game update, automatic install waits for your next Apply. Before, it could put a mod back into the clean game, or hide the reminder to Apply again.
   - Prepared vehicles no longer stay on "Ready for Apply" after an Apply, and paused jobs say when to choose **Retry**.
+- **CPU optimizer, less work per frame** (measured in replays on an i7-10750H, not yet in a live battle):
+  - Hidden battle interface panels are no longer recalculated every frame; each is updated when it is shown (`UiHiddenOpt`). A checking build compared about 780,000 element positions in two replays, on Great Wall and Steppes, and found no difference.
+  - When a tank appears, its description is read once instead of twice, and its paint data is no longer worked out twice (part of `PythonEnterOpt`).
 - **CPU optimizer:** removed the custom memory allocator and the `RenderSyncOpt` experiment, which were already switched off, and `AutoExitBattleSec`, which did nothing. Installed copies show as out of date until the next Apply.
 - **Comparison pictures:** the Graphics page now shows moving shadows without and with the mod, from the same replay moment. **Compare shadows** opens them larger.
 - **Extended scenery detail** (in a replay on Cliff the picture looked the same with it on and off) costs less processor time: the shadow index it enlarges is filled with a faster loop, with identical shadows. In two replays each way on one PC, a frame took 5.05 ms instead of 5.32 ms to prepare (4.42 ms with the option off).

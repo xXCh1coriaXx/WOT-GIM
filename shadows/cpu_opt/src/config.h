@@ -31,6 +31,7 @@ struct CpuOptConfig {
 
     // Track F: UI Frame-Budget Pacing
     bool uiPaceOpt = false;
+    bool uiHiddenOpt = false;
 };
 
 void InitCpuOptConfigAndLog(HMODULE selfModule);

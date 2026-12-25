@@ -18,9 +18,9 @@ def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None, marker_idle=Fal
     sys._wot_cpu_opt_installed = True
     stats = {
         'gc_enter': 0, 'gc_exit': 0,
-        'outfit_calls': 0, 'outfit_skips': 0,
+        'outfit_calls': 0, 'outfit_skips': 0, 'outfit_data_hits': 0,
         'sticker_parks': 0, 'sticker_unparks': 0,
-        'dmg_kept': 0,
+        'dmg_kept': 0, 'descr_hits': 0, 'descr_misses': 0,
         'tab_loaded': 0, 'tab_skips': 0, 'tab_flushes': 0,
         'slot_hits': 0, 'slot_misses': 0, 'vc_cache_hits': 0, 'cb_cache_hits': 0, 'sf_py_deferred': 0,
         'hud_queued': 0, 'hud_splits': 0, 'postmortem_warm': 0,
@@ -176,10 +176,35 @@ def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None, marker_idle=Fal
 
             # Only reuse a previous successful setVehicle pass (as in V6).
             # A queued preload is not evidence that the component is live.
+            # The preload's camouflage, paint and decal values are kept for that first pass, which still
+            # creates the component but does not work the same values out again.
+            _orig_outfit_data = camouflages.getOutfitData
+            _outfit_data = [None, None]  # (values to reuse, values just worked out)
+
+            def _opt_outfit_data(appearance, *args, **kwargs):
+                reuse = _outfit_data[0]
+                if reuse is not None and reuse[0] is appearance:
+                    stats['outfit_data_hits'] += 1
+                    return reuse[1]
+                data = _orig_outfit_data(appearance, *args, **kwargs)
+                _outfit_data[1] = (appearance, data)
+                return data
+
             def _opt_fashions(appearance, cgfQueue=None):
-                if isinstance(appearance, CompoundAppearance):
-                    appearance._wot_opt_outfit = None
-                return _orig_fashions(appearance, cgfQueue)
+                if not isinstance(appearance, CompoundAppearance):
+                    return _orig_fashions(appearance, cgfQueue)
+                appearance._wot_opt_outfit = appearance._wot_opt_outfit_data = None
+                _outfit_data[1] = None
+                try:
+                    result = _orig_fashions(appearance, cgfQueue)
+                    made = _outfit_data[1]
+                finally:
+                    _outfit_data[1] = None
+                if cgfQueue is not None and made is not None and made[0] is appearance:
+                    sig = _outfit_signature(appearance)
+                    if sig is not None:
+                        appearance._wot_opt_outfit_data = (sig, made[1])
+                return result
 
             def _opt_apply_outfit(self):
                 stats['outfit_calls'] += 1
@@ -187,12 +212,19 @@ def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None, marker_idle=Fal
                 if sig is not None and sig == getattr(self, '_wot_opt_outfit', None) and self.isComponentsCreated:
                     stats['outfit_skips'] += 1
                     return
+                kept = getattr(self, '_wot_opt_outfit_data', None)
                 self._wot_opt_outfit = None
-                result = _orig_apply_outfit(self)
+                if sig is not None and kept is not None and kept[0] == sig:
+                    _outfit_data[0] = (self, kept[1])
+                try:
+                    result = _orig_apply_outfit(self)
+                finally:
+                    _outfit_data[0] = None
                 if sig is not None and self.isComponentsCreated:
                     self._wot_opt_outfit = sig
                 return result
 
+            camouflages.getOutfitData = _opt_outfit_data
             camouflages.updateFashions = _opt_fashions
 
             def _opt_ca_attach_stickers(self, *args, **kwargs):
@@ -260,7 +292,7 @@ def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None, marker_idle=Fal
 
             def _opt_destroy(self, *args, **kwargs):
                 self._wot_opt_destroying = True
-                self._wot_opt_outfit = None
+                self._wot_opt_outfit = self._wot_opt_outfit_data = None
                 self._wot_opt_stickers_parked = None
                 self._wot_opt_stickers_kept = False
                 return _orig_destroy(self, *args, **kwargs)
@@ -302,6 +334,74 @@ def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None, marker_idle=Fal
             VCls._Vehicle__setDamageStickers = _opt_set_dmg
         except Exception:
             pass
+
+        # The arena parses every tank's description while loading. A tank that appears parses the same
+        # string again (twice with a siege mode), so give it a private copy of the arena's result.
+        try:
+            _slot_type = type(type('_Slot', (object,), {'__slots__': ('a',)}).a)
+            import BigWorld as _BW
+            _arena_cls = __import__('ClientArena', fromlist=['ClientArena']).ClientArena
+            _orig_arena_type = _arena_cls.getVehicleType
+            _orig_get_descr = VCls.getDescr
+            _strip_descr = _VMod._stripVehCompDescrIfRoaming
+
+            def _descr_key(descr, progression, slot):
+                return descr, tuple(progression or ()), slot or 0
+
+            def _clone_mode(src):
+                if hasattr(src, '__dict__'):
+                    raise TypeError('unexpected descriptor layout')
+                dst = object.__new__(type(src))
+                for cls in type(src).__mro__:
+                    for slot in vars(cls).values():
+                        if type(slot) is not _slot_type:
+                            continue
+                        try:
+                            value = slot.__get__(src)
+                        except AttributeError:
+                            continue
+                        # Lists and dicts can be edited in place, so the copies must not share them.
+                        if type(value) in (list, dict):
+                            value = type(value)(value)
+                        slot.__set__(dst, value)
+                return dst
+
+            def _clone_descr(src):
+                if src.hasSiegeMode:
+                    # A new pair starts in the default mode, as a newly parsed one does.
+                    return type(src)(_clone_mode(src.defaultVehicleDescr), _clone_mode(src.siegeVehicleDescr))
+                return _clone_mode(src)
+
+            def _opt_arena_type(self, vehInfo, compDescr):
+                descr = _orig_arena_type(self, vehInfo, compDescr)
+                if descr is not None:
+                    try:
+                        key = _descr_key(compDescr, vehInfo['vehPostProgression'], vehInfo['customRoleSlotTypeId'])
+                        self.__dict__.setdefault('_wot_opt_descrs', {})[key] = (descr, self.battleModifiers)
+                    except Exception as e:
+                        if len(stats['errors']) < 8:
+                            stats['errors'].append('descr_keep:' + repr(e))
+                return descr
+
+            def _opt_get_descr(self, respawnCompactDescr):
+                if respawnCompactDescr is None:
+                    try:
+                        kept = getattr(_BW.player().arena, '_wot_opt_descrs', {}).get(_descr_key(
+                            _strip_descr(self.publicInfo.compDescr), self.vehPostProgression, self.customRoleSlotTypeId))
+                        if kept is not None and kept[1] is self.battleModifiers:
+                            descr = _clone_descr(kept[0])
+                            stats['descr_hits'] += 1
+                            return descr
+                    except Exception as e:
+                        if len(stats['errors']) < 8:
+                            stats['errors'].append('descr_copy:' + repr(e))
+                    stats['descr_misses'] += 1
+                return _orig_get_descr(self, respawnCompactDescr)
+
+            _arena_cls.getVehicleType = _opt_arena_type
+            VCls.getDescr = _opt_get_descr
+        except Exception as e:
+            stats['errors'].append('descr_init:' + repr(e))
 
         try:
             from gui.impl.battle.battle_page.tab_view import TabView as _TabView
