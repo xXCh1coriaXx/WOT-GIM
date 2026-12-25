@@ -1037,25 +1037,8 @@
                 <p class="muted" id="automationBaselineNote" role="status"></p>
               </section>
               <section class="card" aria-labelledby="appAudioTitle" id="appAudioCard">
-                <h3 class="card-title" id="appAudioTitle">Sound &amp; music</h3>
-                <p class="muted">Subtle mechanical clicks and notification chimes default on. Scrolling, typing and hovering stay quiet.</p>
-                <label class="toggle-row"><input type="checkbox" role="switch" id="cfgAudioMuted"> Mute all interface audio</label>
-                <div class="audio-row">
-                  <label class="toggle-row"><input type="checkbox" role="switch" id="cfgAudioSfx" checked> Mechanical interaction sounds</label>
-                  <div class="audio-vol">
-                    <input type="range" id="cfgAudioSfxVol" min="0" max="100" value="35" aria-label="Interaction sound volume">
-                    <span id="cfgAudioSfxVolVal">35%</span>
-                    <button type="button" class="btn btn-secondary btn-xs" id="btnTestSfx">Test</button>
-                  </div>
-                </div>
-                <div class="audio-row">
-                  <label class="toggle-row"><input type="checkbox" role="switch" id="cfgAudioNotifs" checked> Notification chimes</label>
-                  <div class="audio-vol">
-                    <input type="range" id="cfgAudioNotifVol" min="0" max="100" value="45" aria-label="Notification chime volume">
-                    <span id="cfgAudioNotifVolVal">45%</span>
-                    <button type="button" class="btn btn-secondary btn-xs" id="btnTestNotif">Test</button>
-                  </div>
-                </div>
+                <h3 class="card-title" id="appAudioTitle">Music</h3>
+                <label class="toggle-row"><input type="checkbox" role="switch" id="cfgAudioMuted"> Mute music</label>
                 <div class="audio-row">
                   <label class="toggle-row"><input type="checkbox" role="switch" id="cfgAudioAmbience"> Background music (optional)</label>
                   <div class="audio-vol">

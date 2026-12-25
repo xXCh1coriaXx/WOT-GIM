@@ -1521,9 +1521,6 @@ fn handle_get(
             let kind = q("kind");
             let stems: &[&str] = match kind {
                 "ambience" => &["garage_ambience.flac", "garage_ambience.mp3", "garage_ambience.ogg", "garage_ambience.wav"],
-                "click" => &["click.wav", "click.ogg", "click.mp3"],
-                "toggle" => &["toggle.wav", "toggle.ogg", "toggle.mp3"],
-                "notify" => &["notify.wav", "notify.ogg", "notify.mp3"],
                 _ => return send_json(stream, 404, &json!({"error": "Unknown audio kind"}), false, close),
             };
             let mut candidates: Vec<PathBuf> = Vec::new();
@@ -2382,7 +2379,7 @@ fn handle_mutating(
                     .and_then(|v| v.as_object())
                     .cloned()
                     .unwrap_or_default();
-                for k in ["muted", "sfx", "notifications", "ambience"] {
+                for k in ["muted", "ambience"] {
                     if let Some(v) = ao.get(k) {
                         let Some(b) = v.as_bool() else {
                             return send_json(stream, 400, &json!({"error": format!("Invalid audio.{k}")}), false, close);
@@ -2390,7 +2387,7 @@ fn handle_mutating(
                         norm.insert(k.into(), Value::Bool(b));
                     }
                 }
-                for k in ["sfx_volume", "notification_volume", "ambience_volume"] {
+                for k in ["ambience_volume"] {
                     if let Some(v) = ao.get(k) {
                         let Some(f) = v.as_f64().filter(|x| x.is_finite() && (0.0..=1.0).contains(x)) else {
                             return send_json(stream, 400, &json!({"error": format!("Invalid audio.{k}")}), false, close);
