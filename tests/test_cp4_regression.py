@@ -25,6 +25,24 @@ class TestCheckpoint4Regression(unittest.TestCase):
                 (root / "audio" / "click.wav").write_bytes(b"RIFF")
                 self.assertEqual(sound("click"), (200, b"RIFF"))
 
+    def test_music_that_came_with_the_app_gives_way_to_the_players_own_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = root / "app"
+            (app / "audio").mkdir(parents=True)
+            (app / "audio" / "garage_ambience.mp3").write_bytes(b"bundled")
+            cfg_path = root / "config.json"
+            cfg_path.write_text(json.dumps({"schema_version": 1, "game_dir": "", "tanks": []}), encoding="utf-8")
+            env = {"LOCALAPPDATA": str(root), "WOT_GIM_APP_ROOT": str(app)}
+            with RustHostServer(cfg_path, data_dir=root, game_dir=root, extra_env=env) as srv:
+                def music():
+                    return srv.request("GET", "/api/game-audio?kind=ambience")[:2]
+
+                self.assertEqual(music(), (200, b"bundled"))
+                (root / "audio").mkdir()
+                (root / "audio" / "garage_ambience.wav").write_bytes(b"own")
+                self.assertEqual(music(), (200, b"own"))
+
     def test_audio_ui_state_validation_and_persistence_without_touching_config(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

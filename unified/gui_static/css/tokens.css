@@ -84,6 +84,13 @@
   --shade-soft: rgba(0, 0, 0, 0.3);
   --shade: rgba(0, 0, 0, 0.45);
   --shade-deep: rgba(0, 0, 0, 0.65);
+  --hangar-art: url("/api/game-art?kind=garage&name=hangar"); /* game interface art: no tank, no map */
+  --workshop-art: url("/api/game-art?kind=garage&name=workshop");
+  --stop-line: #c2382f;
+  --stop-top: #35201e;
+  --stop-bottom: #1a100f;
+  --stop-hover-top: #a3322b;
+  --stop-hover-bottom: #641a16;
   --font-sans: "Roboto", Tahoma, Arial, sans-serif;
   --font-heading: "Roboto Condensed", "Arial Narrow", "Bahnschrift", var(--font-sans);
   --font-mono: "Cascadia Code", Consolas, "Courier New", monospace;

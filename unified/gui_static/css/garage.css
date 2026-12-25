@@ -20,7 +20,7 @@
   z-index: -1;
 }
 .garage-scene::before {
-  background: url("/api/game-art?kind=garage&name=backdrop") center 48% / cover;
+  background: var(--hangar-art) center 78% / cover;
   animation: garage-settle 1.4s ease-out both;
   transform-origin: 72% 45%;
 }
@@ -28,8 +28,8 @@
 @keyframes garage-settle { from { transform: scale(1.045); } }
 @media (prefers-reduced-motion: reduce) { .garage-scene::before { animation: none; } }
 .garage-scene::after {
-  background: linear-gradient(90deg, #101417fa, #101417b0 28%, transparent 65%),
-    linear-gradient(0deg, var(--bg-base), transparent 58%);
+  background: linear-gradient(90deg, #101417cc, #10141740 40%, transparent 70%),
+    linear-gradient(0deg, var(--bg-base), transparent 28%);
 }
 .garage-kicker { font: 700 13px var(--font-heading); letter-spacing: .17em; text-transform: uppercase; color: var(--accent-hover); }
 .garage-kicker::before { content:""; display:inline-block; width:24px; height:3px; margin:0 10px 3px 0; background:var(--accent); }
@@ -137,6 +137,7 @@ html { scroll-padding-block: 120px 190px; }
   .garage-scene { padding-top: 16px; }
   .garage-scene .tile-grid { margin-top: 12px; }
 }
-/* With the activity panel open there is no room beside the column. */
+/* With the activity panel open there is no room beside the column, so the scene is only as tall as its content. */
+.app-shell:has(.activity-drawer:not(.collapsed)) .garage-scene { min-height: 0; }
 .app-shell:has(.activity-drawer:not(.collapsed)) .garage-scene > :not(.hangar-stage) { max-width: 1030px; }
 .app-shell:has(.activity-drawer:not(.collapsed)) .hangar-stage { display: none !important; }

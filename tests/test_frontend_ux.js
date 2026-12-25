@@ -650,6 +650,6 @@ test("skin.css takes every colour from tokens.css", () => {
 test("Defeat text is readable, and the page's sound and optimizer wording is true", () => {
   assert.match(readGui("css/pages.css"), /\.result-loss\s*\{\s*color:\s*var\(--err-text\)/);
   const html = readGui("index.html");
-  assert.match(html, /Background music needs your own file/);
+  assert.match(html, /To use your own music, put garage_ambience\.mp3/);
   assert.doesNotMatch(html, /efficiency cores/);
 });

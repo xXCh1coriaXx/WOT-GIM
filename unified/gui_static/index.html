@@ -1059,7 +1059,7 @@
                     <span id="cfgAudioAmbienceVolVal">20%</span>
                   </div>
                 </div>
-                <p class="muted">Background music needs your own file: put garage_ambience.mp3, .ogg, .wav or .flac in %LOCALAPPDATA%\WOT-GIM\audio, then restart the app.</p>
+                <p class="muted">To use your own music, put garage_ambience.mp3, .ogg, .wav or .flac in %LOCALAPPDATA%\WOT-GIM\audio, then restart the app. If your copy of the app came with music, your own file replaces it.</p>
               </section>
               <section class="card" aria-labelledby="appWindowTitle">
                 <h3 class="card-title" id="appWindowTitle">App window</h3>
@@ -1241,7 +1241,6 @@
             <span class="pill-badge pill-amber" id="activityNotifBadge" hidden>0</span>
           </div>
           <div class="drawer-controls">
-            <button type="button" class="btn btn-ghost btn-xs" id="btnClearLog" hidden>Clear</button>
             <button type="button" class="btn btn-ghost btn-xs" id="btnToggleDrawer" aria-expanded="false" aria-controls="drawerBody">Activity &amp; log</button>
           </div>
         </div>
@@ -1250,9 +1249,9 @@
 
         <div class="drawer-body" id="drawerBody">
           <div class="activity-centre" id="activityCentre">
-            <div class="activity-col">
+            <div class="activity-col" id="activityJobsCol" hidden>
               <h4>Background jobs</h4>
-              <div id="activityJobsList"><p class="muted">No background jobs recorded yet.</p></div>
+              <div id="activityJobsList"></div>
             </div>
             <div class="activity-col">
               <div class="activity-col-head">
@@ -1261,6 +1260,10 @@
               </div>
               <div id="activityNotifsList"><p class="muted">No notifications yet.</p></div>
             </div>
+          </div>
+          <div class="activity-col-head log-head">
+            <h4>Log</h4>
+            <button type="button" class="btn btn-ghost btn-xs" id="btnClearLog">Clear</button>
           </div>
           <div class="log-tail" id="logTail" role="log" aria-live="off" tabindex="0" aria-label="Log"></div>
         </div>

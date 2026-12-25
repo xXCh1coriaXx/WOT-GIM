@@ -465,7 +465,8 @@ function applyAreaHtml(model, { compact }) {
     ? model.buttons.filter((b) => PAGE_NAV_ACTIONS[b.id] !== state.page)
     : model.buttons;
   const primary = buttons.find((b) => b.role === "primary");
-  const rest = buttons.filter((b) => b !== primary);
+  const stop = buttons.find((b) => b.id === "cancel");
+  const rest = buttons.filter((b) => b !== primary && b !== stop);
   const button = (b, cls) =>
     `<button type="button" class="btn ${cls}" data-apply-action="${b.id}"${b.disabled ? " disabled" : ""}>${escapeHtml(b.id === "details" ? "Review changes" : b.label)}</button>`;
   const notes = [...model.notes];
@@ -485,6 +486,7 @@ function applyAreaHtml(model, { compact }) {
     </div>
     <div class="apply-actions">
       ${primary ? button(primary, "btn-go apply-main") : ""}
+      ${stop ? button(stop, "btn-stop apply-main") : ""}
       <div class="apply-links">${rest.map((b) => button(b, "btn-ghost btn-sm")).join("")}</div>
     </div>`;
 }
@@ -643,11 +645,10 @@ async function saveForLater() {
 
 export function setDrawerOpen(open) {
   state.drawerCollapsed = !open;
-  if (open) flushPendingLog();
   $("activityDrawer").classList.toggle("collapsed", !open);
-  $("btnToggleDrawer").textContent = open ? "Hide activity & log" : "Activity & log";
+  if (open) flushPendingLog(); // after it is visible, so the log can scroll to its end
+  $("btnToggleDrawer").textContent = open ? "Hide" : "Activity & log";
   $("btnToggleDrawer").setAttribute("aria-expanded", String(open));
-  $("btnClearLog").hidden = !open;
   $("logTail").setAttribute("aria-live", open ? "polite" : "off");
   renderActivityQueue();
 }

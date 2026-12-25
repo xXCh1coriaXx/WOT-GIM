@@ -43,6 +43,9 @@ ISCC_INSTALL_CMD = ("winget install --id JRSoftware.InnoSetup -e --scope user "
                     "--accept-source-agreements --accept-package-agreements")
 
 
+MUSIC_TYPES = (".flac", ".mp3", ".ogg", ".wav")
+
+
 def log(msg: str) -> None:
     print(f"[installer] {msg}", flush=True)
 
@@ -229,6 +232,18 @@ def stage_rust_host(stage_dir: Path = STAGE, manifest: dict | None = None, skip_
     log("staged " + " + ".join(artifacts))
 
 
+def stage_music(source: Path, stage_dir: Path = STAGE) -> None:
+    ext = source.suffix.lower()
+    if ext not in MUSIC_TYPES:
+        die(f"--music must be one of {', '.join(MUSIC_TYPES)}: {source}")
+    if not source.is_file():
+        die(f"--music file not found: {source}")
+    dest = stage_dir / "audio" / f"garage_ambience{ext}"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, dest)
+    log(f"staged {source.name} as background music; share this installer only if you may share the music")
+
+
 def verify_stage_manifest(stage_dir: Path = STAGE, manifest: dict | None = None) -> None:
     data = manifest if manifest is not None else load_dist_manifest(ROOT)
     for rel in data.get("required_stage_files", ()):
@@ -326,6 +341,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="Optional path to write a JSON manifest (paths, sizes, SHA-256) of the staged directory.")
     parser.add_argument("--skip-native-build", action="store_true",
                         help="Reuse already-built proxy, cpu_opt, and Rust release binaries instead of rebuilding them.")
+    parser.add_argument("--music", type=Path, default=None,
+                        help="Your own audio file to install as the background music. The installer gets '-music' in its name.")
     return parser.parse_args(argv)
 
 
@@ -347,6 +364,8 @@ def main(argv: list[str] | None = None) -> None:
             run([sys.executable, "-B", ROOT / "shadows" / builder])
     stage_app(stage_dir, manifest)
     stage_rust_host(stage_dir, manifest, skip_build=args.skip_native_build)
+    if args.music is not None:
+        stage_music(args.music, stage_dir)
     verify_stage_manifest(stage_dir, manifest)
     smoke_check(stage_dir)
     if args.manifest_out is not None:
@@ -357,7 +376,7 @@ def main(argv: list[str] | None = None) -> None:
         return
     out_dir = args.out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
-    base = f"WOT-GIM-Setup-{version}"
+    base = f"WOT-GIM-Setup-{version}" + ("-music" if args.music is not None else "")
     run([iscc, f"/DAppVersion={version}", f"/DFileVersion={version.split('-')[0]}", f"/DStageDir={stage_dir}", f"/DOutputDir={out_dir}",
          f"/DOutputBase={base}", INSTALLER / "wot-gim.iss"])
     exe = out_dir / f"{base}.exe"

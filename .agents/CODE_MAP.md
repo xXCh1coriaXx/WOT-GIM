@@ -97,7 +97,7 @@ shaders.py: game_files:26,stock_shader:39,+7
 ## unified/gui_static/
 app.js: -
 comparison.js: loadTextureImage:5,syncViewportPannable:21,+13
-js/accounts.js: activeAccountRecord:15,automationPrefs:20,+11
+js/accounts.js: activeAccountRecord:15,automationPrefs:20,+12
 js/api.js: getSession:3,apiFetch:23,+2
 js/apply.js: countGraphicsOptions:8,joinNames:12,+17
 js/audio.js: clamp01:32,normalizeAudioPrefs:37,+16

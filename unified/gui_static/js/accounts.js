@@ -302,6 +302,21 @@ export function renderAutomationSettings() {
   }
 }
 
+// The same notice several times in a row is one row with a count.
+export function groupNotices(notices) {
+  const groups = [];
+  for (const n of notices) {
+    const last = groups[groups.length - 1];
+    if (last && last.title === n.title && last.message === n.message) {
+      last.count += 1;
+      last.read = last.read && n.read;
+    } else {
+      groups.push({ ...n, count: 1 });
+    }
+  }
+  return groups;
+}
+
 export function renderActivityCentre() {
   const auto = state.automation;
   const modePill = $("activityModeBadge");
@@ -321,8 +336,9 @@ export function renderActivityCentre() {
 
   const list = $("activityJobsList");
   if (list) {
+    $("activityJobsCol").hidden = !jobs.length;
     if (!jobs.length) {
-      list.innerHTML = '<p class="muted">No background jobs recorded yet.</p>';
+      list.innerHTML = "";
     } else {
       list.innerHTML = jobs.slice(0, 12).map((j) => {
         const cls = j.status === "done" || j.status === "ready_to_apply" ? "pill-green"
@@ -355,7 +371,7 @@ export function renderActivityCentre() {
   const notifList = $("activityNotifsList");
   if (notifList) {
     notifList.innerHTML = notifs.length
-      ? notifs.slice(0, 8).map((n) => `<div class="auto-notif-row ${n.read ? "is-read" : ""}"><strong>${escapeHtml(n.title)}</strong><span>${escapeHtml(n.message)}</span></div>`).join("")
+      ? groupNotices(notifs).slice(0, 8).map((n) => `<div class="auto-notif-row ${n.read ? "is-read" : ""}"><strong>${escapeHtml(n.title)}${n.count > 1 ? ` <span class="notif-count">×${n.count}</span>` : ""}</strong><span>${escapeHtml(n.message)}</span></div>`).join("")
       : '<p class="muted">No notifications yet.</p>';
   }
 }

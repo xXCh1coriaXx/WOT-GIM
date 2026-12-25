@@ -1505,7 +1505,8 @@ fn handle_get(
             };
             let mut candidates: Vec<PathBuf> = Vec::new();
             let local_audio = wotgim_core::paths::local_appdata_wotgim().join("audio");
-            for dir in [state.data_root.join("audio"), local_audio] {
+            // The player's own files win over music that came with the installer.
+            for dir in [state.data_root.join("audio"), local_audio, state.app_root.join("audio")] {
                 for stem in stems {
                     candidates.push(dir.join(stem));
                 }

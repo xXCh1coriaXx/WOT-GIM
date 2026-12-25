@@ -91,6 +91,16 @@
 .btn-go:hover:not(:disabled)::after { transform: translateX(320%) skewX(-18deg); transition: transform 0.55s ease; }
 .btn-go:disabled { filter: none; background: linear-gradient(180deg, var(--bg-hover), var(--bg-surface)); color: var(--text-dim); }
 
+/* Cancel while a job runs: the battle button's frame in red, in Apply's place. */
+.btn-stop,
+.btn-stop:hover:not(:disabled) {
+  border: 1px solid var(--go-edge);
+  box-shadow: inset 0 0 0 1px var(--stop-line), inset 0 0 0 2px var(--bevel-dark), inset 0 2px 0 var(--bevel-light), 0 2px 8px var(--bevel-dark);
+  color: var(--text-main);
+}
+.btn-stop { background: linear-gradient(180deg, var(--stop-top), var(--stop-bottom)); }
+.btn-stop:hover:not(:disabled) { background: linear-gradient(180deg, var(--stop-hover-top), var(--stop-hover-bottom)); }
+
 /* Panels. */
 .card, .fold, .apply-hero {
   background: var(--grain), linear-gradient(160deg, var(--panel-top), var(--panel-bottom));

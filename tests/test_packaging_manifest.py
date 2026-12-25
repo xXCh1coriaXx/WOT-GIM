@@ -130,6 +130,18 @@ class PackagingManifestTests(unittest.TestCase):
                     shutil.copy2(REPO_ROOT / rel, Path(tmp) / rel)
             self.assertEqual(proxy_source_id(proxy_copy), proxy_source_id(REPO_ROOT / "shadows" / "proxy"))
 
+    def test_music_is_staged_only_when_given_and_must_be_audio(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            song = Path(tmp) / "My song.MP3"
+            song.write_bytes(b"ID3")
+            stage = Path(tmp) / "stage"
+            build_installer.stage_music(song, stage)
+            self.assertEqual((stage / "audio" / "garage_ambience.mp3").read_bytes(), b"ID3")
+            for bad in (Path(tmp) / "missing.mp3", Path(tmp) / "notes.txt"):
+                with self.assertRaises(SystemExit):
+                    build_installer.stage_music(bad, stage)
+        self.assertFalse([f for f in build_installer.app_files(REPO_ROOT) if "garage_ambience" in f])
+
     def test_iss_uninstall_delete_covers_all_staged_python_dirs(self):
         files = build_installer.app_files(REPO_ROOT)
         py_dirs = sorted({Path(rel).parent.as_posix().replace("/", "\\") for rel in files if rel.endswith(".py")})

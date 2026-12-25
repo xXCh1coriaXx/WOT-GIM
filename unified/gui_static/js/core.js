@@ -478,11 +478,13 @@ function logLine(line, level) {
 }
 
 function appendLogNodes(tail, nodes) {
+  // Follow new lines only while the log is at its end, so reading older lines is not interrupted.
+  const following = tail.scrollHeight - tail.scrollTop - tail.clientHeight < 24;
   tail.appendChild(nodes);
   while (tail.childElementCount > MAX_LOG_LINES) {
     tail.firstElementChild.remove();
   }
-  tail.scrollTop = tail.scrollHeight;
+  if (following) tail.scrollTop = tail.scrollHeight;
 }
 
 let progressTimer = null;
@@ -597,7 +599,11 @@ export function connectSSE() {
     try {
       const d = JSON.parse(ev.data);
       if (!acceptEvent(d)) return;
+      const finished = (jobs) => jobs.filter((j) => j.status === "done").length;
+      const finishedBefore = finished(state.jobs);
       state.jobs = Array.isArray(d.jobs) ? d.jobs : [];
+      // One finished step of a longer run: read the new tank status now, job_done comes only at the very end.
+      if (finished(state.jobs) > finishedBefore) scheduleRefreshStatus();
       const running = state.jobs.some((j) => j.status === "running" || j.status === "queued");
       renderActivityQueue();
       updateBuildingBadges();

@@ -924,7 +924,7 @@ fn get_gui_art_index(game_dir: &str) -> GuiArtIndex {
             return hit.clone();
         }
     }
-    if let Some(disk_hit) = load_persisted::<GuiArtIndex>("gui_art_index.json", &fp, 8) {
+    if let Some(disk_hit) = load_persisted::<GuiArtIndex>("gui_art_index.json", &fp, 9) {
         if let Ok(mut g) = mem.lock() {
             if g.len() > 2 {
                 g.clear();
@@ -951,6 +951,11 @@ fn get_gui_art_index(game_dir: &str) -> GuiArtIndex {
     const CLASSES: &[&str] = &["lightTank", "mediumTank", "heavyTank", "AT-SPG", "SPG"];
     let mut wanted_art: HashMap<String, String> = HashMap::new();
     wanted_art.insert("gui/maps/loading/defaults/loading_01.png".into(), "garage:backdrop".into());
+    wanted_art.insert("gui/maps/icons/offers/background.png".into(), "garage:hangar".into());
+    wanted_art.insert(
+        "gui/maps/icons/prestige/globalOnboardingView/eliteVehicleList/background.png".into(),
+        "garage:workshop".into(),
+    );
     for id in ["02", "06", "07", "08", "09", "10"] {
         wanted_art.insert(format!("gui/maps/loading/defaults/loading_{id}.png"), format!("scene:{id}"));
     }
@@ -1063,7 +1068,7 @@ fn get_gui_art_index(game_dir: &str) -> GuiArtIndex {
         screen_maps: map_screen,
         art,
     };
-    save_persisted("gui_art_index.json", &fp, 8, &index);
+    save_persisted("gui_art_index.json", &fp, 9, &index);
     if let Ok(mut g) = mem.lock() {
         if g.len() > 2 {
             g.clear();
@@ -1137,7 +1142,7 @@ pub fn game_art(game_dir: &str, kind: &str, name: &str) -> Option<(String, Strin
         "flag" | "nation" => format!("{kind}:{}", game_nation(name)),
         "class" => format!("class:{name}"),
         "scene" => format!("scene:{name}"),
-        "garage" if name == "backdrop" => "garage:backdrop".into(),
+        "garage" if matches!(name, "backdrop" | "hangar" | "workshop") => format!("garage:{name}"),
         // By definition id: the id is looked up, it never becomes part of a path.
         "attachment" => {
             let id: i64 = name.trim().parse().ok().filter(|&n| n > 0)?;

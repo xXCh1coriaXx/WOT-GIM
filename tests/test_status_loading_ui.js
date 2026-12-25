@@ -116,6 +116,26 @@ test("The queue under the footer shows only while the log is open", () => {
   assert.match(element("activityQueue").innerHTML, /Tiger/);
 });
 
+test("Queue rows say a short status and keep the detail in the tooltip", () => {
+  const { ui, element } = load();
+  ui.state.drawerCollapsed = false;
+  ui.state.jobs = [{ id: 1, label: "Core", status: "done", percent: 100, detail: "Installed OK (12 files)" },
+    { id: 2, label: "Tiger", status: "running", percent: 71, detail: "Sharpening hull" }, { id: 3, label: "Maus", status: "queued", percent: 0 }];
+  ui.renderActivityQueue();
+  const html = element("activityQueue").innerHTML;
+  assert.deepEqual([...html.matchAll(/class="queue-status[^"]*"[^>]*>([^<]*)</g)].map((m) => m[1]), ["Done", "71%", "Queued"]);
+  assert.match(html, /title="[^"]*Installed OK \(12 files\)/);
+});
+
+test("Repeated notices become one with a count, and stay unread while any is", async () => {
+  const accounts = fs.readFileSync(path.join(guiJs, "accounts.js"), "utf8");
+  const body = accounts.match(/export (function groupNotices[\s\S]*?\r?\n\})/)[1];
+  const groupNotices = vm.runInNewContext(`(${body})`);
+  const notice = (title, read) => ({ title, message: "m", read });
+  const groups = groupNotices([notice("A", true), notice("A", false), notice("B", true), notice("A", true)]);
+  assert.equal(groups.map((g) => `${g.title}${g.count}${g.read}`).join(), "A2false,B1true,A1true");
+});
+
 test("Garage limits the initial grid and searches and sorts beyond the first batch", () => {
   const { ui, element } = load();
   const tanks = Array.from({length: 100}, (_, i) => ({key: "v" + i, display_name: "Tank " + i, tier: 5}));

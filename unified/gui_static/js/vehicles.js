@@ -156,6 +156,17 @@ import { openTextureComparison } from "../comparison.js";
     (same || box.querySelector("input"))?.focus({ preventScroll: true });
   }
 
+  // Status events redraw this page many times during a build. Unchanged markup stays, or a picture that takes a moment
+  // to load would start again each time and never show.
+  function setHtml(el, html) {
+    if (el._html === html && el.childElementCount) {
+      for (const box of el.querySelectorAll('input[type="checkbox"]')) box.checked = box.defaultChecked;
+      return;
+    }
+    el._html = html;
+    el.innerHTML = html;
+  }
+
   export function renderVehicleHeader(tank) {
     if (tank) keepListFocus(() => drawVehicleHeader(tank));
   }
@@ -163,7 +174,7 @@ import { openTextureComparison } from "../comparison.js";
   function drawVehicleHeader(tank) {
     const { st, exists, needsRebuild, checking, pillClass, pillText } = tankStatusInfo(tank);
     const info = tankInfo(tank, state.vehicleFacts);
-    $("vehHeaderIcon").innerHTML = `<img class="vehicle-preview-image" src="/api/vehicle-icon?size=big&vehicle=${encodeURIComponent(tank.vehicle_dir)}" alt="" />`;
+    setHtml($("vehHeaderIcon"), `<img class="vehicle-preview-image" src="/api/vehicle-icon?size=big&vehicle=${encodeURIComponent(tank.vehicle_dir)}" alt="" />`);
     $("vehHeaderTitle").closest(".tank-head").style.setProperty("--flag", `url('${gameArtUrl("flag", tank.nation || "")}')`);
     $("vehHeaderTitle").textContent = info.name;
     $("vehHeaderTitle").title = tank.vehicle_dir || "";
@@ -229,18 +240,18 @@ import { openTextureComparison } from "../comparison.js";
       const vehCamos = garageVeh?.camos || [];
       garageCamosRow.hidden = false;
       if (!state.garage?.available) {
-        garageCamosList.innerHTML = '<p class="muted">Open the game\'s Garage once and its camouflages show up here.</p>';
+        setHtml(garageCamosList, '<p class="muted">Open the game\'s Garage once and its camouflages show up here.</p>');
       } else if (!vehCamos.length) {
-        garageCamosList.innerHTML = '<p class="muted">This tank has no camouflage equipped in your garage.</p>';
+        setHtml(garageCamosList, '<p class="muted">This tank has no camouflage equipped in your garage.</p>');
       } else if (state.camoCatalogError) {
-        garageCamosList.innerHTML = `<p class="muted">Could not load camouflage patterns: ${escapeHtml(state.camoCatalogError)}</p>`;
+        setHtml(garageCamosList, `<p class="muted">Could not load camouflage patterns: ${escapeHtml(state.camoCatalogError)}</p>`);
       } else if (!state.camoCatalogLoaded) {
-        garageCamosList.innerHTML = '<p class="muted">Loading camouflages…</p>';
+        setHtml(garageCamosList, '<p class="muted">Loading camouflages…</p>');
         loadCamoCatalog();
       } else {
         const textures = vehCamos.map((c) => state.camoCatalog.find((tex) => tex.entry === c.entry)).filter(Boolean);
         const labels = camoLabels(vehCamos.map((c) => ({ name: c.name || state.camoCatalog.find((tex) => tex.entry === c.entry)?.name, entry: c.entry })));
-        garageCamosList.innerHTML = vehCamos.map((c, i) => {
+        setHtml(garageCamosList, vehCamos.map((c, i) => {
           const tex = textures.find((item) => item.entry === c.entry);
           const selected = state.camoSelection.has(c.entry);
           if (!tex) return `<p class="muted">${escapeHtml(labels[i].text)}: not in this game version</p>`;
@@ -252,7 +263,7 @@ import { openTextureComparison } from "../comparison.js";
             <div class="catalog-stats"><span class="pill">${escapeHtml(textureTargetLabel(tex, state.camoScale, reason))}</span>${tex.built ? '<span class="pill pill-green">Built</span>' : tex.cache_file ? '<span class="pill">Sharpened before</span>' : ''}</div>
             <label class="toggle-row"><input type="checkbox" data-vehicle-camo="${escapeHtml(tex.entry)}" data-blocked="${Boolean(reason)}" ${selected ? 'checked' : ''} ${reason && !selected ? 'disabled' : ''}> ${escapeHtml(reason || 'Make sharper')}</label>
           </article>`;
-        }).join("");
+        }).join(""));
         garageCamosList.onclick = (event) => {
           const button = event.target.closest("[data-vehicle-camo-preview]");
           if (button) openTextureComparison(textures, Number(button.dataset.vehicleCamoPreview));
@@ -337,14 +348,14 @@ import { openTextureComparison } from "../comparison.js";
       return;
     }
     if (!attachments.length) {
-      list.innerHTML = '<p class="muted">Open the game\'s Garage once to see the attachments your tanks have equipped.</p>';
+      setHtml(list, '<p class="muted">Open the game\'s Garage once to see the attachments your tanks have equipped.</p>');
       return;
     }
     const selected = selectedAttachments();
     const status = state.status?.attachments;
     const savedIds = new Set(state.savedConfig?.attachment_ids || []);
     const previews = [];
-    list.innerHTML = attachments.map((item) => {
+    setHtml(list, attachments.map((item) => {
       const label = attachmentLabel(item.id, item.name, garageAttachmentNames());
       const assets = item.textures || [];
       const previewButtons = assets.map((asset) => {
@@ -369,7 +380,7 @@ import { openTextureComparison } from "../comparison.js";
           ${assets.length ? `Make sharper (${attachmentScale()}×)` : escapeHtml(item.blocked_reason || "No supported textures")}
         </label>
       </article>`;
-    }).join("");
+    }).join(""));
     list.onclick = (event) => {
       const button = event.target.closest("[data-attachment-preview]");
       if (button) openTextureComparison(previews, Number(button.dataset.attachmentPreview));
