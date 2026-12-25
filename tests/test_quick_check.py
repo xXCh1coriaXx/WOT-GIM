@@ -42,6 +42,34 @@ def _make_fake_game(base: Path, version: str, build: str, exe_bytes: bytes = b"E
 
 
 class QuickCheckIsolationTests(unittest.TestCase):
+    def test_budget_and_report_agree_with_exit_status(self):
+        for fast, limit in ((True, 10), (False, 45)):
+            for elapsed in (limit, limit + 0.001):
+                with self.subTest(fast=fast, elapsed=elapsed), tempfile.TemporaryDirectory() as temp:
+                    report = Path(temp) / "report.json"
+                    args = ["quick_check", "--scratch-root", temp, "--fixture-dir", temp,
+                            "--json-report", str(report)] + (["--fast"] if fast else [])
+                    with (
+                        mock.patch.object(sys, "argv", args),
+                        mock.patch.object(sys, "stdout"),
+                        mock.patch.object(os, "environ", os.environ.copy()),
+                        mock.patch.object(quick_check, "time") as clock,
+                        mock.patch.object(quick_check, "_validate_game_dir", return_value=[]),
+                        mock.patch.object(quick_check, "doc_budgets", return_value=True),
+                        mock.patch.object(quick_check, "sources", return_value=True),
+                        mock.patch.object(quick_check, "run", return_value=True),
+                        mock.patch.object(quick_check, "run_python_tests", return_value=True),
+                    ):
+                        clock.monotonic.side_effect = [0, elapsed]
+                        clock.time.return_value = 1
+                        status = quick_check.main()
+                    result = json.loads(report.read_text(encoding="utf-8"))
+                    self.assertEqual(status, int(elapsed > limit))
+                    self.assertEqual(result["passed"], status == 0)
+                    self.assertTrue(result["independent_passed"])
+                    self.assertEqual(result["budget_exceeded"], elapsed > limit)
+                    self.assertEqual(result["budget_sec"], limit)
+
     def test_rejects_traversal_and_windows_junction_with_zero_writes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "scratch"
