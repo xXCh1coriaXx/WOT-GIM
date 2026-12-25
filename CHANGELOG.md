@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+- **Security:** a web page open in your browser could ask the running app for a file on another computer, and Windows would then try to sign in to that computer. The app now refuses such requests before opening anything.
+- **Restore and uninstall:**
+  - Both work again after a game update. The mod's own DLL and INI files are removed, and a game program the app does not recognise is left alone.
+  - Another tool's files in the game folder no longer make Restore fail or stop the uninstaller. They stay where they are and the log lists them. The same goes for your own game configs and for password-protected mods.
+  - Restore also removes this app's packages from older `mods` version folders, and after a game update the log lists anything it left behind.
+  - Uninstall restores every game client the app applied mods to, starting with clients you Apply to from now on. A leftover folder without the game no longer blocks it.
+  - If the settings file is damaged, the uninstaller restores the game folders Apply recorded. With none recorded, it asks before it continues without restoring.
+- **After a game update,** turning every Game program option off and pressing Apply now removes the app's DLL and INI files. Before, Apply refused that step and only Restore could do it. The command-line `--apply` skips these options with a message instead of failing.
+  - The app compares the full game build, as Apply does, and not only the `mods` folder name. An update that keeps the folder name no longer leaves an Apply that can never finish.
+  - Another tool's `d3d11.dll` or `version.dll` is no longer mistaken for this app's, and options that are all off no longer show a game version warning.
+- **Fixes:**
+  - Moving the storage folders stops before copying if a different file with the same name is already there. It used to overwrite that file.
+  - A blocked settings save now gives an error instead of possibly leaving a half-written file.
+  - A new install starts with no camouflage selected and a streaming profile that fits your graphics card.
+  - "Sharpened before" now appears for textures already in the cache.
+  - Adding, changing or removing your own camouflage image now marks the camouflage package for a rebuild. If you already use one, this happens once after the update.
+  - Work folders left behind by an interrupted build are cleaned up.
+  - Setup refuses a colour model download that does not match the expected file.
+- **Interface fixes:**
+  - Going back to a tank that is still loading shows its own textures.
+  - Keyboard focus stays where it was after you change styles, camouflage or attachments.
+  - A failed job stays named in the footer, and defeats in the battle list are easier to read.
+  - Notifications make a sound without a sound file, and Settings says where to put your own background music.
+  - The Development task list keeps its scroll position.
+- **CPU optimizer:** removed the custom memory allocator, which was already switched off, and `AutoExitBattleSec`, which did nothing. Installed copies show as out of date until the next Apply.
 - **Extended scenery detail** (not yet compared by eye in a battle) costs less processor time: the shadow index it enlarges is filled with a faster loop, with identical shadows. In two replays each way on one PC, a frame took 5.05 ms instead of 5.32 ms to prepare (4.42 ms with the option off).
 - **Development:** the spike profiler (`Profile=1`) also samples the TBB worker threads, and `ProfileFromFrame` lets it record the start of a battle.
 - **Shader fixes and speed** (not yet tried in game; measured on one saved frame at 2560×1440):

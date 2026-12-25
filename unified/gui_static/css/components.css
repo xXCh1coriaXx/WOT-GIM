@@ -421,8 +421,7 @@
   outline: none;
 }
 
-.catalog-card,
-.tex-card {
+.catalog-card {
   content-visibility: auto;
   contain-intrinsic-size: 260px 210px;
 }

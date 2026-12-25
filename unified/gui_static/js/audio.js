@@ -164,8 +164,36 @@ export function playNotificationChime(level = "ok") {
   if (!shouldPlayNotification(audioPrefs)) return false;
   const ac = ensureContext();
   if (!ac) return false;
-  playGameBuffer("notify", audioPrefs.notification_volume);
+  loadGameBuffer("notify").then((decoded) => {
+    if (decoded) playGameBuffer("notify", audioPrefs.notification_volume);
+    else playSynthChime(ac, level);
+  });
   return true;
+}
+
+// The built-in two-note chime, for when there is no sound file.
+function playSynthChime(ac, level) {
+  try {
+    const t = ac.currentTime;
+    const freqs = level === "err" ? [320, 240] : level === "warn" ? [420, 350] : [440, 587.33];
+    const peak = Math.min(0.18, audioPrefs.notification_volume * 0.16);
+    freqs.forEach((f, idx) => {
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = "sine";
+      const start = t + idx * 0.085;
+      osc.frequency.setValueAtTime(f, start);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(peak, start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.22);
+      osc.connect(gain);
+      gain.connect(ac.destination);
+      osc.start(start);
+      osc.stop(start + 0.25);
+    });
+  } catch {
+    // ignore playback error
+  }
 }
 
 // Plays on every page; only the settings and a hidden window (minimised, tray) stop it.

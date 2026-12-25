@@ -25,6 +25,7 @@ from textures.scripts.build_mod import (
 from textures.scripts.dds_pipeline import check_package_size, _resize_dxt5nm, TextureProgress
 from textures.scripts.tank_packer import _load_cache_png, _save_cache_png, _tank_model_identity
 from textures.scripts.wot_common import ATTACHMENT_WOTMOD, build_dds_header, calc_dxt_mip_size, parse_dds_header, write_wotmod_stored
+from textures.scripts.wot_lock import BUILD_WORK_DIR_PREFIX
 from textures.scripts.wot_discovery import DEFAULT_AM_MODEL as MODEL, DEFAULT_ANM_MODEL as NORMAL_MODEL, effective_upscale_factor
 
 DEFAULT_ATTACHMENT_CACHE_DIR = os.path.join(DEFAULT_CACHE_DIR, "attachments")
@@ -345,7 +346,7 @@ def is_attachment_archive(path):
             return (root.findtext("id") == "wotgim_attachments" and
                     any(child.tag is ET.Comment and (child.text or "").startswith(_PREFIX)
                         for child in root))
-    except (OSError, KeyError, ET.ParseError, BadZipFile):
+    except Exception:  # Any mod can be here: passwords, damaged data and odd XML encodings all raise differently.
         return False
 
 
@@ -451,7 +452,7 @@ def build_attachment_wotmod(game_dir, out_dir, assets, *, upscale_mode="ai", com
                 if progress_cb:
                     progress_cb({"phase": "attachments", "current": index, "total": len(records), **stats.completed(index, Path(entry).stem, top.get("cache_hit", False))})
             yield "meta.xml", _metadata(recipe)
-    with TemporaryDirectory(dir=output.parent) as work:
+    with TemporaryDirectory(prefix=BUILD_WORK_DIR_PREFIX, dir=output.parent) as work:
         staged = Path(work) / ATTACHMENT_WOTMOD
         write_wotmod_stored(str(staged), entries(work))
         check_package_size(staged)

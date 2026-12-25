@@ -1,5 +1,5 @@
 import { $, escapeHtml, state } from "./state.js";
-import { installHealthLine, patchDayLine } from "./apply.js";
+import { installHealthLine, isRealFailure, patchDayLine } from "./apply.js";
 import { apiFetch } from "./api.js";
 import { computeConfigDiff } from "./core.js";
 import { renderApplyArea, renderGameStatus } from "./shell.js";
@@ -214,7 +214,7 @@ let lastReportedDirty = false;
     updateMaintenanceButtons();
     $("sseDot").className = running ? "status-dot running" : "status-dot connected";
     if (!running) {
-      $("activityStatusText").textContent = "Ready";
+      $("activityStatusText").textContent = isRealFailure(state.lastOutcome) ? state.lastOutcome.message || "That didn't work" : "Ready";
     }
   }
 

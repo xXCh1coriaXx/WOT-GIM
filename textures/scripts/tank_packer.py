@@ -62,6 +62,7 @@ from textures.scripts.dds_pipeline import (
     replace_owned_package,
 )
 from textures.scripts import dml_upscaler
+from textures.scripts.wot_lock import BUILD_WORK_DIR_PREFIX
 from textures.scripts.upscale_runner import _upscale_rgb
 
 
@@ -541,7 +542,7 @@ def build_texture_wotmod(
     fd, staged = tempfile.mkstemp(prefix=".tank-", suffix=".wotmod.tmp", dir=out_dir)
     os.close(fd)
     try:
-        with tempfile.TemporaryDirectory(dir=out_dir) as work_dir:
+        with tempfile.TemporaryDirectory(prefix=BUILD_WORK_DIR_PREFIX, dir=out_dir) as work_dir:
             sz = write_wotmod_stored(
                 staged, ordered_entries(work_dir),
                 meta={

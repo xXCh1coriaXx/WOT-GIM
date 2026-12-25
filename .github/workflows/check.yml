@@ -1,5 +1,8 @@
 name: check
-on: [push, pull_request]
+on:
+  push:
+    branches: [main, dev/2.0]
+  pull_request:
 permissions:
   contents: read
 

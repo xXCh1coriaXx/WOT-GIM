@@ -22,9 +22,13 @@ def main() -> None:
     feature = parser.parse_args().feature
     if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", feature) or (ROOT / feature).is_reserved():
         parser.error("Use a single feature name with letters, digits, underscores or hyphens.")
-    branch = subprocess.check_output(["git", "branch", "--show-current"], cwd=ROOT, text=True)
-    if branch.strip() != "dev/2.0":
-        parser.error("Run from the dev/2.0 integration checkout.")
+    # A linked worktree has a .git file, not a folder; the new one would be nested below it.
+    commits = subprocess.run(["git", "rev-parse", "HEAD", "refs/heads/dev/2.0"],
+                             cwd=ROOT, capture_output=True, text=True)
+    heads = commits.stdout.split()
+    if not (ROOT / ".git").is_dir() or commits.returncode or heads[0] != heads[1]:
+        parser.error("Run from the main checkout with HEAD on the same commit as dev/2.0: "
+                     "it supplies the build outputs for a branch cut from dev/2.0.")
 
     parent = ROOT.parent / "worktrees"
     target = parent / feature

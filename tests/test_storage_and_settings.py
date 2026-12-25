@@ -21,7 +21,6 @@ UNIFIED_DIR = os.path.join(REPO_ROOT, "unified")
 
 from textures.scripts import app_paths  # noqa: E402
 from textures.scripts import cache_report  # noqa: E402
-from shadows import profile_apply as spg  # noqa: E402
 from unified.core import storage
 from unified import unified_core  # noqa: E402
 from tests._rust_host import RustHostServer  # noqa: E402
@@ -554,8 +553,8 @@ class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
                 return resp.status, json.loads(raw.decode("utf-8"))
 
     @contextlib.contextmanager
-    def _running_server(self, cfg_path: str):
-        with RustHostServer(cfg_path, data_dir=os.path.dirname(cfg_path)) as host:
+    def _running_server(self, cfg_path: str, extra_env: dict[str, str] | None = None):
+        with RustHostServer(cfg_path, data_dir=os.path.dirname(cfg_path), extra_env=extra_env) as host:
             yield host, host.port, host.token
 
     def test_storage_refresh_scans_once_per_distinct_folder(self):
@@ -700,7 +699,8 @@ class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
                 "paths": {"storage_root": storage_root, "custom_folders": False},
             })
 
-            with self._running_server(cfg_path) as (_srv, port, token):
+            # The fake client lives in temp, so the host may treat the game as closed.
+            with self._running_server(cfg_path, {"WOT_GIM_TEST_GAME_CLOSED": "1"}) as (_srv, port, token):
                 # 1. GET /api/maintenance/stale-versions
                 st_stale, stale_data = self._req(port, "GET", "/api/maintenance/stale-versions")
                 self.assertEqual(st_stale, 200)
@@ -708,8 +708,7 @@ class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
                 self.assertEqual(versions, ["1.26.0.0", "1.27.0.0"])
 
                 # 2. POST /api/maintenance/clean-stale-versions
-                with mock.patch.object(spg, "ensure_game_closed"):
-                    st_clean, clean_data = self._req(port, "POST", "/api/maintenance/clean-stale-versions", {}, token=token)
+                st_clean, clean_data = self._req(port, "POST", "/api/maintenance/clean-stale-versions", {}, token=token)
                 self.assertEqual(st_clean, 200)
                 self.assertEqual(len(clean_data["removed"]), 2)
                 self.assertEqual(

@@ -1313,7 +1313,7 @@ class TestReplayLabHTTPAPI(unittest.TestCase):
         self.assertEqual(raw, png_bytes)
         self.assertEqual(hdrs.get("Content-Type"), "image/png")
         self.assertEqual(self._get("/api/map-icon?map=../evil")[0], 404)
-        self.assertEqual(self._get("/api/map-icon?map=missing_map")[0], 404)
+        self.assertEqual(self._request("GET", "/api/map-icon?map=missing_map", parse_json=False)[0], 204)
 
         # Blast wave amplification and replay-only packaging
         sample_prefab = json.dumps({

@@ -158,6 +158,9 @@ class LocateGameDirTests(unittest.TestCase):
                                return_value=[f'"{good}"', missing, good.upper() + os.sep]), \
                 mock.patch.object(wot_locate.glob, "glob", return_value=[other, good]):
             self.assertEqual(wot_locate.find_game_dirs(), [good, other])
+            with open(os.path.join(good, "version.xml"), "w", encoding="utf-8") as file:
+                file.write("<version.xml><version> v.9.9.9.9 Common Test #1 </version></version.xml>")
+            self.assertEqual(wot_locate.find_game_dirs(), [other, good])
 
     def test_default_game_dir_order(self):
         good = _make_client(os.path.join(self.root, "A"))

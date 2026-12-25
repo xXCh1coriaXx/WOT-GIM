@@ -55,6 +55,7 @@ from textures.scripts.dds_pipeline import (
     replace_owned_package,
 )
 from textures.scripts.upscale_runner import _upscale_rgb
+from textures.scripts.wot_lock import BUILD_WORK_DIR_PREFIX
 from textures.scripts.tank_packer import (
     _load_cache_png, _save_cache_png,
     _tank_model_identity, texture_model, migrate_legacy_tank_cache,
@@ -343,10 +344,10 @@ def build_camos_wotmod(
                 for pending in in_flight:
                     pending.cancel()
                 raise
-        yield "camos-source.json", json.dumps(camo_source_signatures(camos, upscale_mode), sort_keys=True).encode("utf-8")
+        yield "camos-source.json", json.dumps(camo_source_signatures(camos, upscale_mode, src_textures_dir), sort_keys=True).encode("utf-8")
 
     try:
-        with tempfile.TemporaryDirectory(dir=out_dir) as work_dir:
+        with tempfile.TemporaryDirectory(prefix=BUILD_WORK_DIR_PREFIX, dir=out_dir) as work_dir:
             temp_archive = os.path.join(work_dir, CAMOS_WOTMOD)
             sz = write_wotmod_stored(temp_archive, camo_entries(work_dir), meta={
                 "id": CAMOS_META_ID,

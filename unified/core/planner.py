@@ -4,6 +4,7 @@ import stat
 import threading
 import time
 import zipfile
+import zlib
 from collections import OrderedDict
 from dataclasses import dataclass
 from functools import lru_cache
@@ -127,7 +128,7 @@ def _wotmod_metadata(path: str) -> tuple[str, frozenset[str]] | None:
             except KeyError:
                 meta_xml = ""
             dds_entries = frozenset(n.lower() for n in zf.namelist() if n.lower().endswith(".dds"))
-    except (OSError, RuntimeError, UnicodeDecodeError, zipfile.BadZipFile):
+    except (OSError, EOFError, RuntimeError, UnicodeDecodeError, zipfile.BadZipFile, zlib.error):
         return None
     val = (meta_xml, dds_entries)
     with _WOTMOD_META_LOCK:
@@ -600,7 +601,9 @@ def _plan_sync_impl(
     native_apply = False
     native_blocked_reason = ""
     if not core_blocked and native_status and native_status.get("needs_apply"):
-        if native_status.get("version_match") and not native_status.get("blocked_reason"):
+        if native_status.get("cleanup_only"):
+            native_apply = True  # Another game version with every option off: only our own files go.
+        elif native_status.get("version_match") and not native_status.get("blocked_reason"):
             native_apply = True
         else:
             native_blocked_reason = str(native_status.get("blocked_reason") or "Client version mismatch")

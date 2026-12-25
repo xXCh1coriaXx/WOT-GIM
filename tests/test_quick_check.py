@@ -167,18 +167,11 @@ class QuickCheckIsolationTests(unittest.TestCase):
             self.assertTrue(data["independent_passed"])
             self.assertTrue(any(m.startswith("converter:") for m in data["missing_inputs"]), data)
 
-    def test_find_ruff_falls_back_to_venv_scripts_dir_and_none(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            py_dir = Path(tmp)
-            exe_name = "ruff.exe" if os.name == "nt" else "ruff"
-            with (
-                mock.patch.object(quick_check.shutil, "which", return_value=None),
-                mock.patch.object(quick_check.sys, "executable", str(py_dir / "python.exe")),
-            ):
-                self.assertIsNone(quick_check._find_ruff())
-                fake_ruff = py_dir / exe_name
-                fake_ruff.write_bytes(b"")
-                self.assertEqual(quick_check._find_ruff(), str(fake_ruff))
+    def test_ruff_runs_as_ci_does_and_is_skipped_only_when_not_importable(self):
+        with mock.patch.object(quick_check.shutil, "which", return_value=None):  # not on PATH
+            self.assertEqual(quick_check.ruff_command(), [sys.executable, "-m", "ruff", "check", "."])
+        with mock.patch.object(quick_check.importlib.util, "find_spec", return_value=None):
+            self.assertIsNone(quick_check.ruff_command())
 
     def test_run_propagates_env(self):
         with mock.patch.dict(os.environ, {}, clear=False):

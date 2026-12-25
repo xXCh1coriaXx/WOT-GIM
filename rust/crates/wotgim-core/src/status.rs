@@ -9,6 +9,7 @@ use crate::config::{
     CORE_WOTMOD, REPLAY_STUDIO_WOTMOD, SUPERSEDED_WOTMODS,
 };
 use crate::error::AppResult;
+use crate::install_health::xml_text;
 use crate::schema::{
     client_specific_vfs_keys, graphics_schema_json, native_feature_keys, shadow_int, vfs_feature_keys,
 };
@@ -774,6 +775,8 @@ fn check_game_log_precache(game_dir: &str) -> Value {
 
 struct ClientManifestInfo {
     version: String,
+    /// version.xml's version, client build and realm, as `check_client` in shadows/build.py compares them.
+    build: Option<[String; 3]>,
     off_patch_a1: Option<u64>,
     off_patch_b0: Option<u64>,
     off_patch_c0: Option<u64>,
@@ -800,6 +803,8 @@ fn read_client_manifest(app_root: &Path) -> ClientManifestInfo {
                 .and_then(|s| s.as_str())
                 .unwrap_or("2.4.2.1")
                 .to_string();
+            let text = |key: &str| v.get(key).and_then(Value::as_str).map(str::to_owned);
+            let build = text("CLIENT_VERSION").zip(text("CLIENT_BUILD")).map(|(ver, id)| [ver, id, "EU".to_owned()]);
             let off_patch_a1 = v.get("OFF_PATCH_A1").and_then(|x| x.as_u64());
             let off_patch_b0 = v
                 .get("OFF_PATCH_B")
@@ -819,6 +824,7 @@ fn read_client_manifest(app_root: &Path) -> ClientManifestInfo {
             let off_patch_e_asm = v.get("OFF_PATCH_E_ASM").and_then(|x| x.as_u64());
             return ClientManifestInfo {
                 version,
+                build,
                 off_patch_a1,
                 off_patch_b0,
                 off_patch_c0,
@@ -829,6 +835,7 @@ fn read_client_manifest(app_root: &Path) -> ClientManifestInfo {
     }
     ClientManifestInfo {
         version: "2.4.2.1".to_string(),
+        build: None,
         off_patch_a1: None,
         off_patch_b0: None,
         off_patch_c0: None,
@@ -1025,7 +1032,45 @@ fn proxy_source_id(dir: &Path) -> Option<String> {
     Some(id)
 }
 
-fn dll_install_state(installed_path: &Path, dist_path: &Path) -> (&'static str, bool, bool) {
+/// The game version when version.xml is not the build Apply accepts. Unreadable counts as ours.
+fn other_client_build(game_dir: &str, manifest: &ClientManifestInfo) -> Option<String> {
+    let expected = manifest.build.as_ref()?;
+    let xml = fs::read_to_string(Path::new(game_dir).join("version.xml")).ok()?;
+    let found = ["version", "client", "realm"].map(|tag| xml_text(&xml, tag));
+    (found != expected.each_ref().map(String::as_str)).then(|| format!("{} ({})", found[0], found[2]))
+}
+
+/// Proxy builds from before the DLL carried its INI name. Same list as LEGACY_PROXY_SHA256 in shadows/exe_patches.py.
+const LEGACY_PROXY_SHA256: [&str; 8] = [
+    "8555786bccb30ed5d490b44fc1e853e3251e46166301e1aaea47ee545858311d",
+    "be4bbbe7aa3ef8e4e76658857996d401ac1e545d6c2e27b424d581a991932c0c",
+    "5bbd662ed3220f4b4c9d654aa2b2036a95b113f15b9f36964a7ceee1960678aa",
+    "e7edcd1506daa8a6d8d09d25617c78bd93ab3c694f7820ce061f652d749b059f",
+    "fe7c655a2b7315cc7d3a9d1e9241580f14019d500c805f896340a5d409d82cc9",
+    "141e71cc54984ebe36476d1293a9177d2afaa55b2393925dc8161d3226ef4427",
+    "751475d40df46e4ec9fa3837d6c9615fe83be436d5a89462038be12d58a3c02b",
+    "23480dfe370c1cfc0f0fec5a13969bbf42b1e9dc828168023e1d311ef9d7ebe8",
+];
+
+/// Whether a DLL is one of our builds, as in `proxy_artifact_status` (shadows/profile_apply.py): it names our INI file.
+fn is_our_dll(path: &Path, ini_name: &str) -> bool {
+    type Cache = HashMap<PathBuf, ((u64, u128), bool)>;
+    static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
+    let Some(stat) = file_stat_token(path) else { return false };
+    if let Some((seen, ours)) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|c| c.get(path)) {
+        if *seen == stat {
+            return *ours;
+        }
+    }
+    let Ok(bytes) = fs::read(path) else { return false }; // Not cached: the file may only be locked for now.
+    let marker: Vec<u8> = ini_name.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let ours = bytes.windows(marker.len()).any(|part| part == marker)
+        || sha256_file_cached(path).is_some_and(|hash| LEGACY_PROXY_SHA256.contains(&hash.as_str()));
+    CACHE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(path.to_path_buf(), (stat, ours));
+    ours
+}
+
+fn dll_install_state(installed_path: &Path, dist_path: &Path, ini_name: &str) -> (&'static str, bool, bool) {
     if !installed_path.is_file() {
         return ("absent", false, false);
     }
@@ -1036,8 +1081,7 @@ fn dll_install_state(installed_path: &Path, dist_path: &Path) -> (&'static str, 
             }
         }
     }
-    // Present on disk; treat as recognized if it looks like our deployment (sibling INI or dist match)
-    ("outdated", false, true)
+    if is_our_dll(installed_path, ini_name) { ("outdated", false, true) } else { ("unrecognized", false, false) }
 }
 
 fn inspect_native_shadow(
@@ -1060,12 +1104,15 @@ fn inspect_native_shadow(
 
 
     let exe_insp = inspect_exe_light(&exe_path, manifest);
-    let mut version_match = version.is_empty() || version == verified_ver;
-    let mut blocked_reason = if !version_match {
-        format!("This needs game version {verified_ver}; yours is {version}.")
+    let other_version = if version.is_empty() || version == verified_ver {
+        other_client_build(game_dir, manifest)
     } else {
-        String::new()
+        Some(version.to_owned())
     };
+    let mut version_match = other_version.is_none();
+    let mut blocked_reason = other_version.as_ref().map_or_else(String::new, |found| {
+        format!("This needs game version {verified_ver}; yours is {found}.")
+    });
     if matches!(exe_insp.state.as_str(), "MISMATCH" | "UNKNOWN") {
         version_match = false;
         if blocked_reason.is_empty() {
@@ -1100,7 +1147,7 @@ fn inspect_native_shadow(
     });
     let (proxy_state, current_proxy, recognized_proxy) = if proxy_dll {
         if dist_proxy.is_file() {
-            dll_install_state(&proxy_dll_path, &dist_proxy)
+            dll_install_state(&proxy_dll_path, &dist_proxy, "eu_shadow_proxy.ini")
         } else {
             // Without a local dist build to hash-compare against, treat proxy+INI as current
             let has_ini = proxy_ini_path.is_file();
@@ -1111,7 +1158,7 @@ fn inspect_native_shadow(
     };
     let (cpu_opt_state, current_cpu, recognized_cpu) = if cpu_dll {
         if dist_cpu.is_file() {
-            dll_install_state(&cpu_dll_path, &dist_cpu)
+            dll_install_state(&cpu_dll_path, &dist_cpu, "wot_cpu_opt.ini")
         } else {
             let has_ini = cpu_ini_path.is_file();
             if has_ini { ("current", true, true) } else { ("unrecognized", false, false) }
@@ -1182,6 +1229,11 @@ fn inspect_native_shadow(
     let needs_apply = exe_present
         && ((any_want && (!exe_matches || !proxy_matches || !cpu_opt_matches))
             || (!any_want && (recognized_proxy || recognized_cpu || recognized_patch)));
+    // Apply removes our files from a game version we do not support, unless its EXE is one we patched.
+    let cleanup_only = needs_apply && !any_want && !recognized_patch && other_version.is_some();
+    if cleanup_only {
+        blocked_reason.clear();
+    }
 
     let atlas_active = proxy_dll && ini_enabled;
     let cpu_active = cpu_dll && cpu_ini_ok;
@@ -1213,6 +1265,7 @@ fn inspect_native_shadow(
         "proxy_installed": proxy_dll,
         "cpu_opt_installed": cpu_dll,
         "needs_apply": needs_apply,
+        "cleanup_only": cleanup_only,
     });
 
     let mut feature_states = Map::new();
@@ -1656,14 +1709,11 @@ pub fn get_unified_status(
     let camos_build = include_camos && (!selection_matches || camos_rebuild);
     let camos_sync = include_camos && selection_matches && !camos_rebuild && !camos_copy_synced;
     let camos_remove = !include_camos && camos_client_exists;
-    let native_apply = native_shadow
-        .get("needs_apply")
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
-        && native_shadow
-            .get("version_match")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+    let native_needed = native_shadow["needs_apply"].as_bool().unwrap_or(false);
+    let native_apply = native_needed
+        && ["version_match", "cleanup_only"]
+            .iter()
+            .any(|key| native_shadow[*key].as_bool().unwrap_or(false));
 
     let mut summary = Vec::new();
     if !superseded_remove.is_empty() || camos_remove || !tanks_remove.is_empty() {
@@ -1723,7 +1773,7 @@ pub fn get_unified_status(
         "replay_studio_action": st_action,
         "replay_studio_error": "",
         "native_apply": native_apply,
-        "native_blocked_reason": native_shadow["blocked_reason"],
+        "native_blocked_reason": if native_needed { native_shadow["blocked_reason"].clone() } else { json!("") },
         "superseded_remove": superseded_remove,
         "cleanup_preserved": [],
         "package_errors": [],
@@ -2138,7 +2188,7 @@ fn fmt_gib(bytes: u64) -> String {
     format!("{:.1} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
 }
 
-fn vram_streaming_profile(vram_bytes: u64) -> &'static str {
+pub(crate) fn vram_streaming_profile(vram_bytes: u64) -> &'static str {
     let gib = vram_bytes as f64 / (1024.0 * 1024.0 * 1024.0);
     if gib >= 15.0 {
         "enthusiast"

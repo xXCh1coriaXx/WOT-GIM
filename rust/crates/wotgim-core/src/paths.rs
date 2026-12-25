@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
 pub const FALLBACK_GAME_DIR: &str = r"C:\Games\World_of_Tanks_EU";
 pub const VALID_STARTUP_TABS: &[&str] = &["tanks", "vehicles", "shadows", "replays"];
@@ -236,7 +236,7 @@ pub fn update_gui_state(changes: Map<String, Value>) {
 
 static ATOMIC_WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
 
-/// Atomically write `bytes` to `path` using a unique per-write temp file and bounded rename retries.
+/// Atomically write `bytes` to `path` using a unique per-write temp file, a disk flush and bounded rename retries.
 pub(crate) fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
@@ -247,28 +247,8 @@ pub(crate) fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> Result<(), String
     let seq = ATOMIC_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let tmp = path.with_file_name(format!(".{file_name}.{}.{seq}.tmp", std::process::id()));
-    if let Err(e) = fs::write(&tmp, bytes) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("Could not write {}: {e}", tmp.display()));
-    }
-    let mut last_err = None;
-    for attempt in 0..4 {
-        match fs::rename(&tmp, path) {
-            Ok(()) => return Ok(()),
-            Err(e) => {
-                last_err = Some(e);
-                if attempt < 3 {
-                    std::thread::sleep(Duration::from_millis(15));
-                }
-            }
-        }
-    }
-    let _ = fs::remove_file(&tmp);
-    Err(format!(
-        "Could not replace {}: {}",
-        path.display(),
-        last_err.map(|e| e.to_string()).unwrap_or_default()
-    ))
+    crate::config::write_then_rename(&tmp, path, bytes)
+        .map_err(|e| format!("Could not save {}: {e}", path.display()))
 }
 
 fn write_gui_state(path: &Path, data: Map<String, Value>) {
@@ -586,7 +566,14 @@ pub fn find_game_dirs() -> Vec<String> {
             out.push(cleaned);
         }
     }
+    out.sort_by_key(|dir| is_common_test(Path::new(dir)));
     out
+}
+
+/// Common Test clients sort last, so a new setup picks the game people play.
+fn is_common_test(game_dir: &Path) -> bool {
+    fs::read(game_dir.join("version.xml"))
+        .is_ok_and(|xml| String::from_utf8_lossy(&xml).to_ascii_lowercase().contains("common test"))
 }
 
 pub fn default_game_dir() -> String {

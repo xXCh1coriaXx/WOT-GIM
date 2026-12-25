@@ -16,7 +16,7 @@ from unittest import mock
 
 from shadows import profile_apply as spg
 from shadows.proxy_config import ProxySettings, load_ini, save_ini
-from tests._rust_host import RustHostServer
+from tests._rust_host import RustHostServer, write_version_xml
 from unified import verify_unified as vu
 from unified.core import deployer
 from unified.core.config import normalize_shadows
@@ -43,7 +43,7 @@ class NativeSettingsTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
 
-    def game(self, version=f"v.{LIVE_VERSION} #1"):
+    def game(self, version=""):
         game = self.tmp / "game"
         (game / "win64").mkdir(parents=True, exist_ok=True)
         (game / "win64/WorldOfTanks.exe").write_bytes(b"exe")
@@ -52,7 +52,7 @@ class NativeSettingsTests(unittest.TestCase):
         (game / "win64/d3d11.dll").write_bytes(dll.read_bytes() if dll.is_file() else b"dll")
         dll = spg.DIST_CPU_OPT_DLL
         (game / "win64/version.dll").write_bytes(dll.read_bytes() if dll.is_file() else b"dll")
-        (game / "version.xml").write_text(f"<version.xml><version> {version} </version></version.xml>", encoding="utf-8")
+        write_version_xml(game, version)
         return game
 
     def python_check(self, game, shadows, version=LIVE_VERSION):

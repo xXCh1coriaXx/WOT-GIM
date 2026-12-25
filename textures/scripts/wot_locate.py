@@ -61,8 +61,16 @@ def _registry_install_locations() -> list[str]:
     return found
 
 
+def _is_common_test(path: str) -> bool:
+    try:
+        with open(os.path.join(path, "version.xml"), encoding="utf-8", errors="replace") as file:
+            return "common test" in file.read().lower()
+    except OSError:
+        return False
+
+
 def find_game_dirs() -> list[str]:
-    """Every valid client root found, registry entries first, without duplicates."""
+    """Every valid client root found, registry entries first, Common Test clients last, without duplicates."""
     candidates = _registry_install_locations()
     if sys.platform == "win32":
         candidates += sorted(glob.glob(_COMMON_GLOB))
@@ -76,7 +84,7 @@ def find_game_dirs() -> list[str]:
         seen.add(key)
         if is_game_dir(path):
             result.append(path)
-    return result
+    return sorted(result, key=_is_common_test)
 
 
 def find_game_dir() -> str:

@@ -16,6 +16,14 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
+def write_version_xml(game: Path, version: str = "") -> None:
+    """Write version.xml for the supported client, or for another game version."""
+    supported = json.loads((REPO_ROOT / "client_manifest.json").read_text(encoding="utf-8"))
+    (game / "version.xml").write_text(
+        f"<version.xml><version> {version or supported['CLIENT_VERSION']} </version><meta>"
+        f"<client>{supported['CLIENT_BUILD']}</client><realm>EU</realm></meta></version.xml>", encoding="utf-8")
+
+
 def _newest_rust_source(exe_mtime: float) -> Path | None:
     rust_root = REPO_ROOT / "rust"
     candidates = [rust_root / "Cargo.toml"]

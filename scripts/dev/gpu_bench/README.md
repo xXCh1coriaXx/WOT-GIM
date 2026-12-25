@@ -27,6 +27,8 @@ zig c++ -O2 -std=c++17 scripts/dev/gpu_bench/dispatch_bench.cpp -ld3d11 -ldxgi -
 python scripts/dev/gpu_bench/extract.py '<capture.rdc>' "$out/frame10650" --pass dyn7=4368 --pass dyn18=4404 --pass vol1=4414 --cast --cost
 ```
 
+`--dry-run` checks the inputs and prints the job without starting RenderDoc. `--timeout` sets how many seconds to wait for it (default 600).
+
 The example event IDs belong to SHD-007 frame 10650. Find event IDs for other captures
 with the Frame Inspector. Use `--renderdoc <qrenderdoc.exe>` from a feature worktree.
 Use only the modes needed. The cost export has the median of three counter passes

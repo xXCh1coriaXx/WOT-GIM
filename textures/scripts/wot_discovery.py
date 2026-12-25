@@ -835,13 +835,31 @@ def resolve_camo_specs(game_dir: str, paths: set[str] | None = None, scale: int 
 CAMO_RECIPE_VERSION = 3
 
 
-def camo_source_signatures(specs: list[CamoTexture], upscale_mode="ai") -> dict[str, str]:
+def _camo_override_token(directory: str, entry: str) -> str:
+    """Signature suffix for the user's override of `entry`; empty when there is none."""
+    stem = Path(entry).stem
+    # Same candidates and order as dds_pipeline._find_custom_override.
+    for ext in (".png", ".tga", ".dds", "_hd.png", "_hd.tga", "_hd.dds"):
+        path = os.path.join(directory, stem + ext)
+        if os.path.isfile(path):
+            with open(path, "rb") as handle:
+                return f":o{ext}-{hashlib.sha256(handle.read()).hexdigest()}"
+    return ""
+
+
+def camo_source_signatures(specs: list[CamoTexture], upscale_mode="ai",
+                           src_textures_dir: str | None = None) -> dict[str, str]:
     from textures.scripts.camo_packer import camo_cache_model
+    from textures.scripts.dds_pipeline import DEFAULT_SRC_TEXTURES_DIR
+
+    directory = DEFAULT_SRC_TEXTURES_DIR if src_textures_dir is None else src_textures_dir
+    overrides = {item.entry: _camo_override_token(directory, item.entry)
+                 for item in specs} if os.path.isdir(directory) else {}
 
     tokens = {kind: camo_cache_model(kind, DEFAULT_AM_MODEL, upscale_mode)[0]
               for kind in {item.texture_type for item in specs}}
     return {
-        item.entry: f"{tokens[item.texture_type]}:{item.cache_key}:{item.target_width}x{item.target_height}:{item.encoding}:r{CAMO_RECIPE_VERSION}" + ("" if upscale_mode == "ai" else f":{upscale_mode}")
+        item.entry: f"{tokens[item.texture_type]}:{item.cache_key}:{item.target_width}x{item.target_height}:{item.encoding}:r{CAMO_RECIPE_VERSION}" + ("" if upscale_mode == "ai" else f":{upscale_mode}") + overrides.get(item.entry, "")
         for item in specs
     }
 

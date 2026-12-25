@@ -466,7 +466,7 @@
               <input type="checkbox" role="switch" id="shCpuOpt" aria-describedby="shCpuOptDesc" />
               <span class="option-text">
                 <strong>CPU &amp; frame-time optimizer</strong>
-                <span class="option-desc" id="shCpuOptDesc"><span title="Pins the main, render and TBB threads to performance cores, moves background work to efficiency cores and caps TBB workers.">Keeps the game's main threads on your fastest CPU cores, caches tank looks and smooths interface updates to reduce stutter.</span></span>
+                <span class="option-desc" id="shCpuOptDesc"><span title="Pins the main, render and TBB threads to performance cores and caps TBB workers.">Keeps the game's main threads on your fastest CPU cores, caches tank looks and smooths interface updates to reduce stutter.</span></span>
                 <small class="field-hint warn" id="shCpuOptHint" hidden></small>
               </span>
             </label>
@@ -1055,6 +1055,7 @@
                     <span id="cfgAudioAmbienceVolVal">20%</span>
                   </div>
                 </div>
+                <p class="muted">Background music needs your own file: put garage_ambience.mp3, .ogg, .wav or .flac in %LOCALAPPDATA%\WOT-GIM\audio, then restart the app.</p>
               </section>
               <section class="card" aria-labelledby="appWindowTitle">
                 <h3 class="card-title" id="appWindowTitle">App window</h3>

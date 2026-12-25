@@ -333,7 +333,7 @@ class RustPatchDayStatusTests(unittest.TestCase):
 
     def status_for(self, mods_version):
         import tempfile
-        from tests._rust_host import RustHostServer
+        from tests._rust_host import RustHostServer, write_version_xml
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         game = root / "game"
         (game / "res" / "packages").mkdir(parents=True)
@@ -342,8 +342,7 @@ class RustPatchDayStatusTests(unittest.TestCase):
         (game / "paths.xml").write_text(f'<root><Paths><Path mask="*.wotmod">mods/{mods_version}</Path></Paths>'
                                         '<Packages><Package>res/packages/dummy.pkg</Package></Packages></root>',
                                         encoding="utf-8")
-        (game / "version.xml").write_text(f"<version.xml><version> v.{mods_version} #1 </version></version.xml>",
-                                          encoding="utf-8")
+        write_version_xml(game, "" if mods_version == SUPPORTED_MODS else f"v.{mods_version} #1")
         cfg = root / "config.json"
         cfg.write_text(json.dumps({"schema_version": 1, "game_dir": str(game), "tanks": [],
                                    "shadows": {"water_effects": True, "cpu_opt": True, "terrain_visuals": True}}),

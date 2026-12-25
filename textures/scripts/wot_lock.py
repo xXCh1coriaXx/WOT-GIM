@@ -4,6 +4,7 @@ from contextlib import contextmanager, ExitStack
 import hashlib
 import msvcrt
 import os
+import shutil
 import tempfile
 
 from unified.core.errors import BusyError
@@ -35,13 +36,15 @@ def mutation_lock(game_dir: str, out_dir: str, *extra_dirs: str):
 
 # Staging files our builders create in the output folder; an interrupted build leaves them behind.
 _BUILD_TEMP_FILES = ((".tank-", ".wotmod.tmp"), (".unified-core-", ".tmp"), (".camera-studio-", ".tmp"))
+# Private prefix for our staging folders, so the sweep never touches anyone else's tmp* folders.
+BUILD_WORK_DIR_PREFIX = ".gim-work-"
 
 
 def remove_stale_build_temp_files(out_dir: str) -> list:
-    """Delete our leftover staging files from `out_dir`. Call it only while holding `mutation_lock`.
+    """Delete our leftover staging files and work folders from `out_dir`. Call it only while holding `mutation_lock`.
 
-    Matches only the exact prefix and suffix of our own files, regular files only, no recursion.
-    Files that can't be deleted are skipped. Returns the removed paths.
+    Matches only the exact prefix and suffix of our own files (regular files only) and real folders
+    named `BUILD_WORK_DIR_PREFIX*`. Entries that can't be deleted are skipped. Returns the removed paths.
     """
     removed = []
     try:
@@ -49,6 +52,16 @@ def remove_stale_build_temp_files(out_dir: str) -> list:
     except OSError:
         return removed
     for entry in entries:
+        if entry.name.startswith(BUILD_WORK_DIR_PREFIX):
+            try:
+                info = entry.stat(follow_symlinks=False)
+                # A junction passes is_dir(); 0x400 is FILE_ATTRIBUTE_REPARSE_POINT.
+                if entry.is_dir(follow_symlinks=False) and not getattr(info, "st_file_attributes", 0) & 0x400:
+                    shutil.rmtree(entry.path)
+                    removed.append(entry.path)
+            except OSError:
+                pass
+            continue
         if not any(entry.name.startswith(p) and entry.name.endswith(s) for p, s in _BUILD_TEMP_FILES):
             continue
         try:

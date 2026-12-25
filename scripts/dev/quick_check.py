@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import ast
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -45,19 +46,6 @@ _SLOW_TEST_PRIORITY = (
     "test_quick_check.py",
 )
 _SERIAL_TIMING_TESTS = {"test_server_enhancements.py"}
-
-
-def _find_ruff() -> str | None:
-    found = shutil.which("ruff")
-    if found:
-        return found
-    name = "ruff.exe" if os.name == "nt" else "ruff"
-    # Check raw sys.executable parent first so symlinked venvs resolve to the venv's bin/Scripts dir.
-    for py_path in (Path(sys.executable), Path(sys.executable).resolve()):
-        candidate = py_path.parent / name
-        if candidate.is_file():
-            return str(candidate)
-    return None
 
 
 def _order_python_tests(files: list[Path]) -> list[Path]:
@@ -423,6 +411,13 @@ def run(label, *cmd, env=None):
     return proc.returncode == 0
 
 
+def ruff_command() -> list[str] | None:
+    """The same lint as CI: the whole tree with the rules in pyproject.toml."""
+    if importlib.util.find_spec("ruff") is None:
+        return None
+    return [sys.executable, "-m", "ruff", "check", "."]
+
+
 def run_python_tests(files: list[Path], data_dir: Path, max_workers: int | None = None, label: str = "Python tests") -> bool:
     """Run each test file in its own process and data folder, parallelized (LPT order)."""
     start = time.monotonic()
@@ -550,10 +545,8 @@ def main():
             cargo_env = {**os.environ, "WOT_GIM_PYTHON": sys.executable}
             jobs.append(pool.submit(run, "cargo test", "cargo", "test", "--manifest-path", "rust/Cargo.toml", "--quiet",
                                     env=cargo_env))
-        ruff = _find_ruff()
-        if ruff:
-            jobs.append(pool.submit(run, "ruff", ruff, "check", "--select", "F401,F821,F841",
-                                    "unified", "textures/scripts", "shadows", "frame_inspector", "tests", "scripts/dev"))
+        if ruff := ruff_command():
+            jobs.append(pool.submit(run, "ruff", *ruff))
         else:
             print("Ruff unavailable (optional)")
         ok = all([job.result() for job in jobs])

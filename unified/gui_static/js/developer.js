@@ -181,6 +181,7 @@ function renderDevelopmentWorkspace() {
     });
     if (!filtered.some((t) => t.id === selectedTaskId)) selectedTaskId = filtered[0]?.id || "";
     const selected = filtered.find((t) => t.id === selectedTaskId) || null;
+    const scrolled = root.querySelector(".dev-task-list")?.scrollTop || 0; // the 5 s refresh rebuilds the list
     root.innerHTML = `<div class="dev-split">
       <div class="dev-task-list">${filtered.map((t) => `
         <button type="button" class="dev-task-row ${t.id === selectedTaskId ? "is-selected" : ""}" data-dev-task="${escapeHtml(t.id)}" aria-pressed="${t.id === selectedTaskId}">
@@ -190,6 +191,8 @@ function renderDevelopmentWorkspace() {
         </button>`).join("") || '<p class="muted">No tasks match the current filter.</p>'}</div>
       <aside class="dev-task-detail card" id="devTaskDetail" aria-label="Task details"></aside>
     </div>`;
+    const list = root.querySelector(".dev-task-list");
+    if (list) list.scrollTop = scrolled;
     renderTaskDetail(selected);
     if (focusedTask) {
       root.querySelector(`[data-dev-task="${CSS.escape(focusedTask)}"]`)?.focus({ preventScroll: true });

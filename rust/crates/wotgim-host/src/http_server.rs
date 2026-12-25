@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -42,7 +42,7 @@ use wotgim_core::paths::{
 };
 use wotgim_core::pkg_index::{
     classify_tank_texture, clear_all_pkg_caches, game_art, is_camo_entry, is_hd_vehicle_pkg,
-    map_icon, map_screen_icon, resolve_attachment_assets, resolve_tank_textures, scan_camo_catalog,
+    map_icon, map_icon_absent, map_screen_icon, resolve_attachment_assets, resolve_tank_textures, scan_camo_catalog,
     scan_vehicle_catalog, vehicle_icon, vehicle_icon_big, CAMO_ENCODINGS,
 };
 use wotgim_core::replays::{
@@ -674,7 +674,9 @@ fn serve_static(req: &HttpRequest, stream: &mut TcpStream, state: &ServerState, 
     if clean.is_empty() {
         clean = "index.html";
     }
-    if clean.contains("..") || clean.contains('\\') || clean.contains('\0') {
+    // Joining an absolute path replaces the root, and opening `//host/share` signs in to that host.
+    let relative = Path::new(clean).components().all(|c| matches!(c, Component::Normal(_)));
+    if !relative || clean.contains("..") || clean.contains('\\') || clean.contains('\0') {
         return send_json(stream, 400, &json!({"error": "Invalid static path"}), false, close);
     }
     let Ok(root) = fs::canonicalize(&state.static_dir) else {
@@ -1485,6 +1487,9 @@ fn handle_get(
                     return send_bytes(stream, 200, "image/png", &png, Some("private, max-age=3600"), None, false, close);
                 }
             }
+            if map_icon_absent(game_dir, q("map")) {
+                return send_bytes(stream, 204, "image/png", &[], None, None, false, close);
+            }
             send_json(stream, 404, &json!({"error": "Map preview unavailable"}), false, close)
         }
 
@@ -1785,12 +1790,8 @@ fn handle_tank_textures(
             .to_string();
         let entry_key = format!("res/{entry}").to_ascii_lowercase();
         let built = !skipped && built_dims.get(&entry_key) == Some(&(t.tw, t.th));
-        let rel_stem = t.rel_base.replace(['/', '\\'], "_").to_ascii_lowercase();
-        let suffix = format!("_{}x{}.png", t.tw, t.th);
-        let cache_file = cached_pngs
-            .iter()
-            .find(|(low, _)| low.ends_with(&suffix) && low.contains(&rel_stem))
-            .map(|(_, orig)| Value::String(orig.clone()))
+        let cache_file = find_cache_file(&cached_pngs, nation, vehicle_dir, &t.rel_base, t.tw, t.th)
+            .map(|orig| Value::String(orig.clone()))
             .unwrap_or(Value::Null);
         items.push(json!({
             "rel_base": t.rel_base,
@@ -2922,7 +2923,14 @@ fn handle_mutating(
         }
 
         ("POST", "/api/maintenance/clean-stale-versions") => {
-            if is_wot_running() {
+            let cfg = match load_canonical_config(&state.config_path) {
+                Ok(c) => c,
+                Err(e) => return send_json(stream, 400, &json!({"error": e}), false, close),
+            };
+            let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
+            let requested = std::env::var_os("WOT_GIM_TEST_GAME_CLOSED").is_some();
+            // cfg!(test): compiled out of every real build.
+            if !cfg!(test) && !game_closed_override(requested, game_dir) && is_wot_running() {
                 return send_json(
                     stream,
                     409,
@@ -2934,11 +2942,6 @@ fn handle_mutating(
             if state.job_mgr.is_running() {
                 return send_json(stream, 409, &json!({"error": "Another job is already running"}), false, close);
             }
-            let cfg = match load_canonical_config(&state.config_path) {
-                Ok(c) => c,
-                Err(e) => return send_json(stream, 400, &json!({"error": e}), false, close),
-            };
-            let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
             match clean_stale_version_packages(game_dir) {
                 Ok(res) => send_json(stream, 200, &res, gzip, close),
                 Err(err) => send_json(stream, 500, &json!({"error": err}), false, close),
@@ -3317,11 +3320,70 @@ fn is_allowed_open_folder(state: &ServerState, real_target: &Path) -> bool {
     false
 }
 
+/// The upscaled PNG already cached for this texture ("Sharpened before").
+fn find_cache_file<'a>(
+    cached_pngs: &'a HashMap<String, String>,
+    nation: &str,
+    vehicle_dir: &str,
+    rel_base: &str,
+    tw: u32,
+    th: u32,
+) -> Option<&'a String> {
+    // tank_packer.py tank_cache_path() names files by a hash of the package member.
+    let suffix = format!("_{tw}x{th}.png");
+    ["_hd.dds", ".dds"].iter().find_map(|ext| {
+        let member = format!("vehicles/{nation}/{vehicle_dir}/{rel_base}{ext}").to_lowercase();
+        let id = &hex_lower(&Sha256::digest(member.as_bytes()))[..16];
+        cached_pngs
+            .iter()
+            .find(|(low, _)| low.starts_with(id) && low.ends_with(&suffix))
+            .map(|(_, orig)| orig)
+    })
+}
+
+/// Lets tests clean a scratch game folder while the real game runs.
+/// It needs both the test variable and a game folder inside the temp directory, so a
+/// real install cannot be cleaned while the game runs.
+fn game_closed_override(requested: bool, game_dir: &str) -> bool {
+    requested
+        && matches!(
+            (fs::canonicalize(game_dir), fs::canonicalize(std::env::temp_dir())),
+            (Ok(dir), Ok(temp)) if dir.starts_with(&temp)
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpStream;
+
+    #[test]
+    fn sharpened_before_matches_the_hash_named_cache_file() {
+        // Name written by textures/scripts/tank_packer.py tank_cache_path().
+        let member = "vehicles/german/G04_PzVI_Tiger_I/Tiger_I_AM_hd.dds";
+        let id = hex_lower(&Sha256::digest(member.to_lowercase().as_bytes()))[..16].to_string();
+        let name = format!("{id}_{}_realesrgan_2048x1024.png", "0".repeat(20));
+        let cached = HashMap::from([(name.to_ascii_lowercase(), name.clone())]);
+        let find = |rel: &str, tw| find_cache_file(&cached, "german", "G04_PzVI_Tiger_I", rel, tw, 1024);
+        assert_eq!(find("Tiger_I_AM", 2048), Some(&name));
+        assert_eq!(find("Tiger_I_AM", 4096), None);
+        assert_eq!(find("Tiger_I_ANM", 2048), None);
+    }
+
+    #[test]
+    fn game_closed_override_only_covers_scratch_folders() {
+        let scratch = std::env::temp_dir().join(format!("wotgim-gc-{}", std::process::id()));
+        fs::create_dir_all(&scratch).unwrap();
+        let dir = scratch.to_string_lossy().to_string();
+        let allowed = game_closed_override(true, &dir);
+        let unrequested = game_closed_override(false, &dir);
+        fs::remove_dir_all(&scratch).unwrap();
+        assert!(allowed);
+        assert!(!unrequested);
+        assert!(!game_closed_override(true, env!("CARGO_MANIFEST_DIR")));
+        assert!(!game_closed_override(true, ""));
+    }
 
     #[test]
     fn fsr_lab_is_reported_missing_with_its_folder() {
@@ -3610,6 +3672,14 @@ mod tests {
             let resp = http_roundtrip(port, &format!(
                 "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"));
             assert!(resp.starts_with("HTTP/1.1 404"));
+        }
+
+        // A static path must stay relative: an absolute one is refused before the disk or
+        // network is touched, or a web page could make the app sign in to another computer.
+        for path in ["/static///127.0.0.1/no-such-share/x.png", "/static/C:/x.js", "/static/C:x.js"] {
+            let resp = http_roundtrip(port, &format!(
+                "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"));
+            assert!(resp.starts_with("HTTP/1.1 400"), "expected 400 for {path}, got: {resp}");
         }
 
         // 14. POST /api/actions/build rejects option-like targets

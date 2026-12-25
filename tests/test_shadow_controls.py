@@ -490,7 +490,7 @@ class RestoreProxyIniTests(unittest.TestCase):
         self.assertTrue(any("wot_cpu_opt.ini" in line for line in result["native_logs"]))
         self.assertFalse(result["errors"])
 
-    def test_foreign_ini_is_preserved_with_error(self):
+    def test_foreign_ini_is_preserved_with_a_note(self):
         spg.save_ini(self.ini, spg.ProxySettings())
         edited = self.ini.read_bytes() + b"SomeOtherTool=1\n"
         self.ini.write_bytes(edited)
@@ -500,11 +500,12 @@ class RestoreProxyIniTests(unittest.TestCase):
         self.assertEqual(self.ini.read_bytes(), edited)
         self.assertEqual(self.cpu_dll.read_bytes(), b"foreign version.dll")
         self.assertTrue(any("Preserved unowned native file" in e and "eu_shadow_proxy.ini" in e
-                            for e in result["errors"]), result["errors"])
+                            for e in result["notes"]), result["notes"])
         self.assertTrue(any("Preserved unowned native file" in e and "version.dll" in e
-                            for e in result["errors"]), result["errors"])
+                            for e in result["notes"]), result["notes"])
         self.assertTrue(any("Preserved unowned native file" in e and "wot_cpu_opt.ini" in e
-                            for e in result["errors"]), result["errors"])
+                            for e in result["notes"]), result["notes"])
+        self.assertTrue(result["ok"], result["errors"])
 
 
 class ConfigEndpointTests(unittest.TestCase):

@@ -8,7 +8,6 @@
 #include "profiler.h"
 #include "os_sched.h"
 #include "tbb_opt.h"
-#include "alloc_opt.h"
 #include "exe_opt.h"
 #include "py_opt.h"
 
@@ -69,7 +68,6 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID lpvReserved) {
         if (IsTargetGameExe() && GetCpuOptConfig().enabled) {
             DWORD mainTid = GetCurrentThreadId();
             const CpuOptConfig& cfg = GetCpuOptConfig();
-            if (cfg.customAllocator) InitCustomAllocator();
             InitOsSched(mainTid);
             if (cfg.tbbOptimize) InitTbbOptimizer();
             if (cfg.renderSyncOpt) InitExeOptimizer(mainTid);
@@ -90,7 +88,6 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID lpvReserved) {
             ShutdownExeOptimizer();
             ShutdownTbbOptimizer();
             ShutdownOsSched();
-            ShutdownCustomAllocator();
             CloseOptLog();
         }
     }

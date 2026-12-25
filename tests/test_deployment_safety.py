@@ -149,8 +149,8 @@ class DeploymentSafetyTests(unittest.TestCase):
              mock.patch.object(spg, 'inspect_engine_config', return_value={'state': 'STOCK'}), \
              mock.patch.object(spg, 'inspect_streaming_config', return_value={'state': 'STOCK'}):
             result = core.restore_stock(str(self.game), {}, str(self.out))
-        self.assertFalse(result['ok'])
-        self.assertTrue(any('d3d11.dll remains' in error for error in result['errors']), result['errors'])
+        self.assertTrue(result['ok'], result['errors'])
+        self.assertTrue(any('d3d11.dll' in note for note in result['notes']), result['notes'])
         self.assertEqual(proxy.read_bytes(), b'external')
 
     def _proxy_only_snapshot_client(self):
@@ -223,7 +223,8 @@ class DeploymentSafetyTests(unittest.TestCase):
         with mock.patch.object(spg, 'is_wot_running', return_value=False), \
              mock.patch.object(spg, 'proxy_artifact_status', return_value=(True, True)):
             result = core.restore_stock(str(self.game), {}, str(self.out))
-        self.assertFalse(result['ok'])
+        self.assertTrue(result['ok'], result['errors'])
+        self.assertIn(str(ini), result['notes'][0])
         self.assertFalse(proxy.exists())
         self.assertEqual(ini.read_bytes(), b'custom settings')
 

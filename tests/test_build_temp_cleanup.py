@@ -1,10 +1,15 @@
+import argparse
 import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-from textures.scripts.wot_lock import mutation_lock, remove_stale_build_temp_files
+from textures.scripts import wot_discovery
+from textures.scripts.wot_lock import BusyError, mutation_lock, remove_stale_build_temp_files
+from unified import unified_core as core, worker
 
 OURS = (".tank-ab12.wotmod.tmp", ".unified-core-x9.tmp", ".camera-studio-q.tmp")
 KEEP = ("zzz_wotgim_core.wotmod", ".tank-ab12.wotmod", ".tank-ab12.tmp", "tank-ab12.wotmod.tmp",
@@ -39,9 +44,22 @@ class BuildTempCleanupTests(unittest.TestCase):
     def test_build_job_cleans_the_output_folder_once_it_holds_the_lock(self):
         with tempfile.TemporaryDirectory() as out, tempfile.TemporaryDirectory() as game:
             self._make(out)
-            with mutation_lock(game, out):
-                remove_stale_build_temp_files(out)
-                seen = sorted(os.listdir(out))
+            seen = []
+
+            def subjobs(*_args):
+                with self.assertRaises(BusyError), mutation_lock(game, out):
+                    pass
+                seen.extend(sorted(os.listdir(out)))
+                return {"cancelled": False, "errors": [], "data_cache_refreshed": False}
+
+            with mock.patch.object(core, "ensure_unified_config", return_value={"game_dir": game}), \
+                 mock.patch.object(core.ClientDeploymentTarget, "capture", return_value=mock.Mock(mods_dir=None)), \
+                 mock.patch.object(wot_discovery, "selected_camo_paths", return_value=[]), \
+                 mock.patch.object(worker, "_build_runtime", return_value={"build_replay_studio": None}), \
+                 mock.patch.object(worker, "_runtime_paths", return_value={"out_dir": out}), \
+                 mock.patch.object(worker, "_run_subjobs", side_effect=subjobs):
+                args = argparse.Namespace(target="replay_studio", config="unused", mark=False)
+                self.assertEqual(worker._run_build(args, mock.Mock(), threading.Event()), 0)
             self.assertEqual(seen, sorted(KEEP))
 
 

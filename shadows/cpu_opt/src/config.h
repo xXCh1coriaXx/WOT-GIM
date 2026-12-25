@@ -23,9 +23,6 @@ struct CpuOptConfig {
     bool tbbOptimize = false;
     int tbbThreads = 0;
 
-    // Track C: Allocator
-    bool customAllocator = false;
-
     // Track D: Python GC & Enter AoI
     bool pythonGcOpt = false;
     bool pythonEnterOpt = false;
@@ -37,9 +34,6 @@ struct CpuOptConfig {
 
     // Track F: UI Frame-Budget Pacing
     bool uiPaceOpt = false;
-
-    // Automation helper
-    int autoExitBattleSec = 0;
 };
 
 void InitCpuOptConfigAndLog(HMODULE selfModule);
