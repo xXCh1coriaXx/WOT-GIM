@@ -167,6 +167,162 @@ class QuickCheckIsolationTests(unittest.TestCase):
             self.assertTrue(data["independent_passed"])
             self.assertTrue(any(m.startswith("converter:") for m in data["missing_inputs"]), data)
 
+    def test_find_ruff_falls_back_to_venv_scripts_dir_and_none(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            py_dir = Path(tmp)
+            exe_name = "ruff.exe" if os.name == "nt" else "ruff"
+            with (
+                mock.patch.object(quick_check.shutil, "which", return_value=None),
+                mock.patch.object(quick_check.sys, "executable", str(py_dir / "python.exe")),
+            ):
+                self.assertIsNone(quick_check._find_ruff())
+                fake_ruff = py_dir / exe_name
+                fake_ruff.write_bytes(b"")
+                self.assertEqual(quick_check._find_ruff(), str(fake_ruff))
+
+    def test_run_propagates_env(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            env = {**os.environ, "WOT_GIM_PYTHON": "custom-python-token"}
+            ok = quick_check.run(
+                "env check",
+                sys.executable,
+                "-c",
+                "import os, sys; sys.exit(0 if os.environ.get('WOT_GIM_PYTHON') == 'custom-python-token' else 1)",
+                env=env,
+            )
+            self.assertTrue(ok)
+
+    def test_order_python_tests_puts_slow_suites_first(self):
+        files = [Path("tests/test_alpha.py"), Path("tests/test_unified.py"), Path("tests/test_particle_kernel.py")]
+        ordered = [p.name for p in quick_check._order_python_tests(files)]
+        self.assertEqual(ordered, ["test_unified.py", "test_particle_kernel.py", "test_alpha.py"])
+
+    def test_extract_dry_run_timeout_and_cleanup(self):
+        import importlib.util
+
+        extract = REPO_ROOT / "scripts/dev/gpu_bench/extract.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            fake_rd = t / "qrenderdoc.exe"
+            fake_cap = t / "cap.rdc"
+            out_dir = t / "out"
+            fake_rd.write_bytes(b"RD")
+            fake_cap.write_bytes(b"CAP")
+            ok = subprocess.run(
+                [sys.executable, str(extract), str(fake_cap), str(out_dir), "--cost", "--renderdoc", str(fake_rd), "--dry-run"],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            payload = json.loads(ok.stdout)
+            self.assertTrue(payload["dry_run"])
+            self.assertFalse(out_dir.exists())
+
+            for bad_timeout in ("0", "-5", "nan", "inf"):
+                bad = subprocess.run(
+                    [
+                        sys.executable,
+                        str(extract),
+                        str(fake_cap),
+                        str(out_dir),
+                        "--cost",
+                        "--renderdoc",
+                        str(fake_rd),
+                        "--timeout",
+                        bad_timeout,
+                    ],
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertNotEqual(bad.returncode, 0, bad_timeout)
+                self.assertFalse(out_dir.exists())
+
+            spec = importlib.util.spec_from_file_location("gpu_bench_extract_test", extract)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+
+            # Pre-launch failure removes empty output dir.
+            pre_out = t / "pre_out"
+            with (
+                mock.patch.object(sys, "argv", [str(extract), str(fake_cap), str(pre_out), "--cost", "--renderdoc", str(fake_rd)]),
+                mock.patch.object(mod.hashlib, "file_digest", side_effect=OSError("disk read failed")),
+            ):
+                with self.assertRaises(OSError):
+                    mod.launch()
+            self.assertFalse(pre_out.exists())
+
+            # TimeoutExpired produces clear message and keeps capture.json for diagnostics.
+            to_out = t / "to_out"
+            with (
+                mock.patch.object(
+                    sys,
+                    "argv",
+                    [str(extract), str(fake_cap), str(to_out), "--cost", "--renderdoc", str(fake_rd), "--timeout", "12"],
+                ),
+                mock.patch.object(
+                    subprocess,
+                    "run",
+                    side_effect=subprocess.TimeoutExpired(cmd=[str(fake_rd)], timeout=12),
+                ),
+            ):
+                with self.assertRaises(SystemExit) as cm:
+                    mod.launch()
+            self.assertIn("timed out after 12s", str(cm.exception))
+            self.assertIn("cap.rdc", str(cm.exception))
+            self.assertTrue((to_out / "capture.json").is_file())
+
+    def test_make_soft_scenery_shadows_reuses_and_invalidates_cache(self):
+        import zipfile
+        from shadows import build as sbuild
+
+        spec_a, spec_b = sbuild.SCENERY_SHADOW_SPECS
+        fake_fxo_a = b"STOCK-A"
+        fake_fxo_b = b"STOCK-B"
+        fake_specs = (
+            sbuild.EffectSpec(
+                path=spec_a.path, sha256=hashlib.sha256(fake_fxo_a).hexdigest(),
+                stage_count=spec_a.stage_count, patched_indices=spec_a.patched_indices,
+                probe_indices=spec_a.probe_indices, patch_fn=spec_a.patch_fn,
+                probe_fn=spec_a.probe_fn, shader_model_5=spec_a.shader_model_5,
+            ),
+            sbuild.EffectSpec(
+                path=spec_b.path, sha256=hashlib.sha256(fake_fxo_b).hexdigest(),
+                stage_count=spec_b.stage_count, patched_indices=spec_b.patched_indices,
+                probe_indices=spec_b.probe_indices, patch_fn=spec_b.patch_fn,
+                probe_fn=spec_b.probe_fn, shader_model_5=spec_b.shader_model_5,
+            ),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            pkg = t / "res" / "packages" / "shaders.pkg"
+            pkg.parent.mkdir(parents=True)
+            with zipfile.ZipFile(pkg, "w") as zf:
+                zf.writestr(spec_a.path, fake_fxo_a)
+                zf.writestr(spec_b.path, fake_fxo_b)
+            built_bytes = {f"res/{spec_a.path}": b"BUILT-A", f"res/{spec_b.path}": b"BUILT-B"}
+            with (
+                mock.patch.object(sbuild, "PROJECT_DIR", t),
+                mock.patch.object(sbuild, "SCENERY_SHADOW_SPECS", fake_specs),
+                mock.patch.object(sbuild, "check_client"),
+                mock.patch.object(sbuild, "_check_recipe"),
+                mock.patch.object(sbuild, "SHADOW_PACKAGE_RECIPE", b"recipe-v1"),
+                mock.patch.object(sbuild, "_build_spec_members", return_value=built_bytes) as builder,
+            ):
+                first = sbuild.make_soft_scenery_shadows(t)
+                second = sbuild.make_soft_scenery_shadows(t)
+                self.assertEqual(first, built_bytes)
+                self.assertEqual(second, built_bytes)
+                self.assertEqual(builder.call_count, 1)
+
+                # reuse_verified=False always rebuilds
+                sbuild.make_soft_scenery_shadows(t, reuse_verified=False)
+                self.assertEqual(builder.call_count, 2)
+
+                # Changed recipe invalidates the cache
+                with mock.patch.object(sbuild, "SHADOW_PACKAGE_RECIPE", b"recipe-v2"):
+                    sbuild.make_soft_scenery_shadows(t)
+                self.assertEqual(builder.call_count, 3)
+
 
 if __name__ == "__main__":
     unittest.main()
