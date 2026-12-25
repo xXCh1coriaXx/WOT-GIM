@@ -48,6 +48,7 @@ class QuickCheckIsolationTests(unittest.TestCase):
                 with self.subTest(fast=fast, elapsed=elapsed), tempfile.TemporaryDirectory() as temp:
                     report = Path(temp) / "report.json"
                     args = ["quick_check", "--scratch-root", temp, "--fixture-dir", temp,
+                            "--game-dir", str(Path(temp) / "game"), "--data-dir", str(Path(temp) / "data"),
                             "--json-report", str(report)] + (["--fast"] if fast else [])
                     with (
                         mock.patch.object(sys, "argv", args),
