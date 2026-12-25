@@ -59,7 +59,12 @@ def main(app_dir: Path) -> int:
     os.environ["WOT_GIM_DATA_DIR"] = str(data_dir)
     from unified.unified_core import app_paths, ensure_unified_config, mutation_lock, restore_stock
 
-    config = ensure_unified_config(str(config_path)) if saved is not None else {}
+    config = {}
+    if saved is not None:
+        try:
+            config = ensure_unified_config(str(config_path))
+        except (OSError, ValueError) as err:  # for example, settings from a newer version
+            print(f"[NOTE] Restoring without the saved settings: {err}")
     out_dir = app_paths.resolve_storage_paths(config)["out_dir"]
     status = 0
     for client in clients.values():

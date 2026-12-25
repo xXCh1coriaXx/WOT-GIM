@@ -554,7 +554,14 @@ pub fn find_game_dirs() -> Vec<String> {
             out.push(cleaned);
         }
     }
+    out.sort_by_key(|dir| is_common_test(Path::new(dir)));
     out
+}
+
+/// Common Test clients sort last, so a new setup picks the game people play.
+fn is_common_test(game_dir: &Path) -> bool {
+    fs::read(game_dir.join("version.xml"))
+        .is_ok_and(|xml| String::from_utf8_lossy(&xml).to_ascii_lowercase().contains("common test"))
 }
 
 pub fn default_game_dir() -> String {

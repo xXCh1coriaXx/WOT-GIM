@@ -647,7 +647,7 @@ def restore_stock(game_dir: str, config: dict[str, Any], out_dir: str = DEFAULT_
         stale = clean_stale_version_packages(game_dir, config, dry_run=False)
         old_packages = [Path(path).relative_to(Path(mods_dir).parent).as_posix() for path in stale["removed"]]
         errors.extend(stale["errors"])
-    except (OSError, RuntimeError) as err:
+    except Exception as err:  # The game's own files below must still be restored.
         old_packages = []
         errors.append(f"Could not clean the older mods folders: {err}")
     try:

@@ -4,6 +4,7 @@ import stat
 import threading
 import time
 import zipfile
+import zlib
 from collections import OrderedDict
 from dataclasses import dataclass
 from functools import lru_cache
@@ -127,7 +128,7 @@ def _wotmod_metadata(path: str) -> tuple[str, frozenset[str]] | None:
             except KeyError:
                 meta_xml = ""
             dds_entries = frozenset(n.lower() for n in zf.namelist() if n.lower().endswith(".dds"))
-    except (OSError, RuntimeError, UnicodeDecodeError, zipfile.BadZipFile):
+    except (OSError, EOFError, RuntimeError, UnicodeDecodeError, zipfile.BadZipFile, zlib.error):
         return None
     val = (meta_xml, dds_entries)
     with _WOTMOD_META_LOCK:

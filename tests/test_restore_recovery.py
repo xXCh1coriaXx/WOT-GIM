@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 from hashlib import sha256
 from pathlib import Path
 from unittest import mock
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from shadows import profile_apply as spg
 from tests._rust_host import RustHostServer
@@ -20,6 +20,7 @@ from textures.scripts.wot_common import CORE_META_ID, write_wotmod_stored
 from unified import uninstall_restore, verify_unified
 from unified import unified_core as core
 from unified.core import deployer, planner
+from unified.core.errors import ConfigVersionError
 from unified.core.storage import migrate_storage_folders
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -188,9 +189,20 @@ class GameUpdateTests(ClientFixture):
         locked[6] |= 1  # The "encrypted" flag, in the file header and in the directory.
         locked[locked.index(b"PK\x01\x02") + 8] |= 1
         (old / "a_locked.wotmod").write_bytes(locked)
+        foreign = ["a_locked.wotmod", "b_gbk.wotmod", "c_unknown.wotmod", "d_damaged.wotmod", "other.wotmod"]
+        for name, encoding in (("b_gbk.wotmod", "gbk"), ("c_unknown.wotmod", "no-such-encoding")):
+            with ZipFile(old / name, "w") as archive:
+                archive.writestr("meta.xml", f'<?xml version="1.0" encoding="{encoding}"?><root><id>x</id></root>')
+        with ZipFile(old / "d_damaged.wotmod", "w", ZIP_DEFLATED) as archive:
+            archive.writestr("meta.xml", "<root>" + "x" * 500 + "</root>")
+        damaged = bytearray((old / "d_damaged.wotmod").read_bytes())
+        damaged[30 + len("meta.xml")] = 0xFF  # The first compressed byte: an invalid block type.
+        (old / "d_damaged.wotmod").write_bytes(damaged)
+        (self.mods / "d_damaged.wotmod").write_bytes(damaged)
         result = self.restore()
         self.assertTrue(result["ok"], result["errors"])
-        self.assertEqual(sorted(p.name for p in old.iterdir()), ["a_locked.wotmod", "other.wotmod"])
+        self.assertEqual(sorted(p.name for p in old.iterdir()), foreign)
+        self.assertTrue((self.mods / "d_damaged.wotmod").is_file())
         self.assertIn(f"0.9/{core.CORE_WOTMOD}", result["removed_mods"])
 
     def test_restore_lists_what_it_left_on_an_updated_client(self):
@@ -296,6 +308,13 @@ class UninstallTests(ClientFixture):
         for text in ("", "{half", "[]"):
             (self.data / "config.json").write_text(text, encoding="utf-8")
             self.assertEqual(uninstall_restore.main(self.app), uninstall_restore.CONFIG_UNREADABLE, repr(text))
+
+    def test_settings_from_a_newer_version_do_not_block(self):
+        self.configure(self.game)
+        fake = self.fake_core()
+        fake.ensure_unified_config.side_effect = ConfigVersionError("newer settings")
+        self.assertEqual(uninstall_restore.main(self.app), 0)
+        self.assertEqual(fake.restore_stock.call_args.args[:2], (str(self.game), {}))
 
     def test_damaged_config_still_restores_recorded_clients(self):
         self.write_natives()

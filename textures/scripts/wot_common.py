@@ -9,6 +9,7 @@ import struct
 import base64
 import threading
 import zipfile
+import zlib
 from collections import OrderedDict
 from dataclasses import dataclass
 from itertools import chain
@@ -94,7 +95,7 @@ def read_wotmod_meta(path: str) -> str | None:
                 return archive.read("meta.xml").decode("utf-8")
             except KeyError:
                 return ""
-    except (OSError, RuntimeError, UnicodeDecodeError, zipfile.BadZipFile):
+    except (OSError, EOFError, RuntimeError, UnicodeDecodeError, zipfile.BadZipFile, zlib.error):
         return None
 
 
