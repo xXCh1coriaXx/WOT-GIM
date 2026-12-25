@@ -27,7 +27,9 @@ const tankPageFiles = ["state", "api", "core", "graphics_schema", "apply", "tank
 const tankPageSource = bundle(tankPageFiles) + `
   globalThis.openTextureComparison = () => {};
   toast = () => {};
-  globalThis.testTankUI = { state, commitSavedConfig, renderVehicleHeader, openVehicleSizeLabels, pickTank, addPickedTanks, outOfDateTanks, showOnlyOutdated, outdatedFilter };
+  globalThis.testTankUI = { state, commitSavedConfig, renderVehicleHeader, openVehicleSizeLabels, pickTank, addPickedTanks, outOfDateTanks, showOnlyOutdated, outdatedFilter,
+    setJobRunning, getVehicleState, loadActiveVehicleTextures, invalidateVehicleTextures: (key) => invalidateVehicleTextures(key),
+    setApi: (fn) => { apiFetch = fn; } };
 `;
 
 function fakeElements() {
@@ -39,7 +41,7 @@ function fakeElements() {
     focus() { stateObj.focused = id; },
     scrollIntoView() {},
     replaceChildren() {},
-    contains: () => false, querySelector: () => ({ textContent: "", innerHTML: "", hidden: false, style: { setProperty() {} }, classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, focus() {} }), querySelectorAll: () => [], setAttribute() {}, getAttribute: () => null,
+    contains: () => false, querySelector: () => ({ textContent: "", innerHTML: "", hidden: false, style: { setProperty() {} }, classList: { toggle() {}, add() {}, remove() {} }, setAttribute() {}, focus() {} }), querySelectorAll: () => [], setAttribute() {}, getAttribute: () => null, removeAttribute() {},
     dataset: {}, classList: { toggle() {}, contains: () => false }, closest() { return { classList: { toggle() {} }, style: { setProperty() {} } }; } });
   const get = (id) => { if (!elements.has(id)) elements.set(id, make(id)); return elements.get(id); };
   return { get, elements, stateObj };
@@ -59,8 +61,63 @@ function loadTankPage() {
     ],
   };
   ui.commitSavedConfig(config, "rev-1");
-  return { ui, get, elements, stateObj };
+  return { ui, get, elements, stateObj, context };
 }
+
+test("Tank page: back to a tank that is still loading shows that tank's textures, not the last one's", async () => {
+  const { ui, get } = loadTankPage();
+  const pending = [];
+  ui.setApi(() => new Promise((resolve) => pending.push(resolve)));
+  const open = (key) => { ui.state.activeVehicle = key; return ui.loadActiveVehicleTextures(key); };
+  const textures = (...names) => ({ textures: names.map((name) => ({ entry: name, name, tex_type: "AM" })) });
+  const first = open("t2");
+  pending[0](textures("b1", "b2"));
+  await first;
+  const slow = open("t1");
+  await open("t2");
+  const again = open("t1");
+  pending[1](textures("a1"));
+  await slow;
+  await again;
+  assert.equal(pending.length, 2);
+  assert.equal(ui.getVehicleState("t1").loading, false);
+  assert.equal(get("btnVehicleRefresh").disabled, false);
+  assert.equal(get("vehTexSummary").textContent, "1 of 1 textures");
+});
+
+test("Tank page: a rebuilt checkbox list keeps keyboard focus", () => {
+  const { ui, get, context } = loadTankPage();
+  ui.state.activeVehicle = "t1";
+  ui.state.garage = { available: true, vehicles: { G01_Tiger: { skin_dirs: ["s1", "s2"] } } };
+  ui.getVehicleState("t1").skinDirs = ["s1", "s2"];
+  const box = get("vehSkinsToggles");
+  let focused = null;
+  const checkbox = (value) => ({ box, hasAttribute: (name) => name === "data-veh-skin-chassis", getAttribute: () => value,
+    focus() { focused = value; } });
+  box.contains = (el) => el?.box === box;
+  box.querySelectorAll = () => [...box.innerHTML.matchAll(/data-veh-skin-chassis="([^"]+)"/g)].map((m) => checkbox(m[1]));
+  context.document.activeElement = checkbox("s2");
+  ui.renderVehicleHeader(ui.state.draft.tanks[0]);
+  assert.equal(focused, "s2");
+});
+
+test("Tank page: reloading textures after a change keeps the 3D style list on screen", () => {
+  const { ui } = loadTankPage();
+  Object.assign(ui.getVehicleState("t1"), { loaded: true, loading: true, skinDirs: ["s1"] });
+  ui.invalidateVehicleTextures("t1");
+  const after = ui.getVehicleState("t1");
+  assert.deepEqual([after.loaded, after.loading, [...after.skinDirs]], [false, false, ["s1"]]);
+});
+
+test("Footer: a failed job stays named after later refreshes", () => {
+  const { ui, get } = loadTankPage();
+  ui.state.lastOutcome = { ok: false, message: "No space left" };
+  ui.setJobRunning(false);
+  assert.equal(get("activityStatusText").textContent, "No space left");
+  ui.state.lastOutcome = { ok: true, message: "Done" };
+  ui.setJobRunning(false);
+  assert.equal(get("activityStatusText").textContent, "Ready");
+});
 
 test("Add tank: ticked tanks are added together and the button states the count", async () => {
   const { ui, get } = loadTankPage();

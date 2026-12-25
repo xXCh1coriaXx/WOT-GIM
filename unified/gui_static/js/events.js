@@ -11,7 +11,7 @@ import { bindShell, confirmDialog, setDrawerOpen, showPage } from "./shell.js";
 import { bindGarageFilters, renderGarageTiles, renderMyTanks } from "./dashboard.js";
 import {
   addPickedTanks, addVehicleToConfig, pickTank, getVehicleState, loadActiveVehicleTextures, loadCatalog, openVehicleSizeLabels,
-  renderActiveVehicleTextures, renderCamoCatalog, renderCatalogPage, renderCurrentAttachmentSelections,
+  invalidateVehicleTextures, renderActiveVehicleTextures, renderCamoCatalog, renderCatalogPage, renderCurrentAttachmentSelections,
   renderVehicleHeader, selectedAttachments, sortedConfigTanks, switchActiveTank, switchVehicleView,
   unavailableTextures, updateCamoControls,
 } from "./vehicles.js";
@@ -157,7 +157,7 @@ import { openTextureComparison } from "../comparison.js";
       renderMyTanks();
       updateApplyArea();
       if (refreshTextures) {
-        delete state.vehicleTextures[key];
+        invalidateVehicleTextures(key);
         if ($("panel-vehicles")?.classList.contains("active") && state.vehicleView === "mine" && state.activeVehicle === key) {
           loadActiveVehicleTextures(key, { force: true });
         }

@@ -141,8 +141,26 @@ import { openTextureComparison } from "../comparison.js";
     focusEl?.focus?.();
   }
 
+  // Rewriting these lists drops the focused control, so give focus back to the new one for the same item.
+  const FOCUS_LISTS = ["vehSkinsToggles", "vehGarageCamosList", "vehGarageAttachmentsList", "attachmentPackageItems"];
+  const FOCUS_KEYS = ["data-veh-skin-chassis", "data-vehicle-camo", "data-vehicle-camo-preview", "data-attachment-id", "data-attachment-preview"];
+
+  function keepListFocus(render) {
+    const active = document.activeElement;
+    const key = active && FOCUS_KEYS.find((name) => active.hasAttribute?.(name));
+    const box = key && FOCUS_LISTS.map((id) => $(id)).find((list) => list?.contains(active));
+    const value = box && active.getAttribute(key);
+    render();
+    if (!box) return;
+    const same = [...box.querySelectorAll(`[${key}]`)].find((el) => el.getAttribute(key) === value);
+    (same || box.querySelector("input"))?.focus({ preventScroll: true });
+  }
+
   export function renderVehicleHeader(tank) {
-    if (!tank) return;
+    if (tank) keepListFocus(() => drawVehicleHeader(tank));
+  }
+
+  function drawVehicleHeader(tank) {
     const { st, exists, needsRebuild, checking, pillClass, pillText } = tankStatusInfo(tank);
     const info = tankInfo(tank, state.vehicleFacts);
     $("vehHeaderIcon").innerHTML = `<img class="vehicle-preview-image" src="/api/vehicle-icon?size=big&vehicle=${encodeURIComponent(tank.vehicle_dir)}" alt="" />`;
@@ -368,6 +386,10 @@ import { openTextureComparison } from "../comparison.js";
   }
 
   export function renderAttachmentPackage() {
+    keepListFocus(drawAttachmentPackage);
+  }
+
+  function drawAttachmentPackage() {
     const status = state.status?.attachments;
     const selected = selectedAttachments();
     const texts = { build: "Not built yet", sync: "Ready to apply", remove: "Ready to apply" };
@@ -398,8 +420,10 @@ import { openTextureComparison } from "../comparison.js";
 
   export function renderCurrentAttachmentSelections() {
     const tank = state.config?.tanks.find((item) => item.key === state.activeVehicle);
-    renderVehicleAttachments(state.garage?.vehicles?.[tank?.vehicle_dir]);
-    renderAttachmentPackage();
+    keepListFocus(() => {
+      renderVehicleAttachments(state.garage?.vehicles?.[tank?.vehicle_dir]);
+      renderAttachmentPackage();
+    });
   }
 
   function vehicleShownTextures(tankKey) {
@@ -507,6 +531,12 @@ import { openTextureComparison } from "../comparison.js";
   let vehicleTexRequest = 0;
   let activeTexLoad = null;
 
+  // The textures are out of date, but the lists built from them stay on screen until the new ones arrive.
+  export function invalidateVehicleTextures(key) {
+    const cached = state.vehicleTextures[key];
+    if (cached) Object.assign(cached, { loaded: false, loading: false });
+  }
+
   export async function loadActiveVehicleTextures(tankKey = state.activeVehicle, { force = false } = {}) {
     syncVehicleSelectors();
     const key = state.activeVehicle;
@@ -515,6 +545,9 @@ import { openTextureComparison } from "../comparison.js";
     const vehState = getVehicleState(key);
     renderVehicleHeader(tank);
     if (!force && vehState.loading && activeTexLoad?.key === key) {
+      // Another tank took the request number meanwhile; take it back so the reply is not thrown away.
+      vehicleTexRequest = activeTexLoad.request;
+      renderActiveVehicleTextures();
       return activeTexLoad.promise;
     }
     const request = ++vehicleTexRequest;
