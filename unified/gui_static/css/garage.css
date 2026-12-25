@@ -42,6 +42,7 @@
 .garage-scene .tile:hover { background: var(--panel-top); border-color: var(--accent); }
 .garage-fleet, #packageFiles { margin-inline: var(--gutter); }
 .garage-fleet .section-row { margin: 20px 0 12px; }
+.section-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-left: auto; }
 .garage-fleet h3 { font: 700 24px var(--font-heading); text-transform: uppercase; margin:0; }
 #btnGoAddVehicle { color: var(--accent-hover); border-color: var(--accent-deep); }
 #garageFilters { display:flex; flex-wrap:wrap; align-items:center; gap: 8px; margin-bottom:16px; }

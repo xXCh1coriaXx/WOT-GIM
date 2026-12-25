@@ -75,6 +75,8 @@
   background:linear-gradient(90deg,var(--accent-soft),var(--panel-top) 90%);
 }
 .graphics-nav button[aria-selected="true"] .nav-count { border-color:var(--accent); color:var(--text-main); }
+.graphics-nav button.is-search-empty { opacity: 0.45; }
+.graphics-nav button.has-search-hits .nav-count { border-color: var(--gold); color: var(--gold); background: var(--gold-soft); }
 .graphics-options .option { border-left:3px solid transparent; padding-inline:12px; }
 .graphics-options .option.is-filtered-out,
 .graphics-options .option-group.is-filtered-out { display:none; }

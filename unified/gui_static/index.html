@@ -166,7 +166,11 @@
           </div>
           <div class="section-row">
             <h3>Your tanks</h3>
-            <button type="button" class="btn btn-secondary section-row-action" id="btnGoAddVehicle">+ Add tank</button>
+            <div class="section-row-actions">
+              <button type="button" class="btn btn-ghost btn-sm" id="btnGarageEnableAll" hidden title="Turn on upscaling for all currently shown tanks">Enable shown</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btnGarageDisableAll" hidden title="Turn off upscaling for all currently shown tanks">Disable shown</button>
+              <button type="button" class="btn btn-secondary section-row-action" id="btnGoAddVehicle">+ Add tank</button>
+            </div>
           </div>
           <div class="filter-bar" id="garageFilters" hidden>
             <input id="garageSearch" type="search" class="input" placeholder="Find a tank, nation, or style" aria-label="Search your tanks">
@@ -275,6 +279,7 @@
             <button type="button" class="btn btn-secondary btn-sm" id="btnPresetStable" title="Also the Game program options, without experimental ones">Everything stable</button>
             <small class="muted">A preset only changes your draft.</small>
             <input type="search" id="graphicsSearch" class="input graphics-search" placeholder="Filter options…" aria-label="Filter graphics options" autocomplete="off">
+            <button type="button" class="btn btn-ghost btn-sm" id="btnGraphicsSearchClear" hidden>Clear</button>
           </div>
           <section role="tabpanel" id="gpanelShadows" aria-labelledby="gtabShadows">
           <section class="card option-group" aria-labelledby="grpShadows">

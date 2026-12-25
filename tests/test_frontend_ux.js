@@ -918,4 +918,62 @@ test("context_menu.js runtime: opens menu, uses menuitemcheckbox, ignores intern
   });
   assert.equal(inputPrevented, false);
   assert.equal(menuEl.hidden, true);
+
+  // 5. Default providers match real DOM markup (Add Tank, Graphics Compare, Settings clear-tank)
+  let compareClicked = false;
+  const compareBtn = Object.assign(makeEl("button"), { textContent: "Compare shadows", click() { compareClicked = true; } });
+  const swEl = Object.assign(makeEl("input"), { checked: true, disabled: false, dispatchEvent() {} });
+  const optEl = Object.assign(new FakeElement(), {
+    dataset: { option: "universal_atlas" },
+    closest: (sel) => (sel === "#panel-shadows .option[data-option]" ? optEl : null),
+    querySelector: (sel) => {
+      if (sel.includes("strong")) return { childNodes: [{ textContent: "High-resolution shadows" }] };
+      if (sel.includes('role="switch"')) return swEl;
+      if (sel.includes("button[id^='compare']")) return compareBtn;
+      return null;
+    },
+  });
+  docListeners.get("contextmenu")({
+    target: optEl,
+    clientX: 200,
+    clientY: 200,
+    preventDefault() {},
+  });
+  assert.equal(menuEl.hidden, false);
+  const cmpItem = menuChildren.find((c) => c.children?.some((ch) => ch.children?.some((n) => n.nodeValue === "Compare shadows")));
+  assert.ok(cmpItem, "Graphics Compare shadows item must appear");
+  cmpItem._listeners.get("click")();
+  assert.equal(compareClicked, true);
+
+  let clearTankClicked = false;
+  const clearBtn = Object.assign(makeEl("button"), { disabled: false, click() { clearTankClicked = true; } });
+  const trEl = Object.assign(new FakeElement(), {
+    closest: (sel) => (sel === "#panel-settings tr" ? trEl : null),
+    querySelector: (sel) => (sel === "[data-clear-tank]" ? clearBtn : sel === "th, td" ? { textContent: "Tiger I" } : null),
+  });
+  docListeners.get("contextmenu")({
+    target: trEl,
+    clientX: 200,
+    clientY: 200,
+    preventDefault() {},
+  });
+  const delItem = menuChildren.find((c) => c.className.includes("popup-item-danger"));
+  assert.ok(delItem, "Settings Delete cached tank item must appear for [data-clear-tank]");
+  delItem._listeners.get("click")();
+  assert.equal(clearTankClicked, true);
+});
+
+test("WoT radio buttons, Garage bulk controls, and provider DOM contracts stay in sync", () => {
+  const html = readGui("index.html");
+  const skin = readGui("css/skin.css");
+  const vehiclesJs = readGui("js/vehicles.js");
+  const settingsJs = readGui("js/settings.js");
+  assert.match(html, /id="btnGarageEnableAll"/);
+  assert.match(html, /id="btnGarageDisableAll"/);
+  assert.match(html, /id="btnGraphicsSearchClear"/);
+  assert.match(html, /id="compareShadows"/);
+  assert.match(vehiclesJs, /class="tank-card tank-card-add"/);
+  assert.match(settingsJs, /data-clear-tank="/);
+  assert.match(skin, /\.choice input\[type="radio"\]\s*\{/);
+  assert.match(skin, /\.choice input\[type="radio"\]:checked::after\s*\{/);
 });

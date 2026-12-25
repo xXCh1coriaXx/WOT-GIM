@@ -5,7 +5,7 @@ import { countGraphicsOptions, GRAPHICS_OPTION_KEYS } from "./apply.js";
 import { latestPlayedByVehicle } from "./replay_list.js";
 import {
   compareTanks, equippedStyleSummary, isRecentlyPlayed, nationLabel, normalizeSearch,
-  sizeLabelReminderInfo, tankInfo,
+  sizeLabelReminderInfo, TANK_EDITS, tankInfo,
 } from "./tanks.js";
 import { canQueueTarget, targetBadgeState, updateApplyArea } from "./draft.js";
 import { showPage } from "./shell.js";
@@ -549,8 +549,21 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     const count = rows.length === tanks.length ? tanks.length : rows.length + " of " + tanks.length;
     $("garageSummary").textContent = tanks.length
       ? count + (tanks.length === 1 ? " tank" : " tanks") + (totalBytes ? " · " + formatBytes(totalBytes) + (rows.length === tanks.length ? "" : " total") : "") : "";
-    const customByTank = precomputedCustomByTank || customizationAlerts(state.config).byTank;
+    const { byTank: customByTank } = precomputedCustomByTank ? { byTank: precomputedCustomByTank } : customizationAlerts(state.config);
     stageRows = rows;
+    const offCount = rows.filter((r) => r.t.enabled === false).length;
+    const onCount = rows.length - offCount;
+    const filtered = rows.length !== tanks.length;
+    const enableBtn = $("btnGarageEnableAll");
+    const disableBtn = $("btnGarageDisableAll");
+    if (enableBtn) {
+      enableBtn.hidden = offCount === 0;
+      enableBtn.textContent = filtered ? `Enable shown (${offCount})` : `Enable all (${offCount})`;
+    }
+    if (disableBtn) {
+      disableBtn.hidden = onCount === 0 || rows.length < 2;
+      disableBtn.textContent = filtered ? `Disable shown (${onCount})` : `Disable all (${onCount})`;
+    }
     showOnStage(stageKey || state.activeVehicle);
     const grid = $("myTanksGrid");
     // An empty garage slot closes the carousel, as in the client. Not shown inside a filtered or cut-off list.
@@ -570,6 +583,23 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     }
     $("garageMore").hidden = rows.length <= garageLimit;
     $("garageMore").textContent = "Show more (" + Math.max(0, rows.length - garageLimit) + ")";
+  }
+
+  export function setVisibleTanksEnabled(enabled) {
+    if (!state.draft || !stageRows.length) return 0;
+    let changed = 0;
+    for (const { t } of stageRows) {
+      const wasOn = t.enabled !== false;
+      if (wasOn !== enabled) {
+        TANK_EDITS.enabled(t, enabled);
+        changed += 1;
+      }
+    }
+    if (!changed) return 0;
+    renderMyTanks({ force: true });
+    updateApplyArea();
+    toast(`${enabled ? "Enabled" : "Disabled"} upscaling for ${changed} ${changed === 1 ? "tank" : "tanks"} in draft.`, "ok");
+    return changed;
   }
 
   let lastGarageStateKey = "";

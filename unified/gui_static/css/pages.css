@@ -24,30 +24,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  background: transparent;
-  border: 0;
-  border-left: 3px solid transparent;
-  border-radius: var(--radius);
-  color: var(--text-muted);
-  font-family: var(--font-heading);
-  font-size: var(--text-lg);
-  letter-spacing: 0.04em;
-  text-align: left;
-  text-transform: uppercase;
   cursor: pointer;
-  transition: color 0.15s, background 0.15s;
-}
-
-.settings-tab:hover {
-  color: var(--text-main);
-  background: var(--bg-surface);
-}
-
-.settings-tab.active {
-  color: var(--text-main);
-  border-left-color: var(--accent);
-  background: linear-gradient(90deg, var(--accent-soft), transparent 80%);
 }
 
 .settings-body {
@@ -1443,40 +1420,6 @@
   right: 0;
   top: calc(100% + 6px);
   z-index: 40;
-  min-width: 200px;
-  display: flex;
-  flex-direction: column;
-  padding: 4px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  box-shadow: 0 8px 24px var(--shade);
-}
-
-.tools-item {
-  appearance: none;
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-sm);
-  color: var(--text-main);
-  padding: 8px 12px;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.tools-item:hover:not(:disabled),
-.tools-item:focus-visible {
-  background: var(--bg-hover);
-}
-
-.tools-item:disabled {
-  color: var(--text-dim);
-  cursor: not-allowed;
-}
-
-.tools-item-danger {
-  color: var(--err-text);
 }
 
 .back-button {
@@ -2456,7 +2399,7 @@ button.tank-card:hover,
   flex-wrap: wrap;
 }
 
-.graphics-nav button, .atlas-scale-wrap span {
+.atlas-scale-wrap span {
   display: block;
   background: linear-gradient(var(--bg-hover), var(--bg-surface));
   color: var(--text-main);
@@ -2467,11 +2410,11 @@ button.tank-card:hover,
   cursor: pointer;
 }
 
-.graphics-nav button:hover, .atlas-scale-wrap label:hover span {
+.atlas-scale-wrap label:hover span {
   border-color: var(--border-control);
 }
 
-.graphics-nav button[aria-selected="true"], .atlas-scale-wrap input:checked + span {
+.atlas-scale-wrap input:checked + span {
   color: var(--gold);
   border-color: var(--accent-edge);
   background: linear-gradient(var(--accent-soft), var(--bg-elevated));

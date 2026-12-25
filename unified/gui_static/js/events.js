@@ -9,7 +9,7 @@ import { hasUnsavedEdits, renderActivityQueue, updateApplyArea } from "./draft.j
 import { bindCloseFlow } from "./close.js";
 import { bindShell, confirmDialog, setDrawerOpen, showPage } from "./shell.js";
 import { copyText } from "./context_menu.js";
-import { bindGarageFilters, renderGarageTiles, renderMyTanks, toggleFavoriteVehicle } from "./dashboard.js";
+import { bindGarageFilters, renderGarageTiles, renderMyTanks, setVisibleTanksEnabled, toggleFavoriteVehicle } from "./dashboard.js";
 import {
   addPickedTanks, addVehicleToConfig, pickTank, getVehicleState, loadActiveVehicleTextures, loadCatalog, openVehicleSizeLabels,
   invalidateVehicleTextures, renderActiveVehicleTextures, renderCamoCatalog, renderCatalogPage, renderCurrentAttachmentSelections,
@@ -583,8 +583,13 @@ import { openTextureComparison } from "../comparison.js";
     });
     $("btnToggleDrawer").addEventListener("click", () => setDrawerOpen(state.drawerCollapsed));
 
-    // Graphics quick filter (searches across all graphics sub-tabs)
+    // Garage bulk actions (draft-only)
+    $("btnGarageEnableAll")?.addEventListener("click", () => setVisibleTanksEnabled(true));
+    $("btnGarageDisableAll")?.addEventListener("click", () => setVisibleTanksEnabled(false));
+
+    // Graphics quick filter (live .nav-count match badges + single active tab sync)
     const graphicsSearch = $("graphicsSearch");
+    const graphicsSearchClear = $("btnGraphicsSearchClear");
     if (graphicsSearch) {
       const optionsRoot = graphicsSearch.closest(".graphics-options");
       let emptyEl = $("graphicsSearchEmpty");
@@ -600,24 +605,35 @@ import { openTextureComparison } from "../comparison.js";
         const q = graphicsSearch.value.trim().toLowerCase();
         const navTabs = [...document.querySelectorAll('#graphicsNav button[role="tab"]')];
         const panels = navTabs.map((t) => $(t.getAttribute("aria-controls"))).filter(Boolean);
+        if (graphicsSearchClear) graphicsSearchClear.hidden = !q;
         if (!q) {
           document.querySelectorAll("#panel-shadows .option.is-filtered-out, #panel-shadows .option-group.is-filtered-out")
             .forEach((el) => el.classList.remove("is-filtered-out"));
+          navTabs.forEach((tab) => {
+            tab.classList.remove("is-search-empty", "has-search-hits");
+          });
           const activeTab = navTabs.find((t) => t.getAttribute("aria-selected") === "true") || navTabs[0];
           const activeId = activeTab?.getAttribute("aria-controls");
           panels.forEach((p) => { p.hidden = p.id !== activeId; });
+          renderShadowFeatureChips();
           if (emptyEl) emptyEl.hidden = true;
           return;
         }
         let totalHits = 0;
-        panels.forEach((panel) => {
+        let firstHitTab = null;
+        const hitsByTab = new Map();
+        navTabs.forEach((tab) => {
+          const panel = $(tab.getAttribute("aria-controls"));
+          if (!panel) return;
           let panelHits = 0;
+          let panelTotal = 0;
           const groups = panel.classList.contains("option-group")
             ? [panel]
             : [...panel.querySelectorAll(".option-group")];
           groups.forEach((group) => {
             let groupHits = 0;
             group.querySelectorAll(".option[data-option]").forEach((opt) => {
+              panelTotal++;
               const hay = `${opt.dataset.option || ""} ${opt.textContent || ""}`.toLowerCase();
               const match = hay.includes(q);
               opt.classList.toggle("is-filtered-out", !match);
@@ -626,20 +642,60 @@ import { openTextureComparison } from "../comparison.js";
             group.classList.toggle("is-filtered-out", groupHits === 0);
             panelHits += groupHits;
           });
-          panel.hidden = panelHits === 0;
+          hitsByTab.set(tab, panelHits);
+          tab.classList.toggle("is-search-empty", panelHits === 0);
+          tab.classList.toggle("has-search-hits", panelHits > 0);
+          const badge = tab.querySelector(".nav-count");
+          if (badge && panelTotal > 0) {
+            badge.hidden = false;
+            badge.textContent = String(panelHits);
+          }
+          if (panelHits > 0 && !firstHitTab) firstHitTab = tab;
           totalHits += panelHits;
         });
+        const currentTab = navTabs.find((t) => t.getAttribute("aria-selected") === "true") || navTabs[0];
+        const targetTab = (hitsByTab.get(currentTab) || 0) > 0 ? currentTab : firstHitTab;
+        if (targetTab) {
+          navTabs.forEach((t) => {
+            const on = t === targetTab;
+            t.setAttribute("aria-selected", String(on));
+            t.tabIndex = on ? 0 : -1;
+          });
+          const targetId = targetTab.getAttribute("aria-controls");
+          panels.forEach((p) => { p.hidden = p.id !== targetId; });
+        } else {
+          panels.forEach((p) => { p.hidden = true; });
+        }
         if (emptyEl) {
           emptyEl.hidden = totalHits > 0;
           if (totalHits === 0) emptyEl.textContent = `No graphics options match “${graphicsSearch.value.trim()}”.`;
         }
       };
       graphicsSearch.addEventListener("input", applyGraphicsFilter);
-      $("graphicsNav")?.addEventListener("click", () => {
-        if (graphicsSearch.value) {
+      graphicsSearch.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && graphicsSearch.value) {
+          e.preventDefault();
           graphicsSearch.value = "";
           applyGraphicsFilter();
         }
+      });
+      graphicsSearchClear?.addEventListener("click", () => {
+        graphicsSearch.value = "";
+        applyGraphicsFilter();
+        graphicsSearch.focus();
+      });
+      $("graphicsNav")?.addEventListener("click", (e) => {
+        const tab = e.target.closest?.('button[role="tab"]');
+        if (!tab || !graphicsSearch.value.trim() || !emptyEl) return;
+        const empty = tab.classList.contains("is-search-empty");
+        emptyEl.hidden = !empty;
+        if (empty) {
+          const name = tab.childNodes[0]?.textContent?.trim() || "this section";
+          emptyEl.textContent = `No options in ${name} match “${graphicsSearch.value.trim()}”.`;
+        }
+      });
+      $("panel-shadows")?.addEventListener("change", () => {
+        if (graphicsSearch.value.trim()) applyGraphicsFilter();
       });
     }
 
