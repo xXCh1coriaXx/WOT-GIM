@@ -42,6 +42,7 @@
   - Prepared vehicles no longer stay on "Ready for Apply" after an Apply, and paused jobs say when to choose **Retry**.
 - **CPU optimizer, less work per frame** (measured in replays on an i7-10750H, not yet in a live battle):
   - Hidden battle interface panels are no longer recalculated every frame; each is updated when it is shown (`UiHiddenOpt`). A checking build compared about 780,000 element positions in two replays, on Great Wall and Steppes, and found no difference.
+  - The graphics card no longer draws steps that cannot change the picture: tank outlines while none are shown, lens flare with nothing bright, the interface layer while it is blank (`LosslessGpuOpt`). Ground and wall shaders skip texture reads with no weight. In two stock and two optimized 1080p runs of a Great Wall replay, all optimizations together took 8.4% less GPU time and raised the 1% low by 29% and the 0.1% low by 64% (RTX 2070 laptop).
   - When a tank appears, its description is read once instead of twice, and its paint data is no longer worked out twice (part of `PythonEnterOpt`).
 - **CPU optimizer:** removed the custom memory allocator and the `RenderSyncOpt` experiment, which were already switched off, and `AutoExitBattleSec`, which did nothing. Installed copies show as out of date until the next Apply.
 - **Comparison pictures:** the Graphics page now shows moving shadows without and with the mod, from the same replay moment. **Compare shadows** opens them larger.

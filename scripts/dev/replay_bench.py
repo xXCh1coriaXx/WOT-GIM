@@ -252,7 +252,7 @@ def install(args, folder):
         (win64 / "d3d11.dll").unlink(missing_ok=True)
         (win64 / "eu_shadow_proxy.ini").unlink(missing_ok=True)
     else:
-        shutil.copy2(PROXY_DIST / "d3d11.dll", win64 / "d3d11.dll")
+        shutil.copy2(args.proxy_dll, win64 / "d3d11.dll")
         proxy = edit_ini((PROXY_DIST / "eu_shadow_proxy.ini").read_text(encoding="utf-8"),
                          dict(pair.split("=", 1) for pair in args.proxy), ROOT / "shadows/proxy/config.cpp")
         (win64 / "eu_shadow_proxy.ini").write_text(proxy, encoding="utf-8", newline="")
@@ -262,13 +262,15 @@ def install(args, folder):
     PREFS.write_bytes(edit_prefs(prefs, {"waitVSync": "false"} | dict(p.split("=", 1) for p in args.pref)).encode())
 
 
-def battle_start(log, offset):
+def battle_start(log, offset, launched):
+    # The game cuts old lines off a large log, so an older battle can turn up behind the offset.
     if not log.exists():
         return None
     with log.open("rb") as stream:
         stream.seek(offset if log.stat().st_size >= offset else 0)
-        found = BATTLE_START.search(stream.read().decode("utf-8", errors="replace"))
-    return datetime.fromisoformat(found[1]) if found else None
+        text = stream.read().decode("utf-8", errors="replace")
+    times = (datetime.fromisoformat(found[1]) for found in BATTLE_START.finditer(text))
+    return next((time for time in times if time >= launched), None)
 
 
 def play(args, run_dir):
@@ -276,6 +278,7 @@ def play(args, run_dir):
     offset = log.stat().st_size if log.exists() else 0
     for name in RUN_FILES:
         (args.game / "win64" / name).unlink(missing_ok=True)
+    launch_time = datetime.now()
     proc = subprocess.Popen([str(args.game / "win64/WorldOfTanks.exe"), str(args.replay)], cwd=args.game,
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     handle, gpu, samples, start = None, None, [], None
@@ -287,7 +290,7 @@ def play(args, run_dir):
             if proc.poll() is not None:
                 raise SystemExit(f"the game exited early with code {proc.returncode}")
             if start is None:
-                logged = battle_start(log, offset)
+                logged = battle_start(log, offset, launch_time)
                 if logged is None:
                     if time.monotonic() - launched > args.load_timeout:
                         raise SystemExit("the battle did not load in time")
@@ -404,6 +407,7 @@ def main():
     p.add_argument("--cpu", action="append", default=[], metavar="KEY=VALUE", help="wot_cpu_opt.ini value")
     p.add_argument("--cpu-dll", type=Path, default=CPU_DIST / "version.dll", help="another build of the CPU optimizer")
     p.add_argument("--proxy", nargs="*", metavar="KEY=VALUE", help="install the proxy with these INI values")
+    p.add_argument("--proxy-dll", type=Path, default=PROXY_DIST / "d3d11.dll", help="another build of the proxy")
     p.add_argument("--mod", action="append", default=[], type=Path, help="package to install")
     p.add_argument("--exe", type=Path, help="EXE to use instead of the stock one")
     p.add_argument("--pref", action="append", default=[], metavar="KEY=VALUE", help="preferences.xml value")

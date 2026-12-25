@@ -256,6 +256,14 @@ SHADERS = {
         ("kSsrV34PacketCs", "ssr_v34_merge.hlsl", "packet", "cs_5_0", ()),
         ("kSsrV34ReceiversCs", "ssr_v34_merge.hlsl", "receivers", "cs_5_0", ()),
     ),
+    "empty_pass": (
+        ("kEmptyPassLens", "empty_pass.hlsl", "ps_lens", "ps_5_0", ()),
+        ("kEmptyPassInterface", "empty_pass.hlsl", "ps_interface", "ps_5_0", ()),
+    ),
+    "fast_surfaces": (
+        ("kFastGround", "fast_ground.hlsl", "main", "ps_5_0", ()),
+        ("kFastWall", "fast_wall.hlsl", "main", "ps_5_0", ()),
+    ),
     "foliage_cull": (
         ("kFoliageGsPrepass", "foliage_cull.hlsl", "gs_prepass", "gs_5_0", ()),
         ("kFoliageGsShade", "foliage_cull.hlsl", "gs_shade", "gs_5_0", ()),
@@ -445,6 +453,8 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         PROXY_DIR / "ssr_v34.cpp",
         PROXY_DIR / "water_surface.cpp",
         PROXY_DIR / "foliage_cull.cpp",
+        PROXY_DIR / "empty_pass.cpp",
+        PROXY_DIR / "fast_surfaces.cpp",
         PROXY_DIR / "scenery_detail.cpp",
         PROXY_DIR / "exports_fwd.S",
         PROXY_DIR / "d3d11.def",
@@ -738,6 +748,109 @@ def run_water_surface_test(out_dll: Path, out_test: Path, client: Path) -> None:
                 raise RuntimeError(f"{len(replaced)} of {len(stock)} water surface shaders replaced\n{log}")
 
 
+# The passes of empty_pass.cpp, in the order test_proxy.cpp numbers them: (effect, stage, hash).
+EMPTY_PASSES = (
+    ("auxiliary/bilateral_blur", 147, "20c989c799d41519"), ("auxiliary/bilateral_blur", 447, "f1c71748126e6438"),
+    ("environment/lens_flare", 11, "53dd2d4fb8df4aae"), ("environment/lens_flare", 4, "b21b7159026740d2"),
+    ("anti_aliasing/taa", 5, "3b24bef5048689de"), ("environment/lens_flare", 12, "c9a3cf50008e04cf"),
+    ("gameface/convert_to_straight_alpha", 1, "1d1a61fea5675f7d"), ("edgeDetect/transfer", 11, "47783ffc4c75d6b7"),
+    ("speedtree/semitransparent", 1, "8205841150ff8fc0"), ("edgeDetect/transfer", 21, "b5308a060ce08689"),
+    ("gameface/blend_mode", 4, "e4594b50d39de5ea"),
+)
+EMPTY_PASS_SEEDS = 12
+
+
+def run_empty_pass_test(out_dll: Path, out_test: Path, client: Path) -> None:
+    """Random runs of the game's passes must leave the same bytes with and without LosslessGpuOpt."""
+    from shadows.effect import extract_stages  # noqa: PLC0415
+
+    shaders = []
+    with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg:
+        for effect, stage, _ in EMPTY_PASSES:
+            with ZipFile(BytesIO(pkg.read(f"shaders/{effect}.10.dx11.fxo"))) as fxo:
+                shaders.append(extract_stages(fxo.read("effect"))[stage])
+    source = (PROXY_DIR / "test_empty_pass.hlsl").read_bytes()
+    shaders.append(compile_hlsl(source, "ps_color", "ps_5_0", "test_empty_pass.hlsl"))
+    shaders.append(compile_hlsl(source, "vs_main", "vs_5_0", "test_empty_pass.hlsl"))
+    def run(job: tuple[int, int]) -> tuple[list[str], set[str]]:
+        seed, enabled = job
+        with TemporaryDirectory(prefix="eu_shadow_proxy_empty_") as tmp_dir:
+            tmp = Path(tmp_dir)
+            shutil.copy2(out_dll, tmp / "d3d11.dll")
+            shutil.copy2(out_test, tmp / "test_proxy.exe")
+            for index, code in enumerate(shaders):
+                (tmp / f"pass_{index:02d}.dxbc").write_bytes(code)
+            (tmp / "eu_shadow_proxy.ini").write_text(
+                f"[ShadowProxy]\nEnabled=1\nLosslessGpuOpt={enabled}\nSniperShadowFocus=0\nLogLevel=2\n"
+                f"FastTAA={seed % 4 // 3}\nSSRv34={seed % 4 // 3}\n", encoding="ascii")
+            run_cmd([str(tmp / "test_proxy.exe"), "--check-empty-passes", str(tmp), str(seed)],
+                    env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+            log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
+            return (tmp / "result.txt").read_text(encoding="ascii").splitlines(), set(
+                re.findall(r"Empty pass (\w{16}): first skip", log))
+
+    print("--- Running WARP test: empty passes ---")
+    seeds = range(1, EMPTY_PASS_SEEDS + 1)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        stock_runs = pool.map(run, [(seed, 0) for seed in seeds])
+        our_runs = pool.map(run, [(seed, 1) for seed in seeds])
+        runs = list(zip(seeds, stock_runs, our_runs, strict=True))
+    skipped: set[str] = set()
+    for seed, (stock_lines, stock_skips), (our_lines, our_skips) in runs:
+        if stock_skips:
+            raise RuntimeError("Empty passes were skipped with LosslessGpuOpt=0")
+        skipped |= our_skips
+        for stock, ours in zip(stock_lines, our_lines, strict=True):
+            if stock != ours:
+                bad = [i - 1 for i, (a, b) in enumerate(zip(stock.split(), ours.split(), strict=True)) if a != b]
+                raise RuntimeError(f"Empty passes changed the picture: seed {seed}, frame {stock.split()[0]}, textures {bad}")
+    # The bright parts are never skipped, only counted; the outline mark is always drawn.
+    missing = {h for _, _, h in EMPTY_PASSES} - skipped - {"c9a3cf50008e04cf", "47783ffc4c75d6b7"}
+    if missing:
+        raise RuntimeError(f"The empty pass test never skipped {sorted(missing)}")
+
+
+def run_fast_surfaces_test(out_dll: Path, out_test: Path, client: Path) -> None:
+    """The replaced wall shader must match the game's exactly, the ground shader within one 8-bit step."""
+    from shadows.effect import extract_stages  # noqa: PLC0415
+
+    shaders = []
+    with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg:
+        for effect, stage in (("terrain/terrain2_5_adaptive_mesh", 6), ("std_effects/PBS_tiled_atlas_global", 2)):
+            with ZipFile(BytesIO(pkg.read(f"shaders/{effect}.10.dx11.fxo"))) as fxo:
+                shaders.append(extract_stages(fxo.read("effect"))[stage])
+    source = (PROXY_DIR / "test_fast_surfaces.hlsl").read_bytes()
+    shaders += [compile_hlsl(source, entry, "vs_5_0", "test_fast_surfaces.hlsl") for entry in ("vs_ground", "vs_wall")]
+    print("--- Running WARP test: fast ground and wall shaders ---")
+    results = []
+    for enabled in (0, 1):
+        with TemporaryDirectory(prefix="eu_shadow_proxy_surfaces_") as tmp_dir:
+            tmp = Path(tmp_dir)
+            shutil.copy2(out_dll, tmp / "d3d11.dll")
+            shutil.copy2(out_test, tmp / "test_proxy.exe")
+            for index, code in enumerate(shaders):
+                (tmp / f"surface_{index}.dxbc").write_bytes(code)
+            (tmp / "eu_shadow_proxy.ini").write_text(
+                f"[ShadowProxy]\nEnabled=1\nLosslessGpuOpt={enabled}\nSniperShadowFocus=0\nLogLevel=2\n", encoding="ascii")
+            run_cmd([str(tmp / "test_proxy.exe"), "--check-fast-surfaces", str(tmp)],
+                    env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+            replaced = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii").count("shader in use")
+            if replaced != 2 * enabled:
+                raise RuntimeError(f"LosslessGpuOpt={enabled} replaced {replaced} surface shaders")
+            results.append((tmp / "result.bin").read_bytes())
+    stock, ours = results
+    image = 48 * 48 * 4
+    for start in range(0, len(stock), image):
+        a, b = stock[start:start + image], ours[start:start + image]
+        if a == b:
+            continue
+        draw, target = divmod(start // image, 4)
+        limit = 0 if draw % 2 or target == 3 else 1
+        worst = max(abs(x - y) for x, y in zip(a, b, strict=True))
+        if worst > limit:
+            raise RuntimeError(f"Fast {'wall' if draw % 2 else 'ground'} shader: draw {draw}, target {target} differs by {worst}")
+
+
 def run_foliage_cull_test(out_dll: Path, out_test: Path, client: Path) -> None:
     from shadows.effect import extract_stages  # noqa: PLC0415
 
@@ -809,6 +922,8 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
     run_fast_taa_test(out_dll, out_test, client)
     run_ssr_v34_test(out_dll, out_test, client)
     run_water_surface_test(out_dll, out_test, client)
+    run_empty_pass_test(out_dll, out_test, client)
+    run_fast_surfaces_test(out_dll, out_test, client)
     run_foliage_cull_test(out_dll, out_test, client)
     run_scenery_detail_test(out_test, client)
     stage7_dxbc = extract_patched_stage7_dxbc(client)

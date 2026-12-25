@@ -51,6 +51,8 @@ struct ProxyConfig {
     bool waterSurface;
     // Skip SpeedTree leaf triangles hidden behind last frame's depth (foliage_cull.cpp).
     bool foliageCull;
+    // Same picture for less GPU work (empty_pass.cpp, fast_surfaces.cpp).
+    bool losslessGpuOpt;
 };
 
 constexpr unsigned int FWD_EXPORT_COUNT = 49;

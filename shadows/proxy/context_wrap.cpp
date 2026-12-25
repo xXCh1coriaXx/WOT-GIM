@@ -235,7 +235,8 @@ HRESULT STDMETHODCALLTYPE ProxyContext::QueryInterface(REFIID riid, void** ppvOb
         *ppvObject = static_cast<ID3D11DeviceContext*>(this);
         return S_OK;
     }
-    LogExtendedIfaceRequest(riid);
+    // Writes through the real context go unseen.
+    if (LogExtendedIfaceRequest(riid)) m_device->EmptyPasses().Disable();
     return m_real->QueryInterface(riid, ppvObject);
 }
 
@@ -423,8 +424,10 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexedInstanced(
         ApplyScaledRS();
     }
     const bool culled = FoliageBefore();
-    m_real->DrawIndexedInstanced(
-        IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
+    DrawUnlessEmpty([&] {
+        m_real->DrawIndexedInstanced(
+            IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
+    });
     if (culled) {
         m_device->AfterFoliageDraw(m_real);
     }
@@ -441,7 +444,9 @@ void STDMETHODCALLTYPE ProxyContext::DrawInstanced(
         ApplyScaledRS();
     }
     const bool culled = FoliageBefore();
-    m_real->DrawInstanced(VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation);
+    DrawUnlessEmpty([&] {
+        m_real->DrawInstanced(VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation);
+    });
     if (culled) {
         m_device->AfterFoliageDraw(m_real);
     }
@@ -551,6 +556,7 @@ void STDMETHODCALLTYPE ProxyContext::OMSetRenderTargets(
     bool changed = UpdateShadowPassState(pDepthStencilView);
 
     m_real->OMSetRenderTargets(NumViews, ppRenderTargetViews, pDepthStencilView);
+    if (m_isImmediate) m_device->EmptyPasses().SetTargets(m_real, NumViews, ppRenderTargetViews);
     if (m_isImmediate && NumViews >= 4) {
         m_device->NoteRenderTargets(NumViews, ppRenderTargetViews);
         m_device->NoteFoliageTargets(NumViews, ppRenderTargetViews, pDepthStencilView);
@@ -574,6 +580,7 @@ void STDMETHODCALLTYPE ProxyContext::OMSetRenderTargetsAndUnorderedAccessViews(
         m_real->OMSetRenderTargetsAndUnorderedAccessViews(
             NumRTVs, ppRenderTargetViews, pDepthStencilView,
             UAVStartSlot, NumUAVs, ppUnorderedAccessViews, pUAVInitialCounts);
+        if (m_isImmediate) m_device->EmptyPasses().SetTargets(m_real, NumRTVs, ppRenderTargetViews);
         if (m_isImmediate && NumRTVs >= 4) {
             m_device->NoteRenderTargets(NumRTVs, ppRenderTargetViews);
             m_device->NoteFoliageTargets(NumRTVs, ppRenderTargetViews, pDepthStencilView);
@@ -609,19 +616,19 @@ void STDMETHODCALLTYPE ProxyContext::SOSetTargets(
 
 void STDMETHODCALLTYPE ProxyContext::DrawAuto() {
     if (m_isImmediate) m_device->FlushTaa(m_real);
-    m_real->DrawAuto();
+    DrawUnlessEmpty([&] { m_real->DrawAuto(); });
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawIndexedInstancedIndirect(
     ID3D11Buffer* pBufferForArgs, UINT AlignedByteOffsetForArgs) {
     if (m_isImmediate) m_device->FlushTaa(m_real);
-    m_real->DrawIndexedInstancedIndirect(pBufferForArgs, AlignedByteOffsetForArgs);
+    DrawUnlessEmpty([&] { m_real->DrawIndexedInstancedIndirect(pBufferForArgs, AlignedByteOffsetForArgs); });
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawInstancedIndirect(
     ID3D11Buffer* pBufferForArgs, UINT AlignedByteOffsetForArgs) {
     if (m_isImmediate) m_device->FlushTaa(m_real);
-    m_real->DrawInstancedIndirect(pBufferForArgs, AlignedByteOffsetForArgs);
+    DrawUnlessEmpty([&] { m_real->DrawInstancedIndirect(pBufferForArgs, AlignedByteOffsetForArgs); });
 }
 
 void STDMETHODCALLTYPE ProxyContext::Dispatch(
@@ -707,6 +714,7 @@ void STDMETHODCALLTYPE ProxyContext::CopySubresourceRegion(
     ID3D11Resource* pDstResource, UINT DstSubresource, UINT DstX, UINT DstY, UINT DstZ,
     ID3D11Resource* pSrcResource, UINT SrcSubresource, const D3D11_BOX* pSrcBox) {
     if (m_isImmediate) m_device->FlushTaa(m_real);
+    if (m_isImmediate) m_device->EmptyPasses().Written(pDstResource);
     m_upload.invalidate(pDstResource);
     m_real->CopySubresourceRegion(
         pDstResource, DstSubresource, DstX, DstY, DstZ, pSrcResource, SrcSubresource, pSrcBox);
@@ -714,6 +722,7 @@ void STDMETHODCALLTYPE ProxyContext::CopySubresourceRegion(
 
 void STDMETHODCALLTYPE ProxyContext::CopyResource(ID3D11Resource* pDstResource, ID3D11Resource* pSrcResource) {
     if (m_isImmediate) m_device->FlushTaa(m_real);
+    if (m_isImmediate) m_device->EmptyPasses().Written(pDstResource);
     m_upload.invalidate(pDstResource);
     m_real->CopyResource(pDstResource, pSrcResource);
 }
@@ -721,6 +730,7 @@ void STDMETHODCALLTYPE ProxyContext::CopyResource(ID3D11Resource* pDstResource, 
 void STDMETHODCALLTYPE ProxyContext::UpdateSubresource(
     ID3D11Resource* pDstResource, UINT DstSubresource, const D3D11_BOX* pDstBox,
     const void* pSrcData, UINT SrcRowPitch, UINT SrcDepthPitch) {
+    if (m_isImmediate) m_device->EmptyPasses().Written(pDstResource);
     m_upload.invalidate(pDstResource);
     if (!g_binaryPatchAActive && m_inShadowPass && DstSubresource == 0 && !pDstBox && pSrcData &&
         IsPerViewConstantBuffer(pDstResource)) {
@@ -743,6 +753,7 @@ void STDMETHODCALLTYPE ProxyContext::ClearRenderTargetView(
     ID3D11RenderTargetView* pRenderTargetView, const FLOAT ColorRGBA[4]) {
     if (m_isImmediate) m_device->FlushTaa(m_real);
     m_real->ClearRenderTargetView(pRenderTargetView, ColorRGBA);
+    if (m_isImmediate) m_device->EmptyPasses().Cleared(m_real, pRenderTargetView, ColorRGBA);
 }
 
 void STDMETHODCALLTYPE ProxyContext::ClearUnorderedAccessViewUint(
@@ -777,16 +788,19 @@ void STDMETHODCALLTYPE ProxyContext::ResolveSubresource(
     ID3D11Resource* pDstResource, UINT DstSubresource,
     ID3D11Resource* pSrcResource, UINT SrcSubresource, DXGI_FORMAT Format) {
     if (m_isImmediate) m_device->FlushTaa(m_real);
+    if (m_isImmediate) m_device->EmptyPasses().Written(pDstResource);
     m_real->ResolveSubresource(pDstResource, DstSubresource, pSrcResource, SrcSubresource, Format);
 }
 
 void STDMETHODCALLTYPE ProxyContext::ExecuteCommandList(
     ID3D11CommandList* pCommandList, WINBOOL RestoreContextState) {
     if (m_isImmediate) m_device->FlushTaa(m_real);
+    if (m_isImmediate) m_device->EmptyPasses().DropAll(m_real);
     m_upload.invalidate();
     FlushOwnTankSSS();
     m_real->ExecuteCommandList(pCommandList, RestoreContextState);
     if (!RestoreContextState) {
+        if (m_isImmediate) m_device->EmptyPasses().EndFrame(m_real);
         ResetTrackedState();
     }
 }
@@ -1089,6 +1103,7 @@ void STDMETHODCALLTYPE ProxyContext::ClearState() {
     if (m_isImmediate && m_device) {
         m_device->ReleaseBorrowedTargets();
     }
+    if (m_isImmediate) m_device->EmptyPasses().EndFrame(m_real);
     m_real->ClearState();
 }
 

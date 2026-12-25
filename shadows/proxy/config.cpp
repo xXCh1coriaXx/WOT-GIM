@@ -95,7 +95,8 @@ ProxyConfig g_config = {
     false,    // ssrSurfaces
     false,    // ssrWaterRec
     false,    // waterSurface
-    false     // foliageCull
+    false,    // foliageCull
+    false     // losslessGpuOpt
 };
 
 INIT_ONCE g_initOnce = INIT_ONCE_STATIC_INIT;
@@ -270,6 +271,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         g_config.ssrWaterRec = GetPrivateProfileIntW(L"ShadowProxy", L"SSRWaterRec", 1, iniPath) != 0;
         g_config.waterSurface = GetPrivateProfileIntW(L"ShadowProxy", L"WaterSurfaceShader", 0, iniPath) != 0;
         g_config.foliageCull = GetPrivateProfileIntW(L"ShadowProxy", L"FoliageOcclusionCull", 0, iniPath) != 0;
+        g_config.losslessGpuOpt = GetPrivateProfileIntW(L"ShadowProxy", L"LosslessGpuOpt", 1, iniPath) != 0;
         wchar_t list[512] = {};
         GetPrivateProfileStringW(L"ShadowProxy", L"FrontCullCasterVS", L"", list, 512, iniPath);
         g_config.frontCullVsCount = ParseHashList(list, g_config.frontCullVs);
@@ -323,7 +325,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
     if (shaderDir[0]) shader_override::Load(shaderDir);
     ProxyLog(
         1,
-        "Config: Enabled=%d, BinaryPatch=%d, AtlasScale=%u, TreeAtlasScale=%u, SceneryDistanceDetail=%d, UpgradeDepth32=%d, DepthBiasScale=%.2f, SlopeBiasScale=%.2f, CasterBiasScale=%.2f, CasterFixedBiasCancel=%.6f, DynamicShadowDistance=%.1f, TreeShadowDistance=%.1f, OwnTankSSS=%d, FastTAA=%d, TAASharpness=%u, TAAJitter=%d, SSRv34=%d, SSRSurfaces=%d, SSRWaterRec=%d, WaterSurfaceShader=%d, SniperShadowFocus=%d, FoliageOcclusionCull=%d, WrapAllCallers=%d, LogLevel=%d",
+        "Config: Enabled=%d, BinaryPatch=%d, AtlasScale=%u, TreeAtlasScale=%u, SceneryDistanceDetail=%d, UpgradeDepth32=%d, DepthBiasScale=%.2f, SlopeBiasScale=%.2f, CasterBiasScale=%.2f, CasterFixedBiasCancel=%.6f, DynamicShadowDistance=%.1f, TreeShadowDistance=%.1f, OwnTankSSS=%d, FastTAA=%d, TAASharpness=%u, TAAJitter=%d, SSRv34=%d, SSRSurfaces=%d, SSRWaterRec=%d, WaterSurfaceShader=%d, SniperShadowFocus=%d, FoliageOcclusionCull=%d, LosslessGpuOpt=%d, WrapAllCallers=%d, LogLevel=%d",
         g_config.enabled ? 1 : 0,
         g_config.binaryPatch ? 1 : 0,
         g_config.atlasScale,
@@ -346,6 +348,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         g_config.waterSurface ? 1 : 0,
         g_config.sniperShadowFocus ? 1 : 0,
         g_config.foliageCull ? 1 : 0,
+        g_config.losslessGpuOpt ? 1 : 0,
         g_config.wrapAllCallers ? 1 : 0,
         g_config.logLevel);
     for (uint32_t i = 0; i < g_config.frontCullVsCount; ++i) {

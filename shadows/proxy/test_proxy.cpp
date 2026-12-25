@@ -1343,6 +1343,451 @@ int CheckWaterSurface(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder
     return 0;
 }
 
+// Empty pass skipper: random runs of the game's own passes, mixed with clears, draws, copies, uploads, command lists and
+// odd states, through the proxy. The hash of every texture after every frame goes to result.txt; build_proxy.py checks
+// that LosslessGpuOpt=1 and 0 write the same file.
+int CheckEmptyPasses(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder, uint32_t seed) {
+    constexpr int kPassCount = 11, kSize = 32, kFrames = 160;
+    // Order of pass_NN.dxbc.
+    enum { BlurH, BlurV, Ghosts, Flare, Smooth, Bright, Convert, Mark, Glow, Outline, Blend };
+    const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    ID3D11Device* device = nullptr;
+    ID3D11DeviceContext *ctx = nullptr, *deferred = nullptr;
+    CHECK_HR(pCreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device,
+                           nullptr, &ctx), "D3D11CreateDevice(WARP) failed");
+    CHECK_HR(device->CreateDeferredContext(0, &deferred), "CreateDeferredContext failed");
+    wchar_t path[MAX_PATH];
+    uint8_t* bytes = nullptr;
+    size_t size = 0;
+    ID3D11PixelShader *passes[kPassCount] = {}, *colorPs = nullptr;
+    ID3D11VertexShader* vs = nullptr;
+    for (int i = 0; i < kPassCount + 2; ++i) {
+        std::swprintf(path, MAX_PATH, L"%ls\\pass_%02d.dxbc", folder, i);
+        CHECK(ReadFileBytes(path, &bytes, &size), "Failed to read a pass shader");
+        CHECK_HR(i == kPassCount + 1 ? device->CreateVertexShader(bytes, size, nullptr, &vs)
+                                     : device->CreatePixelShader(bytes, size, nullptr, i < kPassCount ? &passes[i] : &colorPs),
+                 "Shader rejected");
+        std::free(bytes);
+    }
+    uint32_t state = seed * 2654435761u + 1;
+    auto random = [&](uint32_t n) {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        return state % n;
+    };
+
+    // 0-5 RGBA8, 6-11 R11G11B10 (no alpha), 12 noise that is only read, 13 bright scene, 14 black scene.
+    constexpr int kTextures = 15, kTargets = 12;
+    ID3D11Texture2D *tex[kTextures] = {}, *staging[2] = {};
+    ID3D11RenderTargetView* rtv[kTextures] = {};
+    ID3D11ShaderResourceView* srv[kTextures] = {};
+    static uint32_t noise[kSize * kSize];
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = desc.Height = kSize;
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    for (int i = 0; i < kTextures; ++i) {
+        const bool scene = i >= kTargets + 1;
+        for (uint32_t& n : noise) n = i == 14 ? 0 : i == 13 ? (random(8) ? 0 : 0x7802003fu << 1) : random(0xffffffffu);
+        desc.Format = (i >= 6 && i < kTargets) || scene ? DXGI_FORMAT_R11G11B10_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM;
+        if (desc.Format == DXGI_FORMAT_R11G11B10_FLOAT && !scene) std::memset(noise, 0, sizeof noise);
+        desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        const D3D11_SUBRESOURCE_DATA init{noise, kSize * 4, 0};
+        CHECK_HR(device->CreateTexture2D(&desc, &init, &tex[i]), "Texture failed");
+        CHECK_HR(device->CreateRenderTargetView(tex[i], nullptr, &rtv[i]), "RTV failed");
+        CHECK_HR(device->CreateShaderResourceView(tex[i], nullptr, &srv[i]), "SRV failed");
+    }
+    desc.BindFlags = 0;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    for (int i = 0; i < 2; ++i) {
+        desc.Format = i ? DXGI_FORMAT_R11G11B10_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM;
+        CHECK_HR(device->CreateTexture2D(&desc, nullptr, &staging[i]), "Staging texture failed");
+    }
+    desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.CPUAccessFlags = 0;
+    desc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+    desc.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+    ID3D11Texture2D* depth = nullptr;
+    ID3D11DepthStencilView* dsv = nullptr;
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &depth), "Depth failed");
+    CHECK_HR(device->CreateDepthStencilView(depth, nullptr, &dsv), "DSV failed");
+
+    float constants[96][4];
+    for (auto& c : constants) c[0] = c[1] = c[2] = c[3] = 0.5f;
+    constants[3][0] = constants[3][1] = 1;
+    constants[3][2] = constants[3][3] = 0.5f / kSize;
+    constants[8][1] = 0.3f;
+    D3D11_BUFFER_DESC bd{sizeof constants, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
+    D3D11_SUBRESOURCE_DATA init{constants, 0, 0};
+    ID3D11Buffer *passCb[2] = {}, *colorCb = nullptr;
+    CHECK_HR(device->CreateBuffer(&bd, &init, &passCb[0]), "Constants failed");
+    for (auto& c : constants) c[0] = c[1] = c[2] = c[3] = 1.0f / kSize;
+    CHECK_HR(device->CreateBuffer(&bd, &init, &passCb[1]), "Constants failed");
+    bd.ByteWidth = 16;
+    CHECK_HR(device->CreateBuffer(&bd, nullptr, &colorCb), "Colour constants failed");
+
+    // Blend: replace, alpha blend, alpha blend without alpha, add. Depth: off, stencil write, stencil read, stencil test.
+    ID3D11BlendState* blends[4] = {};
+    for (int i = 0; i < 4; ++i) {
+        D3D11_BLEND_DESC b{};
+        auto& t = b.RenderTarget[0];
+        t.BlendEnable = i > 0;
+        t.SrcBlend = t.SrcBlendAlpha = i == 3 ? D3D11_BLEND_ONE : D3D11_BLEND_SRC_ALPHA;
+        t.DestBlend = t.DestBlendAlpha = i == 3 ? D3D11_BLEND_ONE : D3D11_BLEND_INV_SRC_ALPHA;
+        t.SrcBlendAlpha = D3D11_BLEND_ONE;
+        t.BlendOp = t.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        t.RenderTargetWriteMask = i == 2 ? 7 : 15;
+        CHECK_HR(device->CreateBlendState(&b, &blends[i]), "Blend state failed");
+    }
+    ID3D11DepthStencilState* depths[3] = {};
+    for (int i = 0; i < 3; ++i) {
+        D3D11_DEPTH_STENCIL_DESC d{};
+        d.DepthFunc = D3D11_COMPARISON_ALWAYS;
+        d.StencilEnable = i > 0;
+        d.StencilReadMask = d.StencilWriteMask = 0xff;
+        d.FrontFace = {D3D11_STENCIL_OP_KEEP, D3D11_STENCIL_OP_KEEP, i == 1 ? D3D11_STENCIL_OP_INCR : D3D11_STENCIL_OP_KEEP,
+                       i == 1 ? D3D11_COMPARISON_ALWAYS : D3D11_COMPARISON_EQUAL};
+        d.BackFace = d.FrontFace;
+        CHECK_HR(device->CreateDepthStencilState(&d, &depths[i]), "Depth state failed");
+    }
+    D3D11_RASTERIZER_DESC rd{};
+    rd.FillMode = D3D11_FILL_SOLID;
+    rd.CullMode = D3D11_CULL_NONE;
+    rd.DepthClipEnable = TRUE;
+    ID3D11RasterizerState* rasters[2] = {};
+    CHECK_HR(device->CreateRasterizerState(&rd, &rasters[0]), "Rasterizer state failed");
+    rd.ScissorEnable = TRUE;
+    CHECK_HR(device->CreateRasterizerState(&rd, &rasters[1]), "Rasterizer state failed");
+
+    auto setup = [&](ID3D11DeviceContext* c) {
+        c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        c->VSSetShader(vs, nullptr, 0);
+        const D3D11_RECT half{0, 0, kSize / 2, kSize};
+        c->RSSetScissorRects(1, &half);
+    };
+    auto bind = [&](ID3D11DeviceContext* c, int out, int second, int blend, int ds, bool scissor, float viewport) {
+        ID3D11ShaderResourceView* none[8] = {};
+        c->PSSetShaderResources(0, 8, none);
+        ID3D11RenderTargetView* views[2] = {rtv[out], second >= 0 ? rtv[second] : nullptr};
+        c->OMSetRenderTargets(second >= 0 ? 2 : 1, views, dsv);
+        const FLOAT factor[4] = {};
+        c->OMSetBlendState(blends[blend], factor, 0xffffffff);
+        c->OMSetDepthStencilState(depths[ds], 0);
+        c->RSSetState(rasters[scissor]);
+        const D3D11_VIEWPORT vp{0, 0, viewport, viewport, 0, 1};
+        c->RSSetViewports(1, &vp);
+    };
+    auto color = [&](ID3D11DeviceContext* c, int out, int second) {
+        const float value = random(3) ? 0.25f * (1 + random(3)) : 0;
+        const float rgba[4] = {value, value, value, value};
+        bind(c, out, second, 0, 0, false, random(2) ? kSize : kSize / 4);
+        c->UpdateSubresource(colorCb, 0, nullptr, rgba, 0, 0);
+        c->PSSetConstantBuffers(0, 1, &colorCb);
+        c->PSSetShader(colorPs, nullptr, 0);
+        c->Draw(3, 0);
+    };
+    auto pass = [&](int which, int in, int out, int third) {
+        const bool overlay = which >= Glow;
+        const bool odd = !random(12);
+        const int blend = odd ? static_cast<int>(random(4)) : overlay ? 1 + static_cast<int>(random(2)) : 0;
+        const int ds = which == Mark ? 1 : which == Outline ? 2 : !random(12) ? static_cast<int>(random(3)) : 0;
+        bind(ctx, out, -1, blend, ds, !random(16), random(16) ? kSize : kSize / 2);
+        ID3D11ShaderResourceView* views[8];
+        for (auto& v : views) v = srv[12];
+        views[0] = srv[in];
+        if (which == Flare) views[3] = srv[third];
+        ctx->PSSetShaderResources(0, 8, views);
+        ctx->PSSetConstantBuffers(0, 2, passCb);
+        ctx->PSSetShader(passes[which], nullptr, 0);
+        switch (random(3)) {
+            case 0: ctx->Draw(3, 0); break;
+            case 1: ctx->DrawInstanced(3, 1, 0, 0); break;
+            default: ctx->Draw(3, 0); break;
+        }
+    };
+    const FLOAT zero[4] = {}, grey[4] = {0.5f, 0.5f, 0.5f, 0.5f};
+    // Something that may write any texture, by every route the game has.
+    auto disturb = [&]() {
+        const int a = static_cast<int>(random(kTargets)), group = a < 6 ? 0 : 6;
+        const int b = group + static_cast<int>((a - group + 1 + random(5)) % 6);
+        switch (random(8)) {
+            case 0: ctx->ClearRenderTargetView(rtv[a], zero); break;
+            case 1: ctx->ClearRenderTargetView(rtv[a], grey); break;
+            case 2: color(ctx, a, -1); break;
+            case 3: color(ctx, a, b); break;
+            case 4: ctx->CopyResource(tex[a], tex[b]); break;
+            case 5: {
+                for (uint32_t& n : noise) n = group ? 0x00020040u : random(0xffffffffu);
+                const D3D11_BOX box{0, 0, 0, 8, 8, 1};
+                ctx->UpdateSubresource(tex[a], 0, &box, noise, kSize * 4, 0);
+                break;
+            }
+            case 6: {
+                setup(deferred);
+                color(deferred, a, -1);
+                ID3D11CommandList* list = nullptr;
+                if (SUCCEEDED(deferred->FinishCommandList(FALSE, &list))) {
+                    const bool restore = random(2);
+                    ctx->ExecuteCommandList(list, restore);
+                    list->Release();
+                    if (!restore) setup(ctx);
+                }
+                break;
+            }
+            default: {
+                // Cleared while bound second, then drawn into.
+                bind(ctx, b, a, 0, 0, false, kSize);
+                ctx->ClearRenderTargetView(rtv[a], zero);
+                ctx->PSSetShader(colorPs, nullptr, 0);
+                ctx->PSSetConstantBuffers(0, 1, &colorCb);
+                ctx->Draw(3, 0);
+            }
+        }
+    };
+    auto maybe = [&]() { if (!random(6)) disturb(); };
+
+    std::swprintf(path, MAX_PATH, L"%ls\\result.txt", folder);
+    FILE* result = _wfopen(path, L"w");
+    CHECK(result, "Failed to write result.txt");
+    setup(ctx);
+    for (int frame = 0; frame < kFrames; ++frame) {
+        ctx->ClearDepthStencilView(dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1, 0);
+        for (int step = 0; step < 6; ++step) {
+            switch (random(4)) {
+                case 0:  // outline: mask, mark, smoothing, overlay
+                    ctx->ClearRenderTargetView(rtv[0], zero);
+                    ctx->ClearRenderTargetView(rtv[1], zero);
+                    if (random(2)) color(ctx, 0, -1);
+                    maybe();
+                    pass(Mark, 0, 1, 0);
+                    maybe();
+                    pass(Smooth, 1, 2, 0);
+                    maybe();
+                    pass(Outline, 2, 3, 0);
+                    break;
+                case 1:  // lens flare: bright parts, blurs, ghosts, sum
+                    pass(Bright, random(3) ? 14 : 13, 6, 0);
+                    maybe();
+                    pass(BlurH, 6, 7, 0);
+                    pass(BlurV, 7, 8, 0);
+                    maybe();
+                    pass(Ghosts, 8, 9, 0);
+                    maybe();
+                    pass(Flare, 9, 10, random(4) ? 8 : 6);
+                    break;
+                case 2:  // interface layer: mostly unchanged between frames
+                    if (!random(6)) random(2) ? ctx->ClearRenderTargetView(rtv[4], zero) : color(ctx, 4, -1);
+                    pass(Convert, 4, 5, 0);
+                    maybe();
+                    pass(Blend, 5, 3, 0);
+                    break;
+                default:  // foliage overlay straight from a cleared target, then any pass between any two textures
+                    ctx->ClearRenderTargetView(rtv[2], zero);
+                    if (!random(4)) color(ctx, 2, -1);
+                    pass(Glow, 2, 3, 0);
+                    const int in = static_cast<int>(random(kTargets));
+                    pass(static_cast<int>(random(kPassCount)), in, static_cast<int>((in + 1 + random(kTargets - 1)) % kTargets),
+                         static_cast<int>(random(kTargets)));
+            }
+        }
+        std::fprintf(result, "%d", frame);
+        for (int i = 0; i < kTargets; ++i) {
+            ID3D11Texture2D* copy = staging[i >= 6];
+            ctx->CopyResource(copy, tex[i]);
+            D3D11_MAPPED_SUBRESOURCE map;
+            CHECK_HR(ctx->Map(copy, 0, D3D11_MAP_READ, 0, &map), "Map failed");
+            uint32_t hash = 2166136261u;
+            for (int y = 0; y < kSize; ++y) {
+                const auto* row = static_cast<const uint8_t*>(map.pData) + y * map.RowPitch;
+                for (int x = 0; x < kSize * 4; ++x) hash = (hash ^ row[x]) * 16777619u;
+            }
+            ctx->Unmap(copy, 0);
+            std::fprintf(result, " %08x", hash);
+        }
+        std::fprintf(result, "\n");
+        if (random(8)) {
+            ctx->ClearState();
+            setup(ctx);
+        }
+    }
+    std::fclose(result);
+    ctx->ClearState();
+    std::printf("Empty pass run finished (seed %u)\n", seed);
+    for (int i = 0; i < kTextures; ++i) {
+        SafeRelease(srv[i]);
+        SafeRelease(rtv[i]);
+        SafeRelease(tex[i]);
+    }
+    SafeRelease(deferred);
+    SafeRelease(ctx);
+    SafeRelease(device);
+    return 0;
+}
+// The replaced ground and wall shaders (fast_surfaces.cpp): random constants and textures, with mask values that often tie
+// or are zero. The targets go to result.bin; build_proxy.py compares LosslessGpuOpt=1 with 0.
+int CheckFastSurfaces(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder) {
+    constexpr int kDraws = 200, kSize = 48, kTargets = 4;
+    const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    ID3D11Device* device = nullptr;
+    ID3D11DeviceContext* ctx = nullptr;
+    CHECK_HR(pCreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device,
+                           nullptr, &ctx), "D3D11CreateDevice(WARP) failed");
+    wchar_t path[MAX_PATH];
+    uint8_t* bytes = nullptr;
+    size_t size = 0;
+    ID3D11PixelShader* ps[2] = {};
+    ID3D11VertexShader* vs[2] = {};
+    for (int i = 0; i < 4; ++i) {
+        std::swprintf(path, MAX_PATH, L"%ls\\surface_%d.dxbc", folder, i);
+        CHECK(ReadFileBytes(path, &bytes, &size), "Failed to read a surface shader");
+        CHECK_HR(i < 2 ? device->CreatePixelShader(bytes, size, nullptr, &ps[i])
+                       : device->CreateVertexShader(bytes, size, nullptr, &vs[i - 2]), "Shader rejected");
+        std::free(bytes);
+    }
+    uint32_t state = 12345;
+    auto random = [&](uint32_t n) {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        return state % n;
+    };
+    auto unit = [&]() { return static_cast<float>(random(1025)) / 1024; };
+
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = desc.Height = kSize;
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    ID3D11Texture2D *targets[kTargets] = {}, *staging[2] = {};
+    ID3D11RenderTargetView* rtvs[kTargets] = {};
+    for (int i = 0; i < kTargets; ++i) {
+        desc.Format = i == 3 ? DXGI_FORMAT_R16G16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM;
+        desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+        CHECK_HR(device->CreateTexture2D(&desc, nullptr, &targets[i]), "Target failed");
+        CHECK_HR(device->CreateRenderTargetView(targets[i], nullptr, &rtvs[i]), "RTV failed");
+    }
+    desc.BindFlags = 0;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    for (int i = 0; i < 2; ++i) {
+        desc.Format = i ? DXGI_FORMAT_R16G16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM;
+        CHECK_HR(device->CreateTexture2D(&desc, nullptr, &staging[i]), "Staging texture failed");
+    }
+    // Colour maps with coarse alpha, the wall's blend mask, and the ground's page table (offset, birth time, scale).
+    constexpr int kMap = 32;
+    static uint32_t texels[kMap * kMap];
+    static float pages[kMap * kMap][4];
+    ID3D11ShaderResourceView *maps[8] = {}, *mask = nullptr, *table[2] = {};
+    desc = {};
+    desc.Width = desc.Height = kMap;
+    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    for (int i = 0; i < 11; ++i) {
+        for (uint32_t& t : texels) {
+            static const uint32_t kWeights[] = {0, 0, 64, 127, 128, 255};
+            t = i < 8 ? (random(0x1000000) | (random(4) * 85) << 24)
+                      : kWeights[random(6)] | kWeights[random(6)] << 8 | random(256) << 16 | random(256) << 24;
+            if (i == 8 && random(3) == 0) t = 0x80008080u;
+        }
+        for (auto& e : pages) {
+            e[0] = unit();
+            e[1] = unit();
+            e[2] = static_cast<float>(random(5)) * 25;
+            e[3] = i == 9 && !random(3) ? 0 : static_cast<float>(1 + random(4)) + static_cast<float>(random(4)) / 16;
+        }
+        desc.Format = i < 9 ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_R32G32B32A32_FLOAT;
+        const D3D11_SUBRESOURCE_DATA init{i < 9 ? static_cast<const void*>(texels) : pages, i < 9 ? kMap * 4u : kMap * 16u, 0};
+        ID3D11Texture2D* tex = nullptr;
+        CHECK_HR(device->CreateTexture2D(&desc, &init, &tex), "Map failed");
+        CHECK_HR(device->CreateShaderResourceView(tex, nullptr, i < 8 ? &maps[i] : i == 8 ? &mask : &table[i - 9]), "SRV failed");
+        SafeRelease(tex);
+    }
+    D3D11_SAMPLER_DESC sd{};
+    sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+    sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+    sd.MaxLOD = D3D11_FLOAT32_MAX;
+    ID3D11SamplerState *point = nullptr, *samplers[8];
+    CHECK_HR(device->CreateSamplerState(&sd, &point), "Sampler failed");
+    for (auto& s : samplers) s = point;
+    ctx->PSSetSamplers(0, 8, samplers);
+    static float constants[2][96][4];
+    float corners[10][4];
+    D3D11_BUFFER_DESC bd{sizeof constants[0], D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
+    ID3D11Buffer *cbs[2] = {}, *vsCb = nullptr;
+    CHECK_HR(device->CreateBuffer(&bd, nullptr, &cbs[0]), "Constants failed");
+    CHECK_HR(device->CreateBuffer(&bd, nullptr, &cbs[1]), "Constants failed");
+    bd.ByteWidth = sizeof corners;
+    CHECK_HR(device->CreateBuffer(&bd, nullptr, &vsCb), "Constants failed");
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->VSSetConstantBuffers(0, 1, &vsCb);
+    ctx->PSSetConstantBuffers(0, 2, cbs);
+    ctx->OMSetRenderTargets(kTargets, rtvs, nullptr);
+    const D3D11_VIEWPORT vp{0, 0, kSize, kSize, 0, 1};
+    ctx->RSSetViewports(1, &vp);
+
+    std::swprintf(path, MAX_PATH, L"%ls\\result.bin", folder);
+    FILE* result = _wfopen(path, L"wb");
+    CHECK(result, "Failed to write result.bin");
+    for (int draw = 0; draw < kDraws; ++draw) {
+        const bool wall = draw & 1;
+        for (auto& buffer : constants) {
+            for (auto& c : buffer) {
+                for (float& f : c) f = unit();
+            }
+        }
+        for (auto& c : corners) {
+            for (float& f : c) f = unit() + 0.1f;
+        }
+        if (wall) {
+            auto& c = constants[0];
+            for (int i = 2; i < 4; ++i) reinterpret_cast<uint32_t&>(c[0][i]) = random(2);
+            for (int i = 0; i < 2; ++i) reinterpret_cast<uint32_t&>(c[83][i]) = random(2);
+            c[76][2] = static_cast<float>(random(2));
+            // Equal layer strengths half the time, so equal mask weights stay equal.
+            for (int i = 77; i < 80; ++i) c[i][3] = random(2) ? 1.0f : unit();
+            for (float& f : c[82]) f = static_cast<float>(1 + random(4));
+        } else {
+            auto& c = constants[1];
+            c[9][0] = static_cast<float>(8 << random(4));
+            c[9][1] = static_cast<float>(random(6));
+            c[16][0] = static_cast<float>(random(5)) * 25;  // now: pages born then, earlier (faded in) or later
+            c[16][1] = 65535;
+            c[16][2] = random(2) ? 0.02f : 1.0f;
+            for (int i = 4; i < 8; ++i) c[i][2] = c[i][3] = random(4) ? 0.2f : 0.6f;
+        }
+        ctx->UpdateSubresource(cbs[0], 0, nullptr, constants[0], 0, 0);
+        ctx->UpdateSubresource(cbs[1], 0, nullptr, constants[1], 0, 0);
+        ctx->UpdateSubresource(vsCb, 0, nullptr, corners, 0, 0);
+        ID3D11ShaderResourceView* views[8];
+        for (int i = 0; i < 8; ++i) views[i] = maps[i];
+        if (wall) {
+            views[1] = mask;
+        } else {
+            views[0] = table[0];
+            views[1] = table[1];
+        }
+        ctx->PSSetShaderResources(0, 8, views);
+        ctx->VSSetShader(vs[wall], nullptr, 0);
+        ctx->PSSetShader(ps[wall], nullptr, 0);
+        const FLOAT zero[4] = {};
+        for (auto* rtv : rtvs) ctx->ClearRenderTargetView(rtv, zero);
+        ctx->Draw(3, 0);
+        for (int i = 0; i < kTargets; ++i) {
+            ID3D11Texture2D* copy = staging[i == 3];
+            ctx->CopyResource(copy, targets[i]);
+            D3D11_MAPPED_SUBRESOURCE map;
+            CHECK_HR(ctx->Map(copy, 0, D3D11_MAP_READ, 0, &map), "Map failed");
+            for (int y = 0; y < kSize; ++y) {
+                std::fwrite(static_cast<const uint8_t*>(map.pData) + y * map.RowPitch, 4, kSize, result);
+            }
+            ctx->Unmap(copy, 0);
+        }
+    }
+    std::fclose(result);
+    std::printf("Fast surface run finished\n");
+    SafeRelease(ctx);
+    SafeRelease(device);
+    return 0;
+}
 // Foliage cull: the game's leaf pre-pass VS (wg_spt_leaves #4) and depth pyramid PS (hierarchical_z #8),
 // real bytecode from the client, through the proxy. A leaf draw before any pyramid draws stock; after a
 // pyramid draw it gets the culling GS, and the game's GS state comes back unchanged. The second pyramid draw has no
@@ -1829,6 +2274,9 @@ int main(int argc, char** argv) {
     bool checkQueryPolls = false;
     int checkOwnTankSss = -1;
     int checkFoliageCull = -1;
+    int checkEmptyPasses = -1;
+    bool checkFastSurfaces = false;
+    wchar_t emptyPassPathBuf[MAX_PATH]{};
     wchar_t foliagePathBuf[MAX_PATH]{};
     int checkFastTaa = -1;
     wchar_t fastTaaPathBuf[MAX_PATH]{};
@@ -1873,6 +2321,14 @@ int main(int argc, char** argv) {
             int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, waterPathBuf, MAX_PATH);
             CHECK(n > 0, "Invalid --check-water-surface folder");
             checkWaterSurface = std::atoi(argv[++i]);
+        } else if (std::strcmp(argv[i], "--check-fast-surfaces") == 0 && i + 1 < argc) {
+            int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, emptyPassPathBuf, MAX_PATH);
+            CHECK(n > 0, "Invalid --check-fast-surfaces folder");
+            checkFastSurfaces = true;
+        } else if (std::strcmp(argv[i], "--check-empty-passes") == 0 && i + 2 < argc) {
+            int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, emptyPassPathBuf, MAX_PATH);
+            CHECK(n > 0, "Invalid --check-empty-passes folder");
+            checkEmptyPasses = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--check-foliage-cull") == 0 && i + 2 < argc) {
             int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, foliagePathBuf, MAX_PATH);
             CHECK(n > 0, "Invalid --check-foliage-cull folder");
@@ -1966,6 +2422,10 @@ int main(int argc, char** argv) {
         return CheckWaterSurface(pCreateDevice, waterPathBuf, checkWaterSurface);
     }
 
+    if (checkFastSurfaces) return CheckFastSurfaces(pCreateDevice, emptyPassPathBuf);
+    if (checkEmptyPasses >= 0) {
+        return CheckEmptyPasses(pCreateDevice, emptyPassPathBuf, static_cast<uint32_t>(checkEmptyPasses));
+    }
     if (checkFoliageCull >= 0) {
         return CheckFoliageCull(pCreateDevice, foliagePathBuf, checkFoliageCull != 0);
     }

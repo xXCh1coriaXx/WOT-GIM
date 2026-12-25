@@ -1,4 +1,5 @@
 #include "proxy_d3d11.h"
+#include "fast_surfaces.h"
 #include "config.h"
 #include "proxy_shared.h"
 #include "water_surface.h"
@@ -105,6 +106,11 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreatePixelShader(
     if (FAILED(hr) || !ppPixelShader || !*ppPixelShader || !pShaderBytecode || !GetProxyConfig().enabled) {
         return hr;
     }
+    const uint64_t hash = ShaderBytecodeHash(pShaderBytecode, BytecodeLength);
+    if (GetProxyConfig().losslessGpuOpt) {
+        if (fast_surfaces::Replace(m_real, hash, ppPixelShader)) return hr;
+        m_emptyPasses.RegisterShader(m_real, hash, *ppPixelShader);
+    }
     const fast_taa::Stage taa = fast_taa::IdentifyShader(pShaderBytecode, BytecodeLength);
     if (taa != fast_taa::Stage::None) {
         AcquireSRWLockExclusive(&m_frontCullLock);
@@ -133,7 +139,6 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreatePixelShader(
         ProxyLog(1, "SSR pass %d registered (%ld)", static_cast<int>(ssr), static_cast<long>(n + 1));
         return hr;
     }
-    const uint64_t hash = ShaderBytecodeHash(pShaderBytecode, BytecodeLength);
     if (hash == sniper_focus::kDepthPyramidPs && (GetProxyConfig().sniperShadowFocus || GetProxyConfig().foliageCull)) {
         AcquireSRWLockExclusive(&m_frontCullLock);
         const LONG n = m_depthPyramidPsCount;
@@ -167,6 +172,7 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreatePixelShader(
 void STDMETHODCALLTYPE ProxyContext::PSSetShader(
     ID3D11PixelShader* pPixelShader, ID3D11ClassInstance* const* ppClassInstances, UINT NumClassInstances) {
     m_real->PSSetShader(pPixelShader, ppClassInstances, NumClassInstances);
+    if (m_isImmediate) m_device->EmptyPasses().BindShader(pPixelShader);
     m_gradingBound = m_isImmediate && pPixelShader && m_device->IsGradingPS(pPixelShader);
     const bool pyramid = m_isImmediate && m_device->IsDepthPyramidPS(pPixelShader);
     // Mip 0 is complete when the mip builder first runs: read it once per run of pyramid draws.
@@ -190,7 +196,9 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
     }
     if (m_taaStage != fast_taa::Stage::None) {
         if (!m_device->BeforeTaaDraw(m_real, m_taaStage)) {
-            m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation);
+            DrawUnlessEmpty([&] { m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation); });
+        } else {
+            m_device->EmptyPasses().DropFrame(m_real);  // ours wrote the game's targets
         }
         m_device->AfterTaaDraw(m_real, m_taaStage);
         return;
@@ -198,7 +206,9 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
     if (m_isImmediate) m_device->FlushTaa(m_real);
     if (m_ssrStage != ssr_v34::Stage::None) {
         if (!m_device->BeforeSsrDraw(m_real, m_ssrStage)) {
-            m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation);
+            DrawUnlessEmpty([&] { m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation); });
+        } else {
+            m_device->EmptyPasses().DropFrame(m_real);  // ours wrote the game's targets
         }
         m_device->AfterSsrDraw(m_real, m_ssrStage);
         return;
@@ -210,7 +220,7 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
     }
     auto* original = m_gradingBound ? m_device->BeforeGrading(m_real) : nullptr;
     const bool culled = FoliageBefore();
-    m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation);
+    DrawUnlessEmpty([&] { m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation); });
     if (culled) {
         m_device->AfterFoliageDraw(m_real);
     }
@@ -232,7 +242,9 @@ void STDMETHODCALLTYPE ProxyContext::Draw(UINT VertexCount, UINT StartVertexLoca
     }
     if (m_taaStage != fast_taa::Stage::None) {
         if (!m_device->BeforeTaaDraw(m_real, m_taaStage)) {
-            m_real->Draw(VertexCount, StartVertexLocation);
+            DrawUnlessEmpty([&] { m_real->Draw(VertexCount, StartVertexLocation); });
+        } else {
+            m_device->EmptyPasses().DropFrame(m_real);  // ours wrote the game's targets
         }
         m_device->AfterTaaDraw(m_real, m_taaStage);
         return;
@@ -240,7 +252,9 @@ void STDMETHODCALLTYPE ProxyContext::Draw(UINT VertexCount, UINT StartVertexLoca
     if (m_isImmediate) m_device->FlushTaa(m_real);
     if (m_ssrStage != ssr_v34::Stage::None) {
         if (!m_device->BeforeSsrDraw(m_real, m_ssrStage)) {
-            m_real->Draw(VertexCount, StartVertexLocation);
+            DrawUnlessEmpty([&] { m_real->Draw(VertexCount, StartVertexLocation); });
+        } else {
+            m_device->EmptyPasses().DropFrame(m_real);  // ours wrote the game's targets
         }
         m_device->AfterSsrDraw(m_real, m_ssrStage);
         return;
@@ -251,7 +265,7 @@ void STDMETHODCALLTYPE ProxyContext::Draw(UINT VertexCount, UINT StartVertexLoca
         ApplyScaledRS();
     }
     auto* original = m_gradingBound ? m_device->BeforeGrading(m_real) : nullptr;
-    m_real->Draw(VertexCount, StartVertexLocation);
+    DrawUnlessEmpty([&] { m_real->Draw(VertexCount, StartVertexLocation); });
     if (original) {
         m_device->AfterGrading(m_real, original);
     }

@@ -46,6 +46,7 @@ The file is `<game>\win64\eu_shadow_proxy.ini`. The app writes it for you, so yo
 | `SniperShadowFocus` | `1` | Moves the sharp shadow area to where you aim while zoomed |
 | `OwnTankSSS` | `0` | `1` adds fine contact shadows on your own tank |
 | `FoliageOcclusionCull` | `0` | `1` skips bush and grass leaves hidden behind something else |
+| `LosslessGpuOpt` | `1` | Same picture for less GPU work: skips passes with nothing to draw and texture reads that cannot matter |
 | `FastTAA`, `TAASharpness` | `0`, `0` | `1` replaces the game's TAA with TAA V8. Sharpness goes from 0 to 10. NVIDIA cards get their own version of the main shader; the log says `Fast TAA V8 shader: NVIDIA` or `common`. |
 | `TAAJitter` | `4` | Camera positions Fast TAA averages. `16` gives finer still images; check other effects for flicker. |
 | `SSRv34` | `0` | `1` turns on SSR v3.5 reflections (water + glossy ice, fused mip filters, receiver-assisted water recovery). |

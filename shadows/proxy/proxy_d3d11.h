@@ -11,6 +11,7 @@
 
 #include "cinema.h"
 #include "config.h"
+#include "empty_pass.h"
 #include "fast_taa.h"
 #include "ssr_v34.h"
 #include "foliage_cull.h"
@@ -182,6 +183,7 @@ public:
     }
     // Before GPU work that is not a TAA pass (constant-buffer maps are fine: the game makes some between #9 and #1).
     void FlushTaa(ID3D11DeviceContext* ctx) { m_fastTaa.Flush(ctx); }
+    empty_pass::Skipper& EmptyPasses() { return m_emptyPasses; }
     bool BeforeTaaDraw(ID3D11DeviceContext* ctx, fast_taa::Stage stage) { return m_fastTaa.BeforeDraw(m_real, ctx, stage); }
     void AfterTaaDraw(ID3D11DeviceContext* ctx, fast_taa::Stage stage) { m_fastTaa.AfterDraw(ctx, stage); }
     ssr_v34::Stage SsrStage(ID3D11PixelShader* ps) const {
@@ -607,6 +609,7 @@ private:
     own_tank_sss::Pass m_ownTankSSS;
     cinema::Filter m_cinema;
     fast_taa::Pass m_fastTaa;
+    empty_pass::Skipper m_emptyPasses;
     ssr_v34::Pass m_ssrV34;
 };
 
@@ -922,6 +925,7 @@ private:
     bool m_ownTankSSS;  // immediate context && GetProxyConfig().ownTankSSS
     int m_foliageKind;  // bound VS is a leaf VS (foliage_cull::VsKind), immediate context only
     bool FoliageBefore();
+    template <class DrawFn> void DrawUnlessEmpty(DrawFn draw);
     uint8_t m_dynAtlasBound;  // bit 0 = PS t1, bit 1 = PS t2 bound to dynamic shadow atlas SRV
     // Own-tank SSS for the current render-target binding: 0 = unchecked, 1 = pending, 2 = rejected.
     uint8_t m_sssState;
@@ -957,3 +961,14 @@ private:
 void WrapD3D11Device(ID3D11Device** ppDevice, ID3D11DeviceContext** ppImmediateContext);
 
 void LogSlowMaps();
+
+// Every draw of the game goes through here, so the empty pass skipper sees what is drawn where.
+template <class DrawFn> void ProxyContext::DrawUnlessEmpty(DrawFn draw) {
+    if (!m_isImmediate) {
+        draw();
+        return;
+    }
+    empty_pass::Skipper& skipper = m_device->EmptyPasses();
+    if (skipper.Before(m_real)) draw();
+    skipper.After(m_real);
+}
