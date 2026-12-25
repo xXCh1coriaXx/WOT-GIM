@@ -16,7 +16,7 @@ import {
   unavailableTextures, updateCamoControls,
 } from "./vehicles.js";
 import {
-  applyPreset, applyShadowDeps, collectShadowsConfig, versionBlocksNative, enableReflectionParts, renderShadowFeatureChips, renderTierBadges,
+  applyPreset, applyShadowDeps, collectShadowsConfig, versionBlocksNative, enableReflectionParts, renderShadowFeatureChips, renderTierBadges, resetShadowOption,
 } from "./shadows.js";
 import { bindReplayEvents } from "./replays.js";
 import { bindInspectorEvents } from "./inspector.js";
@@ -386,6 +386,12 @@ import { openTextureComparison } from "../comparison.js";
       }
     };
     $("panel-shadows").addEventListener("change", onShadowsEdit);
+    $("panel-shadows").addEventListener("click", (event) => {
+      const btn = event.target.closest?.("[data-reset-option]");
+      if (!btn || !state.draft) return;
+      const target = resetShadowOption(btn.dataset.resetOption);
+      if (target) onShadowsEdit({ target });
+    });
     $("shDiagnosticLogs").addEventListener("change", (event) => {
       if (!state.developerMode || !state.draft) return;
       state.draft.shadows = { ...state.draft.shadows, diagnostic_logs: event.target.checked };

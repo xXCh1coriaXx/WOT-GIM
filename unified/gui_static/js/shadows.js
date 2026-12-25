@@ -173,7 +173,34 @@ import { patchDayLine } from "./apply.js";
     }
   }
 
+  export function resetShadowOption(key) {
+    const opt = getGraphicsSchema(state).options.find((o) => o.key === key);
+    if (!opt) return null;
+    if (opt.key === "atlas_scale") {
+      const target = document.querySelector(`input[name="atlasScale"][value="${shadowInt(opt, opt.default)}"]`);
+      if (target) target.checked = true;
+      return target;
+    }
+    const el = opt.dom_id ? $(opt.dom_id) : null;
+    if (!el) return null;
+    if (opt.type === "bool") {
+      const want = Boolean(opt.default);
+      if (want && versionBlocksNative() && opt.tier === "program" && !el.checked) return null;
+      el.checked = want;
+      return el;
+    }
+    if (opt.type === "int" && el.type === "range") {
+      el.value = String(shadowInt(opt, opt.default));
+      const shown = $(`${opt.dom_id}Value`);
+      if (shown) shown.textContent = el.value;
+      return el;
+    }
+    return null;
+  }
+
   export function renderShadowFeatureChips() {
+    const schema = getGraphicsSchema(state);
+    const byKey = new Map(schema.options.map((o) => [o.key, o]));
     for (const group of document.querySelectorAll("#panel-shadows .option-group")) {
       const heading = group.querySelector("h2");
       const switches = group.querySelectorAll('.option input[role="switch"]');
@@ -202,12 +229,27 @@ import { patchDayLine } from "./apply.js";
       }
     }
     const features = state.status?.shadow_features;
+    const draftSh = state.draft?.shadows || {};
     document.querySelectorAll("#panel-shadows [data-sh-state]").forEach((el) => {
       const key = el.dataset.shState;
-      const found = shadowChipFor(key, features?.[key], state.draft?.shadows, state.savedConfig?.shadows);
-      el.innerHTML = found
+      const found = shadowChipFor(key, features?.[key], draftSh, state.savedConfig?.shadows);
+      const opt = byKey.get(key);
+      let isModified = false;
+      if (opt && opt.default !== undefined && opt.tier !== "diagnostic") {
+        if (opt.type === "bool") {
+          const cur = opt.default === true ? draftSh[key] !== false && Boolean(draftSh[key] ?? true) : Boolean(draftSh[key]);
+          isModified = cur !== Boolean(opt.default);
+        } else if (opt.type === "int") {
+          isModified = shadowInt(opt, draftSh[key]) !== shadowInt(opt, opt.default);
+        }
+      }
+      const chip = found
         ? `<span class="pill-badge ${found.chip[0]}"${found.detail ? ` title="${escapeHtml(found.detail)}"` : ""}>${found.chip[1]}</span>`
         : "";
+      const resetBtn = isModified && !(opt?.tier === "program" && opt?.default === true && versionBlocksNative())
+        ? `<button type="button" class="btn btn-ghost btn-xs option-reset" data-reset-option="${escapeHtml(key)}" title="Reset to default">Reset</button>`
+        : "";
+      el.innerHTML = `${chip}${resetBtn}`;
     });
   }
 

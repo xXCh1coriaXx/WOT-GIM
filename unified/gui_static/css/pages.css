@@ -2582,6 +2582,11 @@ button.tank-card:hover,
 
 .option .sh-state:empty { display: none; }
 .option .sh-state {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
   text-align: right;
 }
 
