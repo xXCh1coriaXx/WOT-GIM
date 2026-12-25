@@ -60,7 +60,7 @@
   box-shadow: 0 3px 9px var(--shade-soft), inset 0 1px var(--bevel-light);
   display: flex; flex-direction: column; min-width:0;
 }
-.vehicle-card:focus-within, .vehicle-card:hover { border-color: var(--gold); }
+.vehicle-card:focus-within, .vehicle-card:hover { border-color: var(--gold); box-shadow: 0 6px 14px var(--shade), inset 0 1px 0 var(--metal-ridge-top), inset 0 0 0 1px var(--gold-soft); }
 .vehicle-card .tank-card { width:100%; flex:1; border:none; box-shadow:none; border-radius:0; }
 .vehicle-card .tank-card:not(:hover) { background: linear-gradient(165deg, var(--card-top), var(--card-bottom) 83%); }
 .vehicle-card .tank-card.is-off { opacity:1; }

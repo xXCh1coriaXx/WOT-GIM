@@ -216,11 +216,16 @@ input[type="checkbox"][role="switch"]:checked::after { background: linear-gradie
 .apply-title { text-shadow: 0 2px 2px var(--surface-edge); }
 .apply-area[data-tone="ok"] .apply-title { color: var(--gold); }
 .drawer-header { background: var(--header-bottom); }
+.card > h3.card-title { padding-bottom: var(--space-2); border-bottom: 1px solid var(--border); }
+#appAudioCard .audio-row + .audio-row, .clean-block + .clean-block { border-top: 1px solid var(--border); padding-top: var(--space-2); }
 #activityNotifBadge {
   border: 1px solid var(--gold);
   box-shadow: inset 0 1px 0 var(--metal-ridge-top);
   letter-spacing: 0.04em;
+  cursor: pointer;
+  font-family: inherit;
 }
+#activityNotifBadge:hover { background: var(--gold-soft); color: var(--gold); }
 
 /* Replays read like battle records. */
 .replay-row { box-shadow: inset 0 1px 0 var(--bevel-light); }

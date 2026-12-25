@@ -43,7 +43,7 @@ function showFeature(row) {
   media.innerHTML = `<div class="wipe"><img alt="Stock"><img alt="${escapeHtml(pair[2])}">
     <span>Stock</span><span>${escapeHtml(pair[2])}</span>
     <input type="range" min="0" max="100" value="50" aria-label="Comparison split"></div>
-    <button class="btn btn-sm">Expand and zoom</button>`;
+    <div class="wipe-bar"><span class="muted">Drag divider to compare</span><button type="button" class="btn btn-secondary btn-sm">Expand and zoom</button></div>`;
   const wipe = media.firstChild;
   wipe.querySelector("input").oninput = e => wipe.style.setProperty("--split", e.target.value + "%");
   media.querySelector("button").onclick = () => $(pair[3]).click();
