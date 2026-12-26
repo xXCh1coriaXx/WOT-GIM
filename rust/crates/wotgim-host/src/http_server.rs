@@ -51,7 +51,7 @@ use wotgim_core::replays::{
 };
 use wotgim_core::status::{
     bootstrap_payload_result, clean_stale_version_packages, equipped_styles, get_unified_status,
-    git_info_fast, invalidate_garage_cache, invalidate_storage_usage_cache,
+    git_info_fast, invalidate_garage_cache, invalidate_status_files, invalidate_storage_usage_cache,
     is_client_patch_compatible, load_garage_snapshot_with_status, match_garage_snapshot,
     native_compute_info, renderdoc_ready, replay_studio_status, setup_assessment,
     stale_version_packages, storage_payload,
@@ -1220,6 +1220,7 @@ fn handle_get(
             if q("rescan") == "1" {
                 clear_all_pkg_caches();
                 invalidate_garage_cache();
+                invalidate_status_files();
             }
             let include_diag = q("diagnostics") != "0";
             let mut st = get_unified_status(game_dir, &paths.out_dir, &cfg, &state.app_root, include_diag);
@@ -2897,7 +2898,9 @@ fn handle_mutating(
             if state.job_mgr.is_running() {
                 return send_json(stream, 409, &json!({"error": "Another job is already running"}), false, close);
             }
-            match run_worker_sync(&state.app_root, &state.config_path, &["prune-cache"]) {
+            let result = run_worker_sync(&state.app_root, &state.config_path, &["prune-cache"]);
+            invalidate_storage_usage_cache();
+            match result {
                 Ok(res) => send_json(stream, 200, &res["data"], gzip, close),
                 Err(err) => send_error(stream, &err, close),
             }

@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -42,6 +42,32 @@ static SHA256_CACHE: OnceLock<Mutex<HashMap<(String, u64, u128), String>>> = Onc
 static SHA256_DISK_LOADED: OnceLock<Mutex<bool>> = OnceLock::new();
 static SHA256_DIRTY: AtomicBool = AtomicBool::new(false);
 static SHA256_PERSIST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static FILE_CACHE_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+// An explicit rescan must also notice replacements preserving size and mtime.
+pub fn invalidate_status_files() {
+    ensure_sha256_disk_loaded();
+    FILE_CACHE_GENERATION.fetch_add(1, Ordering::AcqRel);
+    if let Some(cache) = SHA256_CACHE.get() {
+        cache.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        SHA256_DIRTY.store(true, Ordering::Release);
+    }
+    if let Some(cache) = WOTMOD_META_CACHE.get() {
+        cache.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+}
+
+// A scan just above capacity should not discard every other package at once.
+fn insert_bounded<K: Clone + Eq + std::hash::Hash, V>(
+    cache: &mut HashMap<K, V>, key: K, value: V, capacity: usize,
+) {
+    if cache.len() >= capacity && !cache.contains_key(&key) {
+        if let Some(victim) = cache.keys().next().cloned() {
+            cache.remove(&victim);
+        }
+    }
+    cache.insert(key, value);
+}
 
 fn sha256_cache_file() -> PathBuf {
     local_appdata_wotgim()
@@ -60,7 +86,7 @@ fn ensure_sha256_disk_loaded() {
         if let Ok(map) = serde_json::from_slice::<HashMap<String, (u64, u128, String)>>(&raw) {
             let cache = SHA256_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
             if let Ok(mut g) = cache.lock() {
-                for (path, (sz, mt, hex)) in map {
+                for (path, (sz, mt, hex)) in map.into_iter().take(512) {
                     g.insert((path, sz, mt), hex);
                 }
             }
@@ -91,6 +117,7 @@ fn persist_sha256_cache(map: &HashMap<(String, u64, u128), String>) {
 
 pub fn sha256_file_cached(path: &Path) -> Option<String> {
     ensure_sha256_disk_loaded();
+    let generation = FILE_CACHE_GENERATION.load(Ordering::Acquire);
     let (sz, mt) = file_stat_token(path)?;
     let key = (normcase(&path.to_string_lossy()), sz, mt);
     let cache = SHA256_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
@@ -112,11 +139,10 @@ pub fn sha256_file_cached(path: &Path) -> Option<String> {
     }
     let hex = hex_lower(&hasher.finalize());
     if let Ok(mut g) = cache.lock() {
-        if g.len() > 512 {
-            g.clear();
+        if generation == FILE_CACHE_GENERATION.load(Ordering::Acquire) {
+            insert_bounded(&mut g, key, hex.clone(), 512);
+            SHA256_DIRTY.store(true, Ordering::Release);
         }
-        g.insert(key, hex.clone());
-        SHA256_DIRTY.store(true, Ordering::Release);
     }
     Some(hex)
 }
@@ -151,6 +177,7 @@ static WOTMOD_META_CACHE: OnceLock<Mutex<HashMap<(String, u64, u128), WotmodMeta
     OnceLock::new();
 
 pub fn read_wotmod_meta(path: &Path) -> Option<WotmodMeta> {
+    let generation = FILE_CACHE_GENERATION.load(Ordering::Acquire);
     let (sz, mt) = file_stat_token(path)?;
     let key = (normcase(&path.to_string_lossy()), sz, mt);
     let cache = WOTMOD_META_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
@@ -185,10 +212,9 @@ pub fn read_wotmod_meta(path: &Path) -> Option<WotmodMeta> {
         dds_entries,
     };
     if let Ok(mut g) = cache.lock() {
-        if g.len() > 256 {
-            g.clear();
+        if generation == FILE_CACHE_GENERATION.load(Ordering::Acquire) {
+            insert_bounded(&mut g, key, meta.clone(), 256);
         }
-        g.insert(key, meta.clone());
     }
     Some(meta)
 }
@@ -1940,6 +1966,7 @@ pub fn bootstrap_payload_result(
     let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
     if rescan {
         clear_all_pkg_caches();
+        invalidate_status_files();
         let _ = scan_vehicle_catalog(game_dir, true);
     }
     let mut status = get_unified_status(game_dir, &paths.out_dir, &cfg, app_root, false);
@@ -2030,8 +2057,10 @@ pub fn bootstrap_payload(
 static STORAGE_USAGE_CACHE: OnceLock<Mutex<HashMap<String, (Instant, Value)>>> =
     OnceLock::new();
 const STORAGE_USAGE_TTL: Duration = Duration::from_secs(20);
+static STORAGE_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 pub fn invalidate_storage_usage_cache() {
+    STORAGE_GENERATION.fetch_add(1, Ordering::AcqRel);
     if let Some(m) = STORAGE_USAGE_CACHE.get() {
         if let Ok(mut g) = m.lock() {
             g.clear();
@@ -2056,6 +2085,7 @@ pub fn storage_payload(
         },
     });
     if include_usage {
+        let generation = STORAGE_GENERATION.load(Ordering::Acquire);
         let cache = STORAGE_USAGE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
         let now = Instant::now();
         let mut scanned: HashMap<String, Value> = HashMap::new();
@@ -2080,10 +2110,9 @@ pub fn storage_payload(
                         let computed = serde_json::to_value(dir_size_and_free(dir))
                             .unwrap_or_else(|_| json!({}));
                         if let Ok(mut g) = cache.lock() {
-                            if g.len() > 32 {
-                                g.clear();
+                            if generation == STORAGE_GENERATION.load(Ordering::Acquire) {
+                                insert_bounded(&mut g, norm.clone(), (Instant::now(), computed.clone()), 32);
                             }
-                            g.insert(norm.clone(), (Instant::now(), computed.clone()));
                         }
                         computed
                     }
@@ -2526,6 +2555,17 @@ fn attachments_entries_match(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_cache_preserves_other_entries_at_capacity() {
+        let mut cache = HashMap::from([(1, 10), (2, 20), (3, 30)]);
+        insert_bounded(&mut cache, 2, 21, 3);
+        assert_eq!(cache.len(), 3);
+        assert_eq!(cache[&2], 21);
+        insert_bounded(&mut cache, 4, 40, 3);
+        assert_eq!(cache.len(), 3);
+        assert_eq!(cache[&4], 40);
+    }
 
     #[test]
     fn proxy_build_metadata_is_optional_and_line_ending_independent() {

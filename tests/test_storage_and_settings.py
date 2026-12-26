@@ -637,6 +637,59 @@ class StorageMigrationTests(unittest.TestCase):
 
 
 class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
+    def test_explicit_rescan_rehashes_same_stamp_installed_mod(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = _make_fake_client(os.path.join(tmp, "WoT"))
+            root = Path(tmp, "storage")
+            package = root / "MOD" / "alpha.wotmod"
+            package.parent.mkdir(parents=True)
+            installed = Path(game, "mods", "1.28.0.0", package.name)
+            cfg = Path(tmp, "config.json")
+            tank = dict(key="alpha", nation="germany", vehicle_dir="alpha", wotmod=package.name)
+            _write_json(str(cfg), dict(schema_version=1, game_dir=game, tanks=[tank],
+                                       paths={"storage_root": str(root)}))
+            with zipfile.ZipFile(package, "w") as archive:
+                archive.writestr("meta.xml", "<root/>")
+                archive.writestr("res/alpha.dds", b"sample")
+            shutil.copyfile(package, installed)
+            os.utime(installed, (1700000000, 1700000000))
+            with self._running_server(str(cfg), {"LOCALAPPDATA": tmp}) as (_, port, _token):
+                for synced in (True, False):
+                    if not synced:
+                        installed.write_bytes(package.read_bytes().replace(b"sample", b"change"))
+                        os.utime(installed, (1700000000, 1700000000))
+                    status, payload = self._req(port, "GET", "/api/status?rescan=1&diagnostics=0")
+                    self.assertEqual(status, 200)
+                    self.assertEqual(payload["tanks"][0]["synced"], synced)
+
+    def test_explicit_rescan_refreshes_same_stamp_mod_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = _make_fake_client(os.path.join(tmp, "WoT"))
+            root = Path(tmp, "storage")
+            package = root / "MOD" / "alpha.wotmod"
+            package.parent.mkdir(parents=True)
+            cfg = Path(tmp, "config.json")
+            tank = dict(key="alpha", nation="germany", vehicle_dir="alpha", wotmod=package.name)
+            _write_json(str(cfg), dict(schema_version=1, game_dir=game, tanks=[tank],
+                                       paths={"storage_root": str(root)}))
+
+            def write_package(marker):
+                with zipfile.ZipFile(package, "w") as archive:
+                    archive.writestr("meta.xml", f"<root>{marker}</root>")
+                    archive.writestr("res/alpha.dds", b"sample")
+                os.utime(package, (1700000000, 1700000000))
+                return package.stat().st_size
+
+            size = write_package("[MIP badges]")
+            with self._running_server(str(cfg), {"LOCALAPPDATA": tmp}) as (_, port, _token):
+                for marked in (True, False):
+                    if not marked:
+                        self.assertEqual(write_package("[old badges]"), size)
+                    status, payload = self._req(port, "GET", "/api/status?rescan=1&diagnostics=0")
+                    self.assertEqual(status, 200)
+                    self.assertTrue(payload["tanks"][0]["built"])
+                    self.assertEqual(payload["tanks"][0]["marked"], marked)
+
     def _req(self, port: int, method: str, path: str, body: dict | None = None, token: str = ""):
         headers = {"Accept-Encoding": "identity"}
         if token:
@@ -828,11 +881,15 @@ class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
                 self.assertEqual(unused_data["live_bytes"], 0)
 
                 # 4. POST /api/maintenance/prune-unused-cache
+                _, before = self._req(port, "GET", "/api/storage")
+                self.assertEqual(before["usage"]["cache_dir"]["used_bytes"], 13)
                 st_prune, prune_data = self._req(port, "POST", "/api/maintenance/prune-unused-cache", {}, token=token)
                 self.assertEqual(st_prune, 200)
                 self.assertEqual(prune_data["removed_count"], 3)
                 self.assertEqual(prune_data["removed_bytes"], 13)
                 self.assertEqual(prune_data["errors"], [])
+                _, after = self._req(port, "GET", "/api/storage")
+                self.assertEqual(after["usage"]["cache_dir"]["used_bytes"], 0)
                 self.assertFalse(os.path.exists(os.path.join(cache_dir, live_camo)))
                 self.assertFalse(os.path.exists(os.path.join(cache_dir, orphan_camo)))
                 self.assertFalse(os.path.exists(os.path.join(cache_dir, "attachments")))
