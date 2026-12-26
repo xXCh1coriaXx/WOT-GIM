@@ -2278,8 +2278,18 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path, runtime_
     let fast = mode == "fast";
     let models = list_installed_models(app_root);
     let has = |name| models.iter().any(|m| m == name);
-    let models_ok = fast || (has(crate::config::DEFAULT_AM_MODEL)
-        && (mode == "light" || (has(crate::config::DEFAULT_ANM_MODEL) && has(crate::config::DEFAULT_MASK_MODEL))));
+    // Download sizes in MB, rounded up. The normal-map model is blended from two 67 MB source files.
+    let model_downloads = [
+        (crate::config::DEFAULT_AM_MODEL, 9, true),
+        (crate::config::DEFAULT_ANM_MODEL, 134, mode != "light"),
+        (crate::config::DEFAULT_MASK_MODEL, 2, mode != "light"),
+    ];
+    let models_mb: u64 = model_downloads
+        .iter()
+        .filter(|(name, _, needed)| !fast && *needed && !has(name))
+        .map(|(_, mb, _)| mb)
+        .sum();
+    let models_ok = models_mb == 0;
     let renderdoc_ok = renderdoc_ready(app_root);
     let hw_gpus = hardware_gpus();
 
@@ -2335,7 +2345,9 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path, runtime_
             "state": "action",
             "detail": "Download texconv from Microsoft.",
             "action": "tools",
-            "action_label": "Download tools"
+            "action_label": "Download tools",
+            "installs": "Microsoft texconv, which converts the game's texture files.",
+            "download_mb": 1
         }));
     }
 
@@ -2348,7 +2360,9 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path, runtime_
             json!({"id":"directml","title":"AI upscaling","state":"ok","detail":"DirectML is installed."})
         } else {
             json!({"id":"directml","title":"AI upscaling","state":"action","detail":"Install graphics card and CPU support.",
-                   "action":"directml","action_label":"Install DirectML"})
+                   "action":"directml","action_label":"Install DirectML",
+                   "installs":"Microsoft DirectML and ONNX Runtime, which run the AI on your graphics card.",
+                   "download_mb":54})
         });
     }
     if !fast && models_ok {
@@ -2373,6 +2387,8 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path, runtime_
             "detail": "Download the models for this quality setting.",
             "action": "models",
             "action_label": "Download models",
+            "installs": "the trained files that sharpen the textures.",
+            "download_mb": models_mb,
             "blocked": blocked
         }));
     }
@@ -2747,6 +2763,10 @@ mod tests {
         let s2 = setup_assessment(&cfg, &app_root, &tmp, false);
         let models2 = s2["items"].as_array().unwrap().iter().find(|i| i["id"] == "models").unwrap();
         assert_eq!(models2["blocked"], "Install DirectML first.");
+        assert_eq!(models2["download_mb"], 145);
+        let s_light = setup_assessment(&json!({"game_dir": "", "upscale_mode": "light"}), &app_root, &tmp, false);
+        let models_light = s_light["items"].as_array().unwrap().iter().find(|i| i["id"] == "models").unwrap();
+        assert_eq!(models_light["download_mb"], 9);
 
         let s_fast = setup_assessment(&json!({"game_dir": "", "upscale_mode": "fast"}), &app_root, &tmp, false);
         let models_fast = s_fast["items"].as_array().unwrap().iter().find(|i| i["id"] == "models").unwrap();

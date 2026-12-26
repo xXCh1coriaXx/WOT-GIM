@@ -572,7 +572,8 @@ test("first start: no folder, then missing parts, then no tanks, then the first 
 
   s = run({ status: okStatus(), plan: plan({ core_build: true }), setup: needs });
   assert.deepEqual([s.kind, s.buttons[0].id, s.buttons[0].label], ["setup", "setup", "Install what's missing"]);
-  assert.equal(s.text, "1 thing to install first: Upscaler tools.");
+  assert.equal(s.text, "1 thing to install first.");
+  assert.deepEqual([...s.installs], ["Upscaler tools"]);
   s = run({ status: okStatus(), plan: plan({ core_build: true }), setup: needs, setupRunning: true });
   assert.equal(s.buttons[0].disabled, true);
   s = run({ status: okStatus(), plan: plan({ core_build: true }), setup: needs, setupNote: "Upscaler tools finished, but it still shows as missing. Restart the app, then check again." });

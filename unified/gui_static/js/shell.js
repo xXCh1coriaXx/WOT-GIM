@@ -535,6 +535,7 @@ function applyAreaHtml(model, { compact }) {
     <div class="apply-copy">
       <h2 class="apply-title">${escapeHtml(model.title)}</h2>
       <p class="apply-text" aria-live="off">${escapeHtml(model.text)}</p>
+      ${model.installs?.length ? `<ul class="apply-installs" aria-label="What gets installed">${model.installs.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}</ul>` : ""}
       <ul class="apply-notes">${notes.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}</ul>
       <div class="apply-progress"${model.progress ? "" : " hidden"}>
         <div class="progress-bar"><div class="progress-fill${model.progress?.percent == null ? " indeterminate" : ""}" style="width: ${model.progress?.percent ?? 100}%"></div></div>
@@ -549,7 +550,7 @@ function applyAreaHtml(model, { compact }) {
 }
 
 function renderApplyInto(el, model, options) {
-  const signature = JSON.stringify([model.kind, model.title, model.buttons, model.notes,
+  const signature = JSON.stringify([model.kind, model.title, model.buttons, model.notes, model.installs,
     model.kind === "working" ? "" : model.text, state.status?.preferences?.texture_quality, hasActiveTextures()]);
   if (el._applySignature === signature) {
     // Only the progress changed: update in place so a focused button keeps its focus.

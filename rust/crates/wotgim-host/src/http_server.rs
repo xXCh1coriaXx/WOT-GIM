@@ -2778,7 +2778,13 @@ fn handle_mutating(
                 return send_json(stream, 400, &json!({"error": "Unknown setup step"}), false, close);
             }
             if state.job_mgr.start_worker_job(
-                format!("Setup ({action})"),
+                match action {
+                    "tools" => "Installing the texture converter",
+                    "directml" => "Installing AI upscaling",
+                    "models" => "Downloading the AI models",
+                    _ => "Installing RenderDoc",
+                }
+                .to_string(),
                 Some(format!("setup:{action}")),
                 state.config_path.clone(),
                 vec!["setup-run".to_string(), "--action".to_string(), action.to_string()],

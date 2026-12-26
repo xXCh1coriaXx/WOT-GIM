@@ -340,6 +340,17 @@ export function nextStepFor(code) {
   return `${NEXT_STEPS[code] || "Try again."} If it keeps failing, export diagnostics and include them in your report.`;
 }
 
+// Everything "Install what's missing" will install, including steps that wait for another one.
+export function setupInstallList(setup) {
+  const items = (setup?.items || []).filter((i) => i.state === "action" && i.action && i.action !== "set-game-dir");
+  const total = items.reduce((sum, i) => sum + (i.download_mb || 0), 0);
+  return {
+    items,
+    total: total ? `Downloads about ${total} MB in total, into the WOT G.I.M folder. Nothing in the game changes until you apply.` : "",
+    lines: items.map((i) => `${i.title}${i.download_mb ? ` (${i.download_mb} MB)` : ""}${i.installs ? `: ${i.installs}` : ""}`),
+  };
+}
+
 // Targets that write to the game: an apply or rebuild has a "deploy" step once its plan arrives. Checks, setup,
 // storage moves and a prepared build have none.
 const GAME_WRITING_JOBS = /^(apply|auto_delta|deploy|stock)$/;
@@ -489,10 +500,12 @@ export function computeApplyState(input) {
     const pendingSetup = pendingSetupSteps(setup);
     if (pendingSetup.length) {
       const setupMsg = input.setupNote || (setupFailure ? lastOutcome.message : "");
+      const install = setupInstallList(setup);
+      const count = install.items.length;
       return {
         ...out, kind: "setup", tone: "warn", title: "Get this PC ready",
-        text: pendingSetup.length === 1 ? `1 thing to install first: ${pendingSetup[0].title}.`
-          : `${pendingSetup.length} things to install first.`,
+        text: [count === 1 ? "1 thing to install first." : `${count} things to install first.`, install.total].filter(Boolean).join(" "),
+        installs: install.lines,
         notes: setupMsg ? [...out.notes, setupMsg] : out.notes,
         buttons: [
           button("setup", "Install what's missing", "primary", Boolean(input.setupRunning)),
@@ -515,11 +528,12 @@ export function computeApplyState(input) {
   const wantsTextures = (status.tanks || []).some((t) => t.enabled !== false)
     || Boolean(status.camos?.enabled) || Boolean(status.attachments?.selected_count);
   if (pending && wantsTextures && pendingSetupSteps(setup).length) {
-    const missing = setup.items.filter((i) => i.state === "action" && i.action && i.action !== "set-game-dir");
+    const install = setupInstallList(setup);
     const setupMsg = input.setupNote || (setupFailure ? lastOutcome.message : "");
     return {
       ...out, kind: "missing-tools", tone: "warn", title: "Get this PC ready",
-      text: `Sharper textures need ${joinNames(missing.map((i) => i.title), 3)}. Install first, then apply.`,
+      text: [`Sharper textures need ${joinNames(install.items.map((i) => i.title), 3)}. Install first, then apply.`, install.total].filter(Boolean).join(" "),
+      installs: install.lines,
       notes: setupMsg ? [...out.notes, setupMsg] : out.notes, pollGame: true,
       buttons: [
         button("setup", "Install what's missing", "primary", Boolean(input.setupRunning)),
