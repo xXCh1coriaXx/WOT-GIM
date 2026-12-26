@@ -1,4 +1,4 @@
-"""Shore foam textures at twice their size, for the water surface shader (proxy/water_surface.hlsl).
+"""Shore foam textures at twice their size, for the water surface shader (proxy/shaders/main/water_surface.hlsl).
 
 The game's 512 px foam is stretched over about 1.6 screen pixels per texel near the camera, which blurs it. Only the new
 largest mip is ours: a sharpened 2x copy. The stock mips follow it unchanged, so foam looks the same from further away.

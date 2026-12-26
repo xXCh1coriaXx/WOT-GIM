@@ -249,7 +249,7 @@ void cs_constants()
 }
 
 StructuredBuffer<float4> constants : register(t9);
-#ifdef NVIDIA  // cs_resolve reads a copy in a constant buffer: 6% faster on an RTX 2070, same picture. Not timed on AMD.
+#ifdef FRAME_IN_CONSTANT_BUFFER  // see nvidia/kFastTaaResolveCs.hlsl
 cbuffer FrameConstants : register(b1) { float4 frame[5]; };
 #else
 #define frame constants

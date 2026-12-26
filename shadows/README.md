@@ -47,7 +47,7 @@ The file is `<game>\win64\eu_shadow_proxy.ini`. The app writes it for you, so yo
 | `OwnTankSSS` | `0` | `1` adds fine contact shadows on your own tank |
 | `FoliageOcclusionCull` | `0` | `1` skips bush and grass leaves hidden behind something else |
 | `LosslessGpuOpt` | `1` | Same picture for less GPU work: skips passes with nothing to draw and texture reads that cannot matter |
-| `FastTAA`, `TAASharpness` | `0`, `0` | `1` replaces the game's TAA with TAA V8. Sharpness goes from 0 to 10. NVIDIA cards get their own version of the main shader; the log says `Fast TAA V8 shader: NVIDIA` or `common`. |
+| `FastTAA`, `TAASharpness` | `0`, `0` | `1` replaces the game's TAA with TAA V8. Sharpness goes from 0 to 10. NVIDIA cards get their own version of the main shader; the log then says `Shader kFastTaaResolveCs: NVIDIA version`. |
 | `TAAJitter` | `4` | Camera positions Fast TAA averages. `16` gives finer still images; check other effects for flicker. |
 | `SSRv34` | `0` | `1` turns on SSR v3.5 reflections (water + glossy ice, fused mip filters, receiver-assisted water recovery). |
 | `SSRSurfaces`, `SSRWaterRec` | `1`, `1` | Parts of SSR v3.5: ice and glossy surfaces, water recovery. `0` runs the game's own pass for that part. |

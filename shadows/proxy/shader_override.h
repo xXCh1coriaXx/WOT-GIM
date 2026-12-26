@@ -26,12 +26,23 @@ struct Blob {
     ~Blob();
 };
 
+struct Code {
+    Id id;
+    const void* data;
+    SIZE_T size;
+};
+
+constexpr UINT kNvidia = 0x10de;
+UINT CardVendor(ID3D11Device* device);  // PCI vendor ID, 0 if unknown
+Code ForCard(ID3D11Device* device, const Code& main);  // the version for this card's brand, or main itself (shaders/README.md)
+
 void Load(const wchar_t* folder);
 const Blob& Get(Id id);
 
 template <typename Method, typename Shader>
-HRESULT Create(ID3D11Device* device, Method method, Id id, const void* builtin, SIZE_T size, Shader** output) {
-    const Blob& blob = Get(id);
+HRESULT Create(ID3D11Device* device, Method method, const Code& main, Shader** output) {
+    const Code code = ForCard(device, main);
+    const Blob& blob = Get(code.id);
     if (blob.data) {
         HRESULT hr = (device->*method)(blob.data, blob.size, nullptr, output);
         if (SUCCEEDED(hr)) {
@@ -40,11 +51,12 @@ HRESULT Create(ID3D11Device* device, Method method, Id id, const void* builtin, 
         }
         ProxyLog(0, "Shader override %s rejected (0x%08lx), using built-in", blob.name, hr);
     }
-    return (device->*method)(builtin, size, nullptr, output);
+    return (device->*method)(code.data, code.size, nullptr, output);
 }
 
 }  // namespace shader_override
 
 // Bind the exported name to the exact array used for fallback.
+#define PROXY_SHADER(symbol) shader_override::Code{shader_override::Id::symbol, symbol, sizeof(symbol)}
 #define CREATE_PROXY_SHADER(device, method, symbol, output) \
-    shader_override::Create(device, &ID3D11Device::method, shader_override::Id::symbol, symbol, sizeof(symbol), output)
+    shader_override::Create(device, &ID3D11Device::method, PROXY_SHADER(symbol), output)

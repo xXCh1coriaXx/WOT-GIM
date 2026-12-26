@@ -1,13 +1,25 @@
 #include "shader_override.h"
 
+#include <dxgi.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 namespace shader_override {
+
+struct VendorShader {
+    UINT vendor;
+    const char* brand;
+    Id main;
+    Code code;
+};
+#include "vendor_shaders.h"  // made by build_proxy.py from shaders/nvidia and shaders/amd
+
 Blob::~Blob() { free(data); }
 
 namespace {
+
+constexpr GUID kIID_IDXGIDevice = {0x54ec77fa, 0x1377, 0x44e6, {0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c}};
 
 Blob entries[] = {
 #define SHADER(symbol) {#symbol, nullptr, 0},
@@ -55,6 +67,26 @@ void Read(Blob& entry, const wchar_t* folder) {
 // Called only by the proxy's InitOnce callback. Shader creation never reopens files.
 void Load(const wchar_t* folder) {
     for (auto& entry : entries) Read(entry, folder);
+}
+
+UINT CardVendor(ID3D11Device* device) {
+    IDXGIDevice* dxgi = nullptr;
+    IDXGIAdapter* adapter = nullptr;
+    DXGI_ADAPTER_DESC desc = {};
+    const bool found = SUCCEEDED(device->QueryInterface(kIID_IDXGIDevice, reinterpret_cast<void**>(&dxgi))) &&
+                       SUCCEEDED(dxgi->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&desc));
+    SafeRelease(adapter);
+    SafeRelease(dxgi);
+    return found ? desc.VendorId : 0;
+}
+
+Code ForCard(ID3D11Device* device, const Code& main) {
+    for (const VendorShader& v : kVendorShaders) {
+        if (!v.code.data || v.main != main.id || v.vendor != CardVendor(device)) continue;
+        ProxyLog(1, "Shader %s: %s version", Get(main.id).name, v.brand);
+        return v.code;
+    }
+    return main;
 }
 
 const Blob& Get(Id id) {

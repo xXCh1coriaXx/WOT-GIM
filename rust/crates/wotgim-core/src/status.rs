@@ -1005,15 +1005,19 @@ fn proxy_source_id(dir: &Path) -> Option<String> {
         return None;
     }
     let mut files = Vec::new();
-    for entry in fs::read_dir(dir).ok()? {
-        let path = entry.ok()?.path();
-        let name = path.file_name()?.to_str()?;
-        if name != "test_proxy.cpp" && (name == "build_proxy.py" ||
-            matches!(path.extension().and_then(|s| s.to_str()), Some("cpp" | "h" | "hlsl" | "hlsli" | "S" | "def"))) {
-            files.push(path);
+    for folder in ["", "shaders/main", "shaders/nvidia", "shaders/amd"] {
+        let Ok(entries) = fs::read_dir(dir.join(folder)) else { continue };
+        let start = files.len();
+        for entry in entries {
+            let path = entry.ok()?.path();
+            let name = path.file_name()?.to_str()?;
+            if name != "test_proxy.cpp" && (name == "build_proxy.py" ||
+                matches!(path.extension().and_then(|s| s.to_str()), Some("cpp" | "h" | "hlsl" | "hlsli" | "S" | "def"))) {
+                files.push(path);
+            }
         }
+        files[start..].sort();
     }
-    files.sort();
     // Hash again only when a source's size or time changes.
     type Stamp = Vec<(PathBuf, (u64, u128))>;
     static CACHE: Mutex<Option<(Stamp, String)>> = Mutex::new(None);
@@ -1025,7 +1029,7 @@ fn proxy_source_id(dir: &Path) -> Option<String> {
     }
     let mut digest = Sha256::new();
     for path in files {
-        digest.update(path.file_name()?.to_str()?.as_bytes());
+        digest.update(path.strip_prefix(dir).ok()?.to_str()?.replace('\\', "/"));
         digest.update([0]);
         digest.update(fs::read_to_string(path).ok()?.replace("\r\n", "\n"));
         digest.update([0]);
@@ -2513,6 +2517,11 @@ mod tests {
         fs::write(dir.join("build_proxy.py"), "build\r\n").unwrap();
         fs::write(dir.join("config.cpp"), "config\n").unwrap();
         assert_eq!(proxy_source_id(&dir).as_deref(), Some("5645578b1a27"));
+        for (folder, name) in [("main", "a.hlsl"), ("main", "b.hlsli"), ("nvidia", "a.hlsl"), ("amd", "a.hlsl")] {
+            fs::create_dir_all(dir.join("shaders").join(folder)).unwrap();
+            fs::write(dir.join("shaders").join(folder).join(name), format!("{folder}\r\n")).unwrap();
+        }
+        assert_eq!(proxy_source_id(&dir).as_deref(), Some("6e4b6b5f320e"));  // as in test_shadow_feature_status.py
         for rev in ["0123456789ab", "0123456789ab-dirty", "unknown"] {
             let id = format!("{rev}:5645578b1a27");
             fs::write(&dll, format!("MZ\0WOTGIM-BUILD:{id}\0more")).unwrap();

@@ -127,6 +127,7 @@ class PackagingManifestTests(unittest.TestCase):
             proxy_copy.mkdir(parents=True)
             for rel in files:
                 if rel.startswith("shadows/proxy/"):
+                    (Path(tmp) / rel).parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(REPO_ROOT / rel, Path(tmp) / rel)
             self.assertEqual(proxy_source_id(proxy_copy), proxy_source_id(REPO_ROOT / "shadows" / "proxy"))
 

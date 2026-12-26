@@ -288,6 +288,14 @@ class NativeFeatureTests(NativeFixture):
 
 
 class ProxyStateTests(NativeFixture):
+    def test_proxy_source_id_covers_the_shader_folders(self):
+        (self.game / "build_proxy.py").write_bytes(b"build\r\n")
+        (self.game / "config.cpp").write_bytes(b"config\n")
+        for folder, name in (("main", "a.hlsl"), ("main", "b.hlsli"), ("nvidia", "a.hlsl"), ("amd", "a.hlsl")):
+            (self.game / "shaders" / folder).mkdir(parents=True, exist_ok=True)
+            (self.game / "shaders" / folder / name).write_bytes(f"{folder}\r\n".encode())
+        self.assertEqual(spg.proxy_source_id(self.game), "6e4b6b5f320e")  # as in status.rs
+
     def test_proxy_stamp_is_metadata_only(self):
         for sample in (b"foreign", spg.PROXY_INI_MARKER, b"WOTGIM-BUILD:bad:0123456789ab\0"):
             self.dll.write_bytes(sample)

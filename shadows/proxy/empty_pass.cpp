@@ -3,6 +3,7 @@
 #include "config.h"
 #include "empty_pass_dxbc.h"
 #include "pass_checks.h"
+#include "shader_override.h"
 
 namespace empty_pass {
 
@@ -55,10 +56,10 @@ void Skipper::RegisterShader(ID3D11Device* device, uint64_t hash, ID3D11PixelSha
     if (!pass) return;
     AcquireSRWLockExclusive(&m_lock);
     if (pass->kind == Kind::LensInput && !m_lensCount) {
-        device->CreatePixelShader(kEmptyPassLens, sizeof(kEmptyPassLens), nullptr, &m_lensCount);
+        CREATE_PROXY_SHADER(device, CreatePixelShader, kEmptyPassLens, &m_lensCount);
     }
     if (pass->kind == Kind::Interface && !m_interfaceCount) {
-        device->CreatePixelShader(kEmptyPassInterface, sizeof(kEmptyPassInterface), nullptr, &m_interfaceCount);
+        CREATE_PROXY_SHADER(device, CreatePixelShader, kEmptyPassInterface, &m_interfaceCount);
     }
     const LONG n = m_shaderCount;
     if (n < kMaxShaders) {

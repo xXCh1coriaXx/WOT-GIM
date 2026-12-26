@@ -553,7 +553,8 @@ int SssRed(uint32_t texel) { return static_cast<int>((texel >> 16) & 0xffu); }
 // sentinel) although the game maps a constant buffer before #1, the game's history stays untouched, and the offset table
 // (a copy in this EXE) goes through 16 positions and back. 2 = FastTAA=1 with a copy just before #1: #9 must be drawn
 // after all. 3 and 4 = as 1, but V8's textures or shaders cannot be made: V5.5.2 runs and counts samples in the game's history.
-// 5 = as 1, on a card that says it is NVIDIA's: the other resolve shader runs.
+// 5 = as 1, but with a detailed moving picture, depth, motion and smoke. Every frame goes to result.bin, for build_proxy.py to
+// compare the main shaders with one brand's (--vendor).
 // In modes 1, 3, 4 and 5 the screen size changes after 8 frames (new textures, history starts over) and the camera cuts from
 // a near to a far, 10 % brighter scene after 12 (the kept depth must drop the history).
 // V8 then sees the light fade by 30 % and stand still: the whole picture, its border too, must end up at the scene's colour
@@ -577,9 +578,11 @@ HRESULT STDMETHODCALLTYPE FailUavTexture(ID3D11Device* device, const D3D11_TEXTU
 using GetAdapterDescFn = HRESULT(STDMETHODCALLTYPE*)(IDXGIAdapter*, DXGI_ADAPTER_DESC*);
 GetAdapterDescFn g_getAdapterDesc = nullptr;
 
-HRESULT STDMETHODCALLTYPE NvidiaAdapterDesc(IDXGIAdapter* adapter, DXGI_ADAPTER_DESC* desc) {
+UINT g_vendor = 0;  // --vendor: the card says it is this brand's
+
+HRESULT STDMETHODCALLTYPE VendorAdapterDesc(IDXGIAdapter* adapter, DXGI_ADAPTER_DESC* desc) {
     const HRESULT hr = g_getAdapterDesc(adapter, desc);
-    if (SUCCEEDED(hr)) desc->VendorId = 0x10de;
+    if (SUCCEEDED(hr)) desc->VendorId = g_vendor;
     return hr;
 }
 
@@ -619,6 +622,19 @@ bool ReplaceDeviceMethod(int slot, void* replacement, void** original, bool ofAd
 int CheckFastTaa(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile, const wchar_t* folder, int mode) {
     const bool fast = mode != 0 && mode != 2;
     const bool points = mode == 1 || mode == 5;
+    const bool detailed = mode == 5;
+    std::FILE* frames = nullptr;
+    if (detailed) {
+        wchar_t path[MAX_PATH];
+        std::swprintf(path, MAX_PATH, L"%ls\\result.bin", folder);
+        frames = _wfopen(path, L"wb");
+        CHECK(frames, "Could not write result.bin");
+    }
+    uint32_t seed = 1;
+    const auto noise = [&seed] {  // 0 to 1
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<float>(seed >> 8) / 16777216.0f;
+    };
     float jitterBefore[8];
     for (int i = 0; i < 8; ++i) jitterBefore[i] = g_jitterTable[i];
     uint32_t positions = 0;  // one bit per 1/16 pixel in x
@@ -627,9 +643,6 @@ int CheckFastTaa(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile
               "Could not make V8's textures fail");
     } else if (mode == 4) {
         CHECK(ReplaceDeviceMethod(18, reinterpret_cast<void*>(FailComputeShader), nullptr), "Could not make V8's shaders fail");
-    } else if (mode == 5) {  // 8 = IDXGIAdapter::GetDesc
-        CHECK(ReplaceDeviceMethod(8, reinterpret_cast<void*>(NvidiaAdapterDesc), reinterpret_cast<void**>(&g_getAdapterDesc), true),
-              "Could not pose as an NVIDIA card");
     }
     const wchar_t* names[4] = {L"pre.dxbc", L"resolve.dxbc", L"output.dxbc", L"particles.dxbc"};
     const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
@@ -689,6 +702,16 @@ int CheckFastTaa(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile
     static float depth[2][kMaxPixels];
     for (float& d : depth[0]) d = 0.5f;
     for (float& d : depth[1]) d = 0.05f;
+    static float motion[kMaxPixels * 2], smoke[kMaxPixels * 2], picture[kMaxPixels * 4];
+    if (detailed) {
+        for (int i = 0; i < 2; ++i) {
+            for (UINT p = 0; p < kMaxPixels; ++p) depth[i][p] = (p / 7 % 3 ? 0.5f : 0.05f) * (1.0f + 0.1f * noise());
+        }
+        for (UINT p = 0; p < kMaxPixels * 2; ++p) {
+            motion[p] = p / 128 % 2 ? 0.0f : (noise() - 0.5f) * 0.1f;  // up to 5 % of the screen
+            smoke[p] = p / 64 % 4 ? 0.0f : 2.0f * noise();
+        }
+    }
     const float one = 1.0f;
     ID3D11ShaderResourceView *luminance = nullptr, *velocity = nullptr, *hiz = nullptr, *hizNear = nullptr, *stencil = nullptr;
     ID3D11ShaderResourceView *revealage = nullptr, *overdraw = nullptr, *accumulated = nullptr;
@@ -702,7 +725,7 @@ int CheckFastTaa(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile
         CHECK_HR(device->CreateShaderResourceView(tex[i], nullptr, &srv[i]), "SRV failed");
         ctx->ClearRenderTargetView(rtv[i], i == 0 ? scene : sentinel);
     }
-    CHECK_HR(make(DXGI_FORMAT_R32G32_FLOAT, W, H, zeros, W * 8, &velocity), "Velocity failed");
+    CHECK_HR(make(DXGI_FORMAT_R32G32_FLOAT, W, H, detailed ? motion : zeros, W * 8, &velocity), "Velocity failed");
     CHECK_HR(make(DXGI_FORMAT_R32_FLOAT, W, H, depth[0], W * 4, &hiz), "Hi-Z failed");
     CHECK_HR(make(DXGI_FORMAT_R32_FLOAT, W, H, depth[1], W * 4, &hizNear), "Near Hi-Z failed");
     D3D11_TEXTURE2D_DESC ds = desc;
@@ -717,7 +740,7 @@ int CheckFastTaa(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile
     CHECK_HR(device->CreateShaderResourceView(dsTex, &dsView, &stencil), "Stencil SRV failed");
     // The particle composite (resolve_oit#4) with no particles: optical depth 0 leaves the HDR as it is.
     static uint16_t overdrawZeros[kMaxPixels] = {};
-    CHECK_HR(make(DXGI_FORMAT_R32G32_FLOAT, W, H, zeros, W * 8, &revealage), "Revealage failed");
+    CHECK_HR(make(DXGI_FORMAT_R32G32_FLOAT, W, H, detailed ? smoke : zeros, W * 8, &revealage), "Revealage failed");
     CHECK_HR(make(DXGI_FORMAT_R32G32_FLOAT, W, H, zeros, W * 8, &accumulated), "Accumulated colour failed");
     CHECK_HR(make(DXGI_FORMAT_R16_UINT, W, H, overdrawZeros, W * 2, &overdraw), "Overdraw failed");
     return 0;
@@ -831,6 +854,14 @@ int CheckFastTaa(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile
             const float size[4] = {vp.Width, vp.Height, 1.0f / vp.Width, 1.0f / vp.Height};
             ctx->UpdateSubresource(cb[2], 0, nullptr, size, 0, 0);
         }
+        if (detailed) {  // blocks that move on by a pixel a frame, with grain and some very bright pixels
+            for (UINT p = 0; p < W * H; ++p) {
+                const UINT x = p % W + f, y = p / W;
+                const float base = (x / 5 + y / 3) % 2 ? 0.1f : 0.8f, bright = noise() > 0.99f ? 50.0f : 1.0f;
+                for (int c = 0; c < 4; ++c) picture[4 * p + c] = c == 3 ? 1.0f : base * bright * (0.5f + noise());
+            }
+            ctx->UpdateSubresource(tex[0], 0, nullptr, picture, W * 16, 0);
+        }
         ID3D11ShaderResourceView* const sceneDepth = fast && f >= 8 && f < 12 ? hizNear : hiz;
         ctx->OMSetRenderTargets(1, &rtv[0], nullptr);  // particles: PerFrame in b0, PerScreen in b1
         ctx->OMSetBlendState(oitBlend, nullptr, 0xffffffffu);
@@ -910,7 +941,22 @@ int CheckFastTaa(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile
         SafeRelease(bound);
         SafeRelease(t0);
         ctx->PSSetShaderResources(0, 5, none);
+        if (detailed) {
+            D3D11_TEXTURE2D_DESC copy = desc;
+            copy.BindFlags = 0;
+            copy.Usage = D3D11_USAGE_STAGING;
+            copy.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            ID3D11Texture2D* readable = nullptr;
+            CHECK_HR(device->CreateTexture2D(&copy, nullptr, &readable), "Staging failed");
+            ctx->CopyResource(readable, tex[0]);
+            D3D11_MAPPED_SUBRESOURCE m;
+            CHECK_HR(ctx->Map(readable, 0, D3D11_MAP_READ, 0, &m), "Map failed");
+            for (UINT y = 0; y < H; ++y) std::fwrite(static_cast<uint8_t*>(m.pData) + y * m.RowPitch, 16, W, frames);
+            ctx->Unmap(readable, 0);
+            SafeRelease(readable);
+        }
     }
+    CHECK(!frames || std::fclose(frames) == 0, "Could not write result.bin");
 
     desc.BindFlags = 0;
     desc.Usage = D3D11_USAGE_STAGING;
@@ -936,11 +982,11 @@ int CheckFastTaa(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile
         ctx->Unmap(staging, 0);
     }
     grain = std::sqrt(grain - bias * bias);
-    if (points) std::printf("  V8 after a fade: %.2f %% off, grain %.2f %%, worst pixel %.1f %%\n", 100 * bias, 100 * grain, 100 * worst);
+    if (points && !detailed) std::printf("  V8 after a fade: %.2f %% off, grain %.2f %%, worst pixel %.1f %%\n", 100 * bias, 100 * grain, 100 * worst);
     for (int c = 0; !points && c < 3; ++c) {
         CHECK(std::fabs(result[0][c] - scene[c]) < 0.03f * scene[c] + 1e-3f, "TAA changed a flat colour");
     }
-    CHECK(!points || worst < 0.06f, "V8 left a pattern or a dark border on a flat scene");
+    CHECK(!points || detailed || worst < 0.06f, "V8 left a pattern or a dark border on a flat scene");
     CHECK((result[1][0] == 7.0f) == fast, fast ? "FastTAA=1 still ran the game's #9" : "The game's #9 did not run");
     CHECK((result[2][0] == 7.0f) == points && (result[3][0] == 7.0f) == points,
           points ? "V8 did not run, or wrote to the game's history" : "The history was not written");
@@ -2342,6 +2388,8 @@ int main(int argc, char** argv) {
             int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, fastTaaPathBuf, MAX_PATH);
             CHECK(n > 0, "Invalid --check-fast-taa folder");
             checkFastTaa = std::atoi(argv[++i]);
+        } else if (std::strcmp(argv[i], "--vendor") == 0 && i + 1 < argc) {
+            g_vendor = static_cast<UINT>(std::strtoul(argv[++i], nullptr, 0));
         } else if (std::strcmp(argv[i], "--check-ssr-v34") == 0 && i + 2 < argc) {
             int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, ssrV34PathBuf, MAX_PATH);
             CHECK(n > 0, "Invalid --check-ssr-v34 folder");
@@ -2434,6 +2482,11 @@ int main(int argc, char** argv) {
         GetProcAddress(d3d11Mod, "D3D11CreateDeviceAndSwapChain"));
     CHECK(pCreateDevice != nullptr, "Missing D3D11CreateDevice export");
     CHECK(pCreateDeviceAndSwapChain != nullptr, "Missing D3D11CreateDeviceAndSwapChain export");
+
+    if (g_vendor) {  // 8 = IDXGIAdapter::GetDesc
+        CHECK(ReplaceDeviceMethod(8, reinterpret_cast<void*>(VendorAdapterDesc), reinterpret_cast<void**>(&g_getAdapterDesc), true),
+              "Could not pose as another brand's card");
+    }
 
     if (cinemaPath) {
         return CheckCinema(pCreateDevice, pD3DCompile, cinemaPath);
