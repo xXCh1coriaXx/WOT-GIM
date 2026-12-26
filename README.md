@@ -215,7 +215,7 @@ Every option on the **Graphics** tab is clearly tagged **Mod package** (`.wotmod
 | **Graphics card** (next beta) | **Settings → Advanced → Graphics card** is **Automatic (fastest card)**: the dedicated card with the most video memory, not the integrated chip. A card you picked yourself is kept. |
 | **Video memory** | **Settings → Quality** has a texture budget for **16 GB or more** and one for **8 to 12 GB**, and marks the one that fits your card. |
 | **Processor** | **Use only the efficient CPU cores** keeps texture work off the fast cores on Intel CPUs that have both kinds. In the next beta, other CPUs run that work at a lower priority instead. |
-| **NVIDIA cards** (next beta) | **TAA V8** picks its own faster shader on NVIDIA. The picture is the same. |
+| **NVIDIA and AMD cards** (next beta) | One download for every card. **TAA V8** picks its own faster shader on NVIDIA. AMD and Intel cards use the main shaders. The picture is the same. |
 
 ---
 

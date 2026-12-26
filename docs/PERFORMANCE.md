@@ -34,6 +34,21 @@ The rest, except for the tank texture builds, is GPU time of single passes, repl
 - The own-tank rows use a painted test tank over a ninth of the screen. The gain depends on how much of the screen the tank covers.
 - The NVIDIA shader needs one 80-byte copy per frame, which is not in its time. Other cards keep the shader from before #29.
 
+## Ground, wall and leaf shaders
+
+Part of `LosslessGpuOpt`. Time to fill a 1920×1080 screen once in a standalone test with made-up textures, 600 samples, two runs. The test pictures match the game's exactly on both cards.
+
+| Shader | Card | Game | WOT G.I.M |
+|---|---|---:|---:|
+| Ground, fully loaded | RTX 2070 (laptop) | 0.83 ms | 0.42 ms |
+| Ground, fully loaded | RX 9070 XT | 0.190 ms | 0.097 ms |
+| Wall | RTX 2070 (laptop) | 0.31 ms | 0.28 ms |
+| Wall | RX 9070 XT | 0.066 ms | 0.056 ms |
+| Leaves | RTX 2070 (laptop) | 0.077 ms | 0.070 ms |
+| Leaves | RX 9070 XT | 0.022 ms | 0.022 ms |
+
+- Ground that is still fading in saves nothing.
+
 ## Compared with the game's own passes
 
 | Option | Card | Game | WOT G.I.M |

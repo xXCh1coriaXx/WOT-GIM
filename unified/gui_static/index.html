@@ -314,7 +314,7 @@
             <small class="field-hint warn" id="shAtlasHint" hidden></small>
               </span>
             </label>
-            <details class="option-more"><summary>More</summary><p>3× is a good start; 4× needs a strong card.</p></details>
+            <details class="option-more"><summary>More</summary><p>3× is a good start; 4× needs a strong card. Also skips graphics work that cannot change the picture.</p></details>
             <fieldset class="atlas-scale-wrap" id="shAtlasScale">
               <legend>Shadow detail</legend>
               <label><input type="radio" name="atlasScale" value="2"><span>2×</span></label>
@@ -507,6 +507,7 @@
                 <small class="field-hint warn" id="shCpuOptHint" hidden></small>
               </span>
             </label>
+            <details class="option-more"><summary>More</summary><p>Hidden interface panels are updated only when shown. Measured in replays only, not yet in a live battle.</p></details>
             <div class="sh-state" data-sh-state="cpu_opt"></div>
           </div>
           </section>
@@ -534,7 +535,7 @@
                 <small class="field-hint warn" id="shFastTaaHint" hidden></small>
               </span>
             </label>
-            <details class="option-more"><summary>More</summary><p>Leaves, branches and wires stay finer and flicker less while the camera moves, for slightly less GPU time. About 70 MB of video memory at 1440p. Measured on saved frames only.</p></details>
+            <details class="option-more"><summary>More</summary><p>Leaves, branches and wires stay finer and flicker less while the camera moves, for slightly less GPU time. NVIDIA cards run their own faster version with the same picture. About 70 MB of video memory at 1440p. Measured on saved frames only.</p></details>
             <div class="sh-state" data-sh-state="fast_taa"></div>
             <div class="option-sub">
               <label for="shTaaSharpness">Sharpness <output id="shTaaSharpnessValue" for="shTaaSharpness">0</output></label>

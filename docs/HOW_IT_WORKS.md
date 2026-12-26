@@ -47,6 +47,7 @@ The game asks `d3d11.dll` for its graphics device. The proxy passes those calls 
 
 - It makes the shadow maps larger and more precise.
 - It recognises certain game shaders by their exact contents and runs its own version instead. A shader it doesn't know is left alone.
+- It skips passes with nothing to draw and texture reads that cannot matter (`LosslessGpuOpt`).
 - It holds main shaders for every card, and faster versions for NVIDIA or AMD where one helps, with the same picture. It picks by graphics card. So far only TAA V8 has one, for NVIDIA.
 
 It writes a short log to `win64\eu_shadow_proxy.log`. Its settings, and those of the CPU optimizer, are listed in [shadows/README.md](../shadows/README.md).
