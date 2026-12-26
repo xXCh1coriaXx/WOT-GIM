@@ -1,8 +1,8 @@
 #pragma once
 
-// Made by a script from the client's shaders. Each patch puts our version of one of the game's pixel shaders together from
-// pieces of the game's own code, so all its maths stay, and a few new words: mostly branches around reads and maths that
-// cannot change the pixel. build_proxy.py compares the pictures of each with the game's.
+// Made by patch_game_shaders.py from the client's shaders. Each patch puts our version of one of the game's pixel shaders
+// together from pieces of the game's own code, so all its maths stay, and a few new words: mostly branches around reads and
+// maths that cannot change the pixel. build_proxy.py compares the pictures of each with the game's.
 #include "shader_patch.h"
 
 namespace shader_patch {
