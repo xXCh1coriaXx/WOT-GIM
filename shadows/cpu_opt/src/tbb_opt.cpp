@@ -115,6 +115,17 @@ static void PatchTbbSpinWindow(HMODULE hTbb) {
     if (PatchMemoryBytes(base + 0x18e3a, kExpected, kPatched, sizeof(kExpected))) {
         OptLog(1, "Patched tbb.dll!0x18e3a spin window (1000 -> 2048 TSC cycles)");
     }
+    // A thread without work, main included, starts calling SwitchToThread after 2 tries per other thread plus 2, and a worker
+    // leaves about 100 calls later. Let them look about 0.25 ms longer (500 tries), but only if main, render and every
+    // worker have a P core of their own and E cores can run everything else.
+    // 0x18e6d: lea eax, [r14*2 + 2]
+    static const uint8_t kFewTries[8] = {0x42, 0x8d, 0x04, 0x75, 0x02, 0x00, 0x00, 0x00};
+    static const uint8_t kManyTries[8] = {0x42, 0x8d, 0x04, 0x75, 0xf4, 0x01, 0x00, 0x00};
+    const CpuTopology& topo = GetCpuTopology();
+    if (topo.eCoreCount > 0 && g_targetTbbThreads + 1 <= topo.pCoreCount &&
+        PatchMemoryBytes(base + 0x18e6d, kFewTries, kManyTries, sizeof(kFewTries))) {
+        OptLog(1, "Patched tbb.dll!0x18e6d tries before yielding (+2 -> +500)");
+    }
 }
 
 } // namespace
