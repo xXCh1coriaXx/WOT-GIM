@@ -746,20 +746,33 @@ import { openTextureComparison } from "../comparison.js";
       query, nations: filters.nations, tiers: filters.tiers, classes: filters.classes,
       garageDirs, onlyGarage: state.catalogGarageOnly,
     });
-    const shown = results.slice(0, state.catalogShown);
+    const configuredByDir = new Map((state.config?.tanks || []).map((t) => [`${t.nation}:${t.vehicle_dir}`, t]));
+    const ordered = [
+      ...results.filter(({ entry: v }) => !configuredByDir.has(`${v.nation}:${v.vehicle_dir}`)),
+      ...results.filter(({ entry: v }) => configuredByDir.has(`${v.nation}:${v.vehicle_dir}`)),
+    ];
+    const shown = ordered.slice(0, state.catalogShown);
+    const unaddedShown = shown.filter(({ entry: v }) => !configuredByDir.has(`${v.nation}:${v.vehicle_dir}`));
+    const addedShown = shown.filter(({ entry: v }) => configuredByDir.has(`${v.nation}:${v.vehicle_dir}`));
     $("catalogSummary").textContent = !state.catalogLoaded ? "Loading tanks…"
       : `${results.length} ${results.length === 1 ? "tank" : "tanks"}${searching ? " found in all tanks" : ""}`;
 
-    const configuredByDir = new Map((state.config?.tanks || []).map((t) => [`${t.nation}:${t.vehicle_dir}`, t]));
-    $("catalogGrid").innerHTML = shown.length ? shown.map(({ entry: v, info }) => {
+    const selectAllBtn = $("btnCatalogSelectAll");
+    if (selectAllBtn) {
+      selectAllBtn.hidden = unaddedShown.length < 2;
+      selectAllBtn.textContent = `Select all shown (${unaddedShown.length})`;
+    }
+
+    const renderCatalogCard = ({ entry: v, info }) => {
       const existingTank = configuredByDir.get(`${v.nation}:${v.vehicle_dir}`);
       const gVeh = garageVehicles ? garageVehicles[v.vehicle_dir] : null;
       const isOwned = knownOwnedDirs ? knownOwnedDirs.has(v.vehicle_dir) : Boolean(gVeh);
       const equipped3d = (gVeh?.styles || []).filter((s) => s.is_3d);
+      const picked = !existingTank && state.catalogPicked.has(`${v.nation}:${v.vehicle_dir}`);
       const label = [info.name, info.roman ? `tier ${info.roman}` : "", info.classLabel.toLowerCase()].filter(Boolean).join(", ");
       return `
-        <article class="tank-card tank-card-add" aria-label="${escapeHtml(label)}">
-          ${existingTank ? "" : `<input type="checkbox" class="tank-pick" aria-label="Select ${escapeHtml(info.name)} to add" ${state.catalogPicked.has(`${v.nation}:${v.vehicle_dir}`) ? "checked" : ""}
+        <article class="tank-card tank-card-add${existingTank ? " is-added" : ""}${picked ? " is-picked" : ""}" aria-label="${escapeHtml(label)}">
+          ${existingTank ? "" : `<input type="checkbox" class="tank-pick" aria-label="Select ${escapeHtml(info.name)} to add" ${picked ? "checked" : ""}
             data-nation="${escapeHtml(v.nation)}" data-dir="${escapeHtml(v.vehicle_dir)}" data-name="${escapeHtml(v.display_name || v.vehicle_dir)}" data-tier="${info.tier || ""}">`}
           ${v.nation ? `<img class="tank-flag" alt="" loading="lazy" decoding="async" src="${escapeHtml(gameArtUrl("flag", v.nation))}">` : ""}
           <span class="tank-card-top">
@@ -769,16 +782,24 @@ import { openTextureComparison } from "../comparison.js";
           <img class="tank-art" alt="" loading="lazy" decoding="async" src="/api/vehicle-icon?vehicle=${encodeURIComponent(v.vehicle_dir)}">
           <span class="tank-card-name">${escapeHtml(info.name)}</span>
           <span class="tank-card-status">
-            ${isOwned ? '<span class="pill-badge pill-green">In your garage</span>' : "<span></span>"}
+            ${existingTank ? '<span class="pill-badge pill-green">Added</span>' : isOwned ? '<span class="pill-badge pill-green">In your garage</span>' : "<span></span>"}
             ${equipped3d.length ? `<em title="Equipped 3D style: ${escapeHtml(equipped3d.map((s) => s.name).join(", "))}">3D style</em>` : ""}
           </span>
           ${existingTank
-            ? `<button type="button" class="btn btn-secondary btn-sm" data-open-added-tank="${escapeHtml(existingTank.key)}" aria-label="${escapeHtml(info.name)} is added. Open it">Added ✓ · Open</button>`
+            ? `<button type="button" class="btn btn-secondary btn-sm" data-open-added-tank="${escapeHtml(existingTank.key)}" aria-label="${escapeHtml(info.name)} is added. Open it">Open</button>`
             : `<button type="button" class="btn btn-secondary btn-sm btn-add-catalog" aria-label="Add ${escapeHtml(info.name)}"
                 data-nation="${escapeHtml(v.nation)}" data-dir="${escapeHtml(v.vehicle_dir)}" data-name="${escapeHtml(v.display_name || v.vehicle_dir)}"
                 data-tier="${info.tier || ""}">Add</button>`}
         </article>`;
-    }).join("") : `<p class="muted">${state.catalogLoaded ? "No tanks match." : ""}</p>`;
+    };
+
+    const parts = [];
+    if (unaddedShown.length) parts.push(unaddedShown.map(renderCatalogCard).join(""));
+    if (addedShown.length) {
+      parts.push(`<div class="catalog-section-head"><span>Already in your Garage (${addedShown.length})</span></div>`);
+      parts.push(addedShown.map(renderCatalogCard).join(""));
+    }
+    $("catalogGrid").innerHTML = shown.length ? parts.join("") : `<p class="muted">${state.catalogLoaded ? "No tanks match." : ""}</p>`;
 
     for (const key of [...state.catalogPicked.keys()]) if (configuredByDir.has(key)) state.catalogPicked.delete(key);
     renderPickBar();

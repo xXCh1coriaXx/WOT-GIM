@@ -559,7 +559,16 @@ import { openTextureComparison } from "../comparison.js";
     });
     $("catalogGrid").addEventListener("change", (e) => {
       const box = e.target.closest?.(".tank-pick");
-      if (box) pickTank(box.dataset, box.checked);
+      if (!box) return;
+      box.closest(".tank-card-add")?.classList.toggle("is-picked", box.checked);
+      pickTank(box.dataset, box.checked);
+    });
+    $("btnCatalogSelectAll")?.addEventListener("click", () => {
+      $("catalogGrid")?.querySelectorAll(".tank-pick:not(:checked)").forEach((box) => {
+        box.checked = true;
+        box.closest(".tank-card-add")?.classList.add("is-picked");
+        pickTank(box.dataset, true);
+      });
     });
     $("btnCatalogAddPicked").addEventListener("click", async (e) => {
       const button = e.currentTarget;
@@ -583,7 +592,17 @@ import { openTextureComparison } from "../comparison.js";
         return;
       }
       const btn = e.target.closest(".btn-add-catalog");
-      if (!btn) return;
+      if (!btn) {
+        if (e.target.closest("button, input, a")) return;
+        const card = e.target.closest(".tank-card-add:not(.is-added)");
+        const box = card?.querySelector(".tank-pick");
+        if (box) {
+          box.checked = !box.checked;
+          card.classList.toggle("is-picked", box.checked);
+          pickTank(box.dataset, box.checked);
+        }
+        return;
+      }
       btn.disabled = true;
       try {
         await addVehicleToConfig(btn.dataset.nation, btn.dataset.dir, btn.dataset.name, btn.dataset.tier);

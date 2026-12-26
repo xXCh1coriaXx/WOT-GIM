@@ -976,7 +976,7 @@ test("WoT radio buttons, Garage bulk controls, toast dedup, and provider DOM con
   assert.match(html, /id="garageBulkMenu"/);
   assert.match(html, /id="btnGraphicsSearchClear"/);
   assert.match(html, /id="compareShadows"/);
-  assert.match(vehiclesJs, /class="tank-card tank-card-add"/);
+  assert.match(vehiclesJs, /class="tank-card tank-card-add/);
   assert.match(settingsJs, /data-clear-tank="/);
   assert.match(skin, /\.choice input\[type="radio"\]\s*\{/);
   assert.match(skin, /\.choice input\[type="radio"\]:checked::after\s*\{/);
