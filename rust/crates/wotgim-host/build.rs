@@ -7,6 +7,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use webview2_com_sys as _; // built first, so the DLL is there to copy
+
 fn find_webview2_loader(build_dir: &Path) -> Option<PathBuf> {
     let entries = fs::read_dir(build_dir).ok()?;
     for entry in entries.flatten() {

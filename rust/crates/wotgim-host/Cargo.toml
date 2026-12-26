@@ -18,3 +18,7 @@ webview2-com = "0.34"
 windows-core = "0.58"
 tray-icon = "0.19"
 rfd = { version = "0.15", default-features = false }
+
+# Only for build order: makes Cargo unpack WebView2Loader.dll before build.rs copies it.
+[build-dependencies]
+webview2-com-sys = "0.34"
