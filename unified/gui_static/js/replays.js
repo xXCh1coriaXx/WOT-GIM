@@ -84,9 +84,16 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
         + `<button type="button" class="btn btn-ghost btn-xs" data-dismiss-replay-status aria-label="Dismiss message">Dismiss</button>`
         + `</span>`;
     } else {
-      el.title = "";
-      delete el.dataset.rawMessage;
-      el.textContent = text;
+      const shortened = text.replace(/[A-Za-z]:\\(?:[^\\]+\\)+([^\\]+?)(?=\s+in\s+the\s+|\s*$|[.,;])/g, "$1");
+      if (shortened !== text) {
+        el.dataset.rawMessage = text;
+        el.title = text;
+        el.textContent = shortened;
+      } else {
+        el.title = "";
+        delete el.dataset.rawMessage;
+        el.textContent = text;
+      }
     }
     el.hidden = false;
   }
@@ -138,17 +145,38 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
     const stats = [result?.outcomeText, result?.damage != null ? formatThousands(result.damage) + " damage" : "",
       result?.kills != null ? result.kills + " kills" : "", result?.mastery].filter(Boolean).join(" · ");
     const map = replay.map_display_name || replay.map_name;
+    const tankName = replayTank(replay, state.vehicleFacts).name;
+    const metaRows = [
+      ["Tank", tankName],
+      ["Date", date ? date.toLocaleString() : ""],
+      ["Mode", modeNote(replay)],
+      ["Size", replay.size ? formatBytes(replay.size) : ""],
+    ].filter(([, value]) => Boolean(value));
     panel.innerHTML = `
-      ${replay.map_name ? `<img class="battle-map" alt="" src="/api/map-icon?map=${encodeURIComponent(replay.map_name)}&size=screen">` : ""}
+      ${replay.map_name ? `<div class="battle-map-frame is-empty"><img class="battle-map" alt="" src="/api/map-icon?map=${encodeURIComponent(replay.map_name)}&size=screen"></div>` : ""}
       <div class="garage-kicker">Battle details</div>
       <h3>${escapeHtml(map || replay.filename)}</h3>
-      <strong>${escapeHtml(replayTank(replay, state.vehicleFacts).name)}</strong>
-      <p class="muted">${escapeHtml([date?.toLocaleString(), modeNote(replay), replay.size ? formatBytes(replay.size) : ""].filter(Boolean).join(" · "))}</p>
+      <dl class="battle-meta">${metaRows.map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join("")}</dl>
       ${stats ? `<p>${escapeHtml(stats)}</p>` : ""}
       <p class="${warning ? "replay-warn" : "muted"}">${escapeHtml(warning || (recorded && shortVersion(version) ? "Matching version · " + recorded : "Version unknown"))}</p>
       <button class="btn btn-go" data-play-selected ${state.replayOpening ? "disabled" : ""}>▶ Play replay</button>
-      <p class="muted">Press F4 in a replay to open Camera Studio once installed.</p>`;
-    panel.querySelector("img")?.addEventListener("error", e => e.target.hidden = true);
+      <p class="muted">${(state.status?.replay_studio?.installed || state.replayLab?.studio?.installed)
+        ? "Press F4 in a replay to open Camera Studio."
+        : "Press F4 in a replay to open Camera Studio once installed."}</p>`;
+    const mapImg = panel.querySelector(".battle-map");
+    if (mapImg) {
+      const frame = mapImg.closest(".battle-map-frame");
+      const syncMapFrame = () => {
+        const ok = mapImg.complete && mapImg.naturalWidth > 0 && !mapImg.hidden;
+        frame?.classList.toggle("is-empty", !ok);
+      };
+      mapImg.addEventListener("load", syncMapFrame);
+      mapImg.addEventListener("error", () => {
+        mapImg.hidden = true;
+        frame?.classList.add("is-empty");
+      });
+      syncMapFrame();
+    }
   }
 
   export function renderReplayList() {
@@ -234,46 +262,51 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
       const rows = listEl.querySelectorAll("[data-open-replay]");
       rows[rows.length - 1]?.focus?.({ preventScroll: true });
     }
-    window.scrollTo({ top: scrollY });
+    const docHeight = document.documentElement?.scrollHeight;
+    if (typeof docHeight === "number") {
+      const maxScroll = Math.max(0, docHeight - (window.innerHeight || 0));
+      const targetY = Math.min(scrollY, maxScroll);
+      if (Math.abs(window.scrollY - targetY) > 1) {
+        window.scrollTo({ top: targetY });
+      }
+    }
   }
 
-  // F10 capture and FSR are test modes for the next replay opened here; neither is saved.
+  // F10 capture is a test mode for the next replay opened here; it is not saved.
   const F10_ACTIVE = new Set(["starting", "ready"]);
   let f10Timer = null;
+  let replayOpeningTimer = null;
 
   export function resetReplayTools() {
     pauseF10Polling();
-    state.replayF10 = state.replayFsr = state.captureRequested = false;
+    clearTimeout(replayOpeningTimer);
+    replayOpeningTimer = null;
+    state.replayF10 = state.captureRequested = false;
     state.replayMods = true;
     state.f10Info = null;
-    if (state.replayLab) delete state.replayLab.fsr_replay;
     setReplayStatus("");
     renderReplayModes();
   }
 
   export function renderReplayModes() {
     if (!state.developerMode) {
-      state.replayF10 = state.replayFsr = false;
-      $("chkF10Capture").checked = $("chkFsrReplay").checked = false;
+      state.replayF10 = false;
+      $("chkF10Capture").checked = false;
       $("btnInstallRenderdoc").hidden = true;
       $("replayModeNote").textContent = "";
       return;
     }
     const view = replayModeView({
-      fsr: state.engineering ? state.replayLab?.fsr_replay : null, renderdoc: state.f10Info?.renderdoc, f10: Boolean(state.replayF10),
-      fsrOn: Boolean(state.replayFsr), mods: state.replayMods !== false,
+      renderdoc: state.f10Info?.renderdoc, f10: Boolean(state.replayF10),
+      mods: state.replayMods !== false,
       jobRunning: Boolean(state.jobRunning), gameRunning: state.gameRunning === true,
     });
     state.replayF10 = view.f10On;
-    state.replayFsr = view.fsrOn;
     // A request without RenderDoc offers setup, but never arms capture.
     const setup = state.captureRequested && state.f10Info?.renderdoc === false;
     $("btnInstallRenderdoc").hidden = !setup;
     $("chkF10Capture").disabled = state.f10Info?.renderdoc == null;
     $("chkF10Capture").checked = view.f10On;
-    $("fsrModeRow").hidden = view.fsrHidden;
-    $("chkFsrReplay").disabled = view.fsrDisabled;
-    $("chkFsrReplay").checked = view.fsrOn;
     $("replayModsRow").hidden = view.modsHidden;
     $("chkReplayMods").checked = view.mods;
     $("replayModeNote").textContent = view.f10Disabled && !setup ? "" : view.note;
@@ -283,6 +316,8 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
   export function pauseF10Polling() {
     clearTimeout(f10Timer);
     f10Timer = null;
+    clearTimeout(replayOpeningTimer);
+    replayOpeningTimer = null;
   }
 
   export function resumeF10Polling() {
@@ -337,7 +372,9 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
       setReplayStatus(`Couldn't open the replay for F10: ${err.message}`);
     } finally {
       state.f10Starting = false;
-      setTimeout(() => {
+      clearTimeout(replayOpeningTimer);
+      replayOpeningTimer = setTimeout(() => {
+        replayOpeningTimer = null;
         if (state.replayOpening === path) {
           state.replayOpening = "";
           renderReplayList();
@@ -350,29 +387,6 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
     renderReplayCamStatus();
     renderReplayModes();
     renderReplayList();
-  }
-
-  async function startFsrReplay(path) {
-    const replay = (state.replayLab?.client_replays || []).find((r) => r.path === path);
-    const name = replay ? replayRowLabel(replay, state.vehicleFacts) : path.split(/[\\/]/).pop();
-    const mods = state.replayMods !== false;
-    const capture = Boolean(state.replayF10);
-    const ok = await confirmDialog({
-      title: "Play this replay with FSR 4.1?",
-      text: `${name}. The lab's own copy of World of Tanks plays a copy of it with the FSR 4.1.2 test proxy `
-        + "(Native AA at 1440p, AMD sharpening 0.15). "
-        + (mods ? "Your mods are copied in for the run, so V3 and your other mods load too. " : "No mods are loaded. ")
-        + (capture ? "RenderDoc loads too: pause, click inside the game and press F10 to save a frame (about 1 GB). " : "")
-        + "Your own game isn't changed. Close the game normally when the replay ends; the app then checks the logs, "
-        + "says whether RTSS drew its overlay, puts the copy's proxy back and removes the copies.",
-      action: "Play with FSR 4.1",
-    });
-    if (!ok || !state.developerMode || !state.engineering || !state.replayFsr) return;
-    try {
-      await triggerAction("/api/replay-lab/fsr", { replay_path: path, mods, capture }, "FSR 4.1 replay");
-    } finally {
-      renderReplayModes();
-    }
   }
 
   async function showMoreReplays() {
@@ -417,7 +431,6 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
     const warning = replay && versionNote(replay, state.replayLab.client_version);
     if (warning && !await confirmDialog({ title: "Different game version", text: warning, action: "Play anyway" })) return;
     if (state.replayOpening || state.gameRunning === true || state.modeSaving) return;
-    if (state.developerMode && state.engineering && state.replayFsr) return startFsrReplay(path);
     if (state.developerMode && state.replayF10 && state.f10Info?.renderdoc === true) return startF10Capture(path);
     state.replayOpening = path;
     setReplayStatus("Starting World of Tanks…");
@@ -454,8 +467,6 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
       if (document.hidden) pauseF10Polling();
       else resumeF10Polling();
     });
-    // Without the lab's capture build only one mode can be on: switching one on switches the other off.
-    const together = () => Boolean(state.replayLab?.fsr_replay?.capture);
     $("btnInstallRenderdoc").addEventListener("click", () => {
       if (state.developerMode && state.captureRequested && state.f10Info?.renderdoc === false) {
         triggerAction("/api/setup/run", { action: "renderdoc" }, "Download RenderDoc");
@@ -465,15 +476,7 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
       if (!state.developerMode) return;
       state.captureRequested = e.target.checked;
       state.replayF10 = e.target.checked && state.f10Info?.renderdoc === true;
-      if (state.replayF10) {
-        if (!together()) state.replayFsr = false;
-        loadF10Info();
-      }
-      renderReplayModes();
-    });
-    $("chkFsrReplay").addEventListener("change", (e) => {
-      state.replayFsr = state.developerMode && state.engineering && e.target.checked;
-      if (state.replayFsr && !together()) state.replayF10 = false;
+      if (state.replayF10) loadF10Info();
       renderReplayModes();
     });
     $("chkReplayMods").addEventListener("change", (e) => {

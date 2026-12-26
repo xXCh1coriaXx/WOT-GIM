@@ -160,6 +160,19 @@ class TankCacheIdentityTests(TankBuildFixture):
 
 
 class CacheReportTests(unittest.TestCase):
+    def test_move_refuses_to_replace_prior_export(self):
+        from textures.scripts import cache_report as cr
+        with tempfile.TemporaryDirectory() as tmp:
+            cache, dest = Path(tmp) / "cache", Path(tmp) / "out"
+            cache.mkdir()
+            dest.mkdir()
+            (cache / "a.png").write_bytes(b"new")
+            (dest / "a.png").write_bytes(b"prior")
+            with self.assertRaises(FileExistsError):
+                cr.move_orphans({"cache_dir": str(cache), "orphans": [{"path": "a.png"}]}, str(dest))
+            self.assertEqual((cache / "a.png").read_bytes(), b"new")
+            self.assertEqual((dest / "a.png").read_bytes(), b"prior")
+
     def test_stem_normalisation_and_safe_move(self):
         from textures.scripts import cache_report as cr
         self.assertEqual(cr._stem_key('Foo_01_AM_hd'), cr._stem_key('foo_01_am'))

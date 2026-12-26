@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import tempfile
 import time
 from pathlib import Path
 from typing import Any, Callable, Iterable
@@ -71,17 +72,21 @@ def scan(cache_dirs: Iterable[str], progress_cb: Callable[[dict[str, Any]], None
 
 
 def quarantine(report: dict[str, Any], dest_root: str) -> dict[str, Any]:
-    """Move damaged PNGs to dest_root/<timestamp>/ (never delete them) and delete staging temps."""
-    dest = Path(dest_root) / time.strftime("%Y%m%d-%H%M%S")
+    """Give each batch a unique timestamped folder and delete staging temps."""
+    dest = None
     moved = 0
     for item in report["damaged"]:
         source = Path(item["path"])
         if not source.is_file():
             continue
-        dest.mkdir(parents=True, exist_ok=True)
+        if dest is None:
+            Path(dest_root).mkdir(parents=True, exist_ok=True)
+            dest = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S") + "-", dir=dest_root))
         target = dest / source.name
-        if target.exists():
-            target = dest / f"{source.parent.name}-{source.name}"
+        suffix = 1
+        while target.exists():
+            target = dest / f"{suffix}-{source.name}"
+            suffix += 1
         shutil.move(str(source), str(target))
         moved += 1
     removed = 0

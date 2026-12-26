@@ -55,10 +55,13 @@
   --text-md: 14px;
   --text-lg: 18px;
   --text-xl: 24px;
-  --gutter: clamp(18px, 3vw, 82px);
+  --gutter: clamp(14px, 2.2vw, 44px);
   /* WoT skin materials: bevel light/shade, gold hairline, panel grain. */
   --bevel-light: rgba(255, 244, 210, 0.09);
   --bevel-dark: rgba(0, 0, 0, 0.55);
+  --metal-ridge-top: rgba(255, 244, 210, 0.11);
+  --metal-ridge-bottom: rgba(0, 0, 0, 0.55);
+  --plate-sheen: rgba(255, 244, 210, 0.025);
   --hairline-gold: linear-gradient(90deg, transparent, rgba(240, 198, 108, 0.55) 20%, rgba(240, 198, 108, 0.55) 80%, transparent);
   --grain: repeating-linear-gradient(0deg, rgba(255, 244, 210, 0.016) 0 1px, transparent 1px 3px);
   --glass: rgba(22, 23, 18, 0.9);
@@ -84,24 +87,22 @@
   --shade-soft: rgba(0, 0, 0, 0.3);
   --shade: rgba(0, 0, 0, 0.45);
   --shade-deep: rgba(0, 0, 0, 0.65);
+  --glass-strong: rgba(16, 17, 13, 0.88);
+  --banner-scrim: rgba(16, 17, 13, 0.93);
+  --banner-scrim-mid: rgba(16, 17, 13, 0.5);
+  --banner-scrim-soft: rgba(16, 17, 13, 0.2);
+  --overlay-dark: rgba(0, 0, 0, 0.76);
+  --highlight-subtle: rgba(255, 244, 210, 0.06);
+  --hairline-light: rgba(255, 244, 210, 0.12);
+  --divider-handle: rgba(238, 232, 212, 0.7);
+  --hangar-art: url("/api/game-art?kind=garage&name=hangar"); /* game interface art: no tank, no map */
+  --workshop-art: url("/api/game-art?kind=garage&name=workshop");
+  --stop-line: #c2382f;
+  --stop-top: #35201e;
+  --stop-bottom: #1a100f;
+  --stop-hover-top: #a3322b;
+  --stop-hover-bottom: #641a16;
   --font-sans: "Roboto", Tahoma, Arial, sans-serif;
   --font-heading: "Roboto Condensed", "Arial Narrow", "Bahnschrift", var(--font-sans);
   --font-mono: "Cascadia Code", Consolas, "Courier New", monospace;
-}
-
-/* Accent palettes are independent of the status colors. Gunmetal (default) keeps the red-orange battle button. */
-:root { --swatch-gunmetal: #ff913d; --swatch-olive: #b9cc74; --swatch-brass: #eabe71; --swatch-steel: #85bde7; }
-:root[data-palette="olive"] { --accent: var(--swatch-olive); }
-:root[data-palette="brass"] { --accent: var(--swatch-brass); }
-:root[data-palette="steel"] { --accent: var(--swatch-steel); }
-:root:is([data-palette="olive"], [data-palette="brass"], [data-palette="steel"]) {
-  --accent-hover: color-mix(in srgb, var(--accent), white 14%);
-  --accent-soft: color-mix(in srgb, var(--accent) 15%, transparent);
-  --accent-edge: var(--accent-hover);
-  --accent-text-soft: var(--accent-hover);
-  --accent-deep: color-mix(in srgb, var(--accent), black 40%);
-  --btn-go-top: var(--accent-hover);
-  --btn-go-bottom: color-mix(in srgb, var(--accent), black 22%);
-  --btn-go-hover: var(--accent-hover);
-  --on-accent: #161610;
 }

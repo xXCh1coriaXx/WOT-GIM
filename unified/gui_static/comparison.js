@@ -18,6 +18,68 @@ async function loadTextureImage(url, alt, signal) {
   }
 }
 
+// Reduced copy for Fit view. Remembers the texture's real size and where to get full detail.
+async function loadFittedImage(url, alt, signal) {
+  const response = await fetch(`${url}&fit=1`, { signal });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const blobUrl = URL.createObjectURL(await response.blob());
+  try {
+    const image = await loadTextureImage(blobUrl, alt, signal);
+    const [width, height] = (response.headers.get("X-Full-Size") || "").split("x").map(Number);
+    if (width > image.naturalWidth || height > image.naturalHeight) {
+      Object.assign(image, { fullWidth: width, fullHeight: height, fullUrl: url });
+    }
+    return image;
+  } finally {
+    URL.revokeObjectURL(blobUrl);
+  }
+}
+
+const fullSize = (image) => [image.fullWidth || image.naturalWidth, image.fullHeight || image.naturalHeight];
+
+function showDetails(note = "") {
+  $("comparisonDetails").textContent = [comparison.details, note].filter(Boolean).join("  |  ");
+}
+
+// The reduced picture stays up until the real pixels are decoded.
+async function loadFullDetail(images) {
+  const { signal } = comparison.controller;
+  const urls = images.map((image) => image.fullUrl);
+  images.forEach((image) => { image.fullUrl = ""; });
+  showDetails("Loading full detail…");
+  const loads = await Promise.allSettled(images.map(async (image, i) => {
+    const full = await loadTextureImage(urls[i], image.alt, signal);
+    if (signal.aborted) return;
+    full.className = image.className;
+    image.replaceWith(full);
+  }));
+  if (signal.aborted) return;
+  // The next zoom or resize tries again.
+  loads.forEach((load, i) => { if (load.status === "rejected") images[i].fullUrl = urls[i]; });
+  showDetails(loads.some((load) => load.status === "rejected") ? "Full detail couldn't be loaded" : "");
+}
+
+function syncDetail(stage) {
+  const pixels = stage.clientWidth * (window.devicePixelRatio || 1);
+  const blurry = [...stage.children].filter((image) => image.fullUrl && pixels > image.naturalWidth);
+  if (blurry.length) loadFullDetail(blurry);
+}
+
+// Runs fn at most once per frame, with the latest value.
+function perFrame(fn) {
+  let queued = false;
+  let latest;
+  return (value) => {
+    latest = value;
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      fn(latest);
+    });
+  };
+}
+
 function syncViewportPannable() {
   const viewport = $("comparisonViewport");
   viewport.classList.toggle(
@@ -30,7 +92,7 @@ function getCurrentZoomFactor(stage, image) {
   if (comparison?.zoomFactor != null) return comparison.zoomFactor;
   const zoom = $("comparisonZoom").value;
   if (zoom !== "fit") return Number(zoom) || 1;
-  if (stage.clientWidth > 0 && image.naturalWidth > 0) return stage.clientWidth / image.naturalWidth;
+  if (stage.clientWidth > 0 && image.naturalWidth > 0) return stage.clientWidth / fullSize(image)[0];
   return 1;
 }
 
@@ -55,13 +117,16 @@ function updateComparisonZoom() {
   const image = stage.firstElementChild;
   if (!image) return;
   const zoom = comparison?.zoomFactor != null ? String(comparison.zoomFactor) : $("comparisonZoom").value;
-  const ratio = image.naturalWidth / image.naturalHeight;
+  const [width, height] = fullSize(image);
+  const ratio = width / height;
+  if (!width || !height || !Number.isFinite(ratio) || ratio <= 0) return;
   stage.dataset.zoom = zoom;
   stage.style.aspectRatio = ratio;
   stage.style.width = zoom === "fit"
-    ? `min(100%, ${image.naturalWidth}px, ${58 * ratio}vh)`
-    : `${Math.round(image.naturalWidth * Number(zoom))}px`;
+    ? `min(100%, ${width}px, ${58 * ratio}vh)`
+    : `${Math.round(width * Number(zoom))}px`;
   syncViewportPannable();
+  syncDetail(stage);
 }
 
 function updateComparisonView() {
@@ -199,7 +264,8 @@ function finalizeComparisonImages({ viewport, stage, zoom, view, status, details
     handle.setAttribute("aria-hidden", "true");
     stage.append(handle);
   }
-  details.textContent = labels.join("  |  ");
+  comparison.details = labels.join("  |  ");
+  showDetails();
   status.textContent = messages.join(" ");
   status.ariaBusy = "false";
   status.hidden = messages.length === 0;
@@ -226,7 +292,7 @@ async function renderTextureComparison() {
   else if (wasNextFocused && nextBtn.disabled) (!prevBtn.disabled ? prevBtn : $("comparisonView"))?.focus?.();
   $("comparisonPosition").textContent = `${index + 1} / ${textures.length}`;
   if (comparison.gallery) return renderGalleryComparison(comparison.gallery, tex);
-  const ui = prepareComparisonRender(tex.name, "Loading full-resolution textures…");
+  const ui = prepareComparisonRender(tex.name, "Loading textures…");
   const { signal } = ui;
 
   const mipSelect = $("comparisonMip");
@@ -243,7 +309,7 @@ async function renderTextureComparison() {
   const loadUpscaled = async () => {
     if (tex.built) {
       try {
-        const image = await loadTextureImage(imageUrl("built"), "Built sharper texture", signal);
+        const image = await loadFittedImage(imageUrl("built"), "Built sharper texture", signal);
         return { image, source: "local build" };
       } catch (err) {
         if (signal.aborted || mip || !tex.cache_file) throw err;
@@ -256,17 +322,17 @@ async function renderTextureComparison() {
       ...(tex.entry ? { entry: tex.entry } : {}),
       ...(tex.attachment ? { scope: "attachments" } : {}),
     })}`;
-    const image = await loadTextureImage(url, "Finished sharper texture", signal);
+    const image = await loadFittedImage(url, "Finished sharper texture", signal);
     return { image, source: "upscaling cache" };
   };
   const [vanilla, upscaled] = await Promise.allSettled([
-    loadTextureImage(imageUrl("vanilla"), "Original texture", signal),
+    loadFittedImage(imageUrl("vanilla"), "Original texture", signal),
     loadUpscaled(),
   ]);
   if (signal.aborted || !$("textureComparison").open) return;
   const original = vanilla.value;
   const result = upscaled.value;
-  const dimensions = (image) => `${image.naturalWidth}×${image.naturalHeight}`;
+  const dimensions = (image) => fullSize(image).join("×");
   const messages = [];
   if (!result) {
     messages.push(upscaled.status === "rejected"
@@ -295,9 +361,8 @@ export function bindComparisonDialog() {
     });
   }
   $("comparisonMip").addEventListener("change", renderTextureComparison);
-  $("comparisonSplit").addEventListener("input", (e) => {
-    $("comparisonStage").style.setProperty("--split", `${e.target.value}%`);
-  });
+  const setSplit = perFrame((pct) => $("comparisonStage").style.setProperty("--split", `${pct}%`));
+  $("comparisonSplit").addEventListener("input", (e) => setSplit(e.target.value));
   $("comparisonZoom").addEventListener("change", (e) => {
     if (comparison) comparison.zoomFactor = null;
     if (!e.target.selectedOptions[0]?.dataset.customZoom) {
@@ -308,6 +373,9 @@ export function bindComparisonDialog() {
   $("comparisonView").addEventListener("change", updateComparisonView);
   $("comparisonPrevious").addEventListener("click", () => navigateComparison(-1));
   $("comparisonNext").addEventListener("click", () => navigateComparison(1));
+
+  // Fullscreen, or a window resize can enlarge the picture past its reduced copy.
+  new ResizeObserver(() => syncDetail($("comparisonStage"))).observe($("comparisonStage"));
 
   const viewport = $("comparisonViewport");
   const applyZoomFactor = (next, anchor = null) => {
@@ -328,11 +396,13 @@ export function bindComparisonDialog() {
     syncViewportPannable();
   };
 
-  viewport.addEventListener("wheel", (e) => {
+  let wheelFactor = 1;
+  const wheelZoom = perFrame((e) => {
+    const factor = wheelFactor;
+    wheelFactor = 1;
     const stage = $("comparisonStage");
     const image = stage.firstElementChild;
-    if ($("comparisonZoom").disabled || !image || stage.hidden) return;
-    e.preventDefault();
+    if (!image || stage.hidden) return;
     const prevW = stage.clientWidth || image.naturalWidth;
     const prevH = stage.clientHeight || image.naturalHeight;
     const rect = viewport.getBoundingClientRect();
@@ -344,8 +414,13 @@ export function bindComparisonDialog() {
       relX: prevW > 0 ? (viewport.scrollLeft + mx) / prevW : 0.5,
       relY: prevH > 0 ? (viewport.scrollTop + my) / prevH : 0.5,
     };
-    const cur = getCurrentZoomFactor(stage, image);
-    applyZoomFactor(cur * (e.deltaY < 0 ? 1.25 : 0.8), anchor);
+    applyZoomFactor(getCurrentZoomFactor(stage, image) * factor, anchor);
+  });
+  viewport.addEventListener("wheel", (e) => {
+    if ($("comparisonZoom").disabled || $("comparisonStage").hidden) return;
+    e.preventDefault();
+    wheelFactor *= e.deltaY < 0 ? 1.25 : 0.8;
+    wheelZoom(e);
   }, { passive: false });
 
   let drag = null;
@@ -371,8 +446,7 @@ export function bindComparisonDialog() {
       e.preventDefault();
     }
   });
-  viewport.addEventListener("pointermove", (e) => {
-    if (!drag || e.pointerId !== drag.pointerId) return;
+  const moveDrag = perFrame(({ drag, e }) => {
     if (drag.mode === "split") {
       const stage = $("comparisonStage");
       const rect = stage.getBoundingClientRect();
@@ -380,10 +454,12 @@ export function bindComparisonDialog() {
       const pct = Math.min(100, Math.max(0, ((e.clientX - rect.left) / rect.width) * 100));
       stage.style.setProperty("--split", `${pct.toFixed(2)}%`);
       $("comparisonSplit").value = String(Math.round(pct));
-    } else if (drag.mode === "pan") {
-      viewport.scrollLeft = drag.scrollLeft - (e.clientX - drag.startX);
-      viewport.scrollTop = drag.scrollTop - (e.clientY - drag.startY);
+    } else {
+      viewport.scrollTo(drag.scrollLeft - (e.clientX - drag.startX), drag.scrollTop - (e.clientY - drag.startY));
     }
+  });
+  viewport.addEventListener("pointermove", (e) => {
+    if (drag && e.pointerId === drag.pointerId) moveDrag({ drag, e });
   });
   const endDrag = (e) => {
     if (!drag || e.pointerId !== drag.pointerId) return;

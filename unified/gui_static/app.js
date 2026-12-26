@@ -1,7 +1,6 @@
 import { bindAudio, syncAmbience } from "/static/js/audio.js";
 import { bindAccountsAndAutomation, loadAutomation, renderAccountsUI, renderAutomationSettings, syncAccounts } from "/static/js/accounts.js";
 import { bindWorkspaces } from "/static/js/workspaces.js";
-import { bindPalette } from "/static/js/modules.js";
 import { state, toast } from "/static/js/state.js";
 import { apiFetch } from "/static/js/api.js";
 import { commitSavedConfig, connectSSE, renderAll, setReloading } from "/static/js/core.js";
@@ -10,6 +9,7 @@ import { PAGE_TAB, replaceHistoryState, setDrawerOpen, showPage, startGamePollin
 import { renderSetup, restoreSettingsSection } from "/static/js/settings.js";
 import { bindDeveloperMode, syncDeveloperMode } from "/static/js/developer.js";
 import { bindEvents } from "/static/js/events.js";
+import { bindContextMenu } from "/static/js/context_menu.js";
 import { bindComparisonDialog } from "/static/comparison.js";
 
 (() => {
@@ -100,8 +100,8 @@ import { bindComparisonDialog } from "/static/comparison.js";
   const LOADING_TIPS = [
     "Nothing changes in the game until you press Apply.",
     "With Camera Studio on, press F4 in a replay to open it.",
+    "Star favorite tanks in the Garage to find them fast.",
     "Tools → Check installation looks over your packages and game files.",
-    "Pick an accent colour in Settings.",
     "The app can stay in the tray when you close its window. See Settings.",
   ];
 
@@ -216,28 +216,37 @@ import { bindComparisonDialog } from "/static/comparison.js";
       }
       if (facts) state.vehicleFacts = facts;
 
-      bindPalette(boot.uiState?.palette);
       bindAudio(boot.uiState?.audio);
+      state.favoriteVehicles = new Set(
+        Array.isArray(boot.uiState?.favorite_vehicles)
+          ? boot.uiState.favorite_vehicles.map((v) => String(v || "").trim()).filter(Boolean)
+          : []
+      );
       await restoreSettingsSection(boot.uiState || {});
-      // The startup tab is for launches; a reload goes back to the tab that was open.
-      if (reloaded || !applyStartupTab()) restoreLastTab(boot.uiState);
+      // A reload always lands on the main Garage page; normal launches follow startup_tab or last tab.
+      if (reloaded) {
+        if (state.page !== "tanks") showPage("tanks", { restoring: true, skipApplyRender: true });
+      } else if (!applyStartupTab()) {
+        restoreLastTab(boot.uiState);
+      }
       syncAmbience();
       renderSetup({ skipApply: true });
       renderAll();
       renderAccountsUI();
       renderAutomationSettings();
-      syncAccounts();
-      loadAutomation();
       bindWorkspaces(boot.uiState || {});
+      bindContextMenu();
       replaceHistoryState();
       setBootStep("render", "done");
+      // Defer background network refreshes until after first paint.
+      const defer = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (fn) => setTimeout(fn, 0);
+      defer(() => {
+        syncAccounts();
+        loadAutomation();
+      });
     } finally {
       setReloading(false);
       if (document.documentElement.classList.contains("booting")) {
-        const remaining = Math.max(0, 100 - (Date.now() - bootStart));
-        if (remaining > 0) {
-          await new Promise((resolve) => setTimeout(resolve, remaining));
-        }
         document.documentElement.classList.remove("booting");
         if (startupOverlay) startupOverlay.setAttribute("aria-hidden", "true");
       }

@@ -3,10 +3,13 @@
 import json
 import os
 import re
+import struct
 import time
+import zipfile
 from pathlib import Path
 from typing import Any
 
+from textures.scripts import wot_common
 from textures.scripts.wot_discovery import detect_client_paths, scan_camo_catalog  # noqa: E402
 from .attachments import resolve_attachment_assets
 
@@ -139,6 +142,112 @@ def equipped_styles() -> dict[str, set[str]]:
     }
 
 
+_STYLE_CATALOG_MEM: dict[tuple[str, str, int, int], dict[int, dict[str, str]]] = {}
+
+
+def _read_mo_catalog(path: Path) -> dict[str, str]:
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return {}
+    if len(raw) < 28:
+        return {}
+    (magic,) = struct.unpack_from("<I", raw, 0)
+    if magic == 0x950412DE:
+        endian = "<"
+    elif magic == 0xDE120495:
+        endian = ">"
+    else:
+        return {}
+    _rev, count, orig_off, trans_off = struct.unpack_from(endian + "IIII", raw, 4)
+    if orig_off + count * 8 > len(raw) or trans_off + count * 8 > len(raw):
+        return {}
+    catalog: dict[str, str] = {}
+    for i in range(count):
+        ol, oo = struct.unpack_from(endian + "II", raw, orig_off + i * 8)
+        tl, to = struct.unpack_from(endian + "II", raw, trans_off + i * 8)
+        if oo + ol > len(raw) or to + tl > len(raw):
+            continue
+        key = raw[oo:oo + ol].decode("utf-8", "replace")
+        val = raw[to:to + tl].decode("utf-8", "replace")
+        catalog[key] = val
+    return catalog
+
+
+def scan_style_catalog(game_dir: str) -> dict[int, dict[str, str]]:
+    """Read style ID -> {name, models_set} from scripts.pkg + lc_messages/*.mo (EU/base files)."""
+    if not game_dir:
+        return {}
+    info = detect_client_paths(game_dir)
+    if not info.get("valid"):
+        return {}
+    scripts_pkg = Path(game_dir) / "res" / "packages" / "scripts.pkg"
+    try:
+        st = scripts_pkg.stat()
+    except OSError:
+        return {}
+    cache_key = (os.path.normcase(os.path.abspath(game_dir)), str(info.get("version") or ""), st.st_size, st.st_mtime_ns)
+    hit = _STYLE_CATALOG_MEM.get(cache_key)
+    if hit is not None:
+        return hit
+
+    lc_dir = Path(game_dir) / "res" / "text" / "lc_messages"
+    mo_cache: dict[str, dict[str, str]] = {}
+    styles: dict[int, dict[str, str]] = {}
+    try:
+        with zipfile.ZipFile(scripts_pkg, "r") as zf:
+            xml_names = sorted(
+                n for n in zf.namelist()
+                if n.startswith("scripts/item_defs/customization/styles/") and n.endswith(".xml")
+            )
+            for name in xml_names:
+                base = name.rsplit("/", 1)[-1].lower()
+                if base.endswith(("_cn.xml", "_ru.xml", "_noneu.xml")):
+                    continue
+                try:
+                    root = wot_common.decode_packed_xml(zf.read(name))
+                except Exception:
+                    continue
+                for group in root.children:
+                    if group.name != "itemGroup":
+                        continue
+                    for node in group.children:
+                        if node.name != "style":
+                            continue
+                        sid = 0
+                        user_str = ""
+                        models_set = ""
+                        for child in node.children:
+                            if child.name == "id":
+                                sid = _attachment_id(child.value)
+                            elif child.name == "userString":
+                                user_str = str(child.value or "").strip()
+                            elif child.name == "modelsSet":
+                                models_set = str(child.value or "").strip()
+                        if sid <= 0:
+                            continue
+                        label = ""
+                        if user_str.startswith("#") and ":" in user_str:
+                            domain, msg = user_str[1:].split(":", 1)
+                            if all(ch.isalnum() or ch in "_." for ch in domain):
+                                if domain not in mo_cache:
+                                    mo_cache[domain] = _read_mo_catalog(lc_dir / f"{domain}.mo")
+                                tr = mo_cache[domain].get(msg, "")
+                                if tr and tr != msg:
+                                    label = tr.strip()
+                        elif user_str and not user_str.startswith("#"):
+                            label = user_str
+                        if label or models_set:
+                            styles.setdefault(sid, {"name": label, "models_set": models_set})
+    except (OSError, zipfile.BadZipFile):
+        return {}
+
+    if len(_STYLE_CATALOG_MEM) > 2:
+        _STYLE_CATALOG_MEM.clear()
+    _STYLE_CATALOG_MEM[cache_key] = styles
+    return styles
+
+
 def _camo_lookup(game_dir: str) -> dict[str, str]:
     """Build case-insensitive texture-path -> canonical CamoTexture.entry lookup."""
     if not game_dir or not detect_client_paths(game_dir).get("valid"):
@@ -180,7 +289,9 @@ def match_garage_snapshot(game_dir: str, snapshot_path: str | None = None) -> di
 
     identity = parse_account_identity(snap)
     stale, stale_reason = _snapshot_staleness(snap.get("updated_at"))
+    snap_style_format = _attachment_id(snap.get("style_format"))
     camo_map = None
+    style_map = None
 
     def attachments_for(vehicle):
         return {_attachment_id(item.get("id")): item for item in _records(vehicle.get("attachments"))
@@ -214,13 +325,31 @@ def match_garage_snapshot(game_dir: str, snapshot_path: str | None = None) -> di
                 continue
             sid = _attachment_id(st.get("id"))
             models_set = str(st.get("models_set") or "").strip()
+            resolved_name = ""
+            name_verified = False
+            if sid > 0:
+                if style_map is None:
+                    style_map = scan_style_catalog(game_dir)
+                cat_style = style_map.get(sid)
+                if cat_style:
+                    if not models_set and cat_style.get("models_set"):
+                        models_set = cat_style["models_set"]
+                    if cat_style.get("name"):
+                        resolved_name = cat_style["name"]
+                        name_verified = True
+            if not resolved_name and snap_style_format >= 2 and st.get("name_verified") is not False:
+                raw_name = str(st.get("name") or "").strip()
+                if raw_name:
+                    resolved_name = raw_name
+                    name_verified = bool(st.get("name_verified", True))
             is_3d = bool(st.get("is_3d", False) or models_set)
             s_key = (sid, models_set)
             if s_key not in seen_style_keys:
                 seen_style_keys.add(s_key)
                 styles.append({
                     "id": sid,
-                    "name": str(st.get("name") or models_set or "Style"),
+                    "name": resolved_name,
+                    "name_verified": name_verified,
                     "is_3d": is_3d,
                     "models_set": models_set,
                 })

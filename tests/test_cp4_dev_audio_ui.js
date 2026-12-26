@@ -3,27 +3,18 @@ import test from "node:test";
 import fs from "node:fs";
 import vm from "node:vm";
 import path from "node:path";
-import { DEFAULT_AUDIO_PREFS, normalizeAudioPrefs, shouldPlayAmbience, shouldPlayNotification, shouldPlaySfx } from "../unified/gui_static/js/audio.js";
-import { classifyEvidenceKind, summarizeBoardSnapshot } from "../unified/gui_static/js/developer.js";
+import { DEFAULT_AUDIO_PREFS, normalizeAudioPrefs, shouldPlayAmbience } from "../unified/gui_static/js/audio.js";
+import {
+  classifyEvidenceKind, parseTaskTitle, summarizeBoardSnapshot, taskArea, taskBucket,
+} from "../unified/gui_static/js/developer.js";
 
-test("audio defaults: mechanical SFX and notifications ON, Garage ambience OFF", () => {
+test("audio defaults: mute off, Garage ambience OFF, volume clamped", () => {
   assert.equal(DEFAULT_AUDIO_PREFS.muted, false);
-  assert.equal(DEFAULT_AUDIO_PREFS.sfx, true);
-  assert.equal(DEFAULT_AUDIO_PREFS.notifications, true);
   assert.equal(DEFAULT_AUDIO_PREFS.ambience, false);
+  assert.equal(DEFAULT_AUDIO_PREFS.ambience_volume, 0.2);
   assert.deepEqual(normalizeAudioPrefs(null), DEFAULT_AUDIO_PREFS);
-  assert.equal(normalizeAudioPrefs({ sfx_volume: 4 }).sfx_volume, 1);
+  assert.equal(normalizeAudioPrefs({ ambience_volume: 4 }).ambience_volume, 1);
   assert.equal(normalizeAudioPrefs({ ambience_volume: -1 }).ambience_volume, 0);
-});
-
-test("audio mute, independent toggles, and SFX cooldown gate playback cleanly", () => {
-  assert.equal(shouldPlaySfx({ muted: true, sfx: true, sfx_volume: 0.5 }, 1000, 0), false);
-  assert.equal(shouldPlaySfx({ muted: false, sfx: false, sfx_volume: 0.5 }, 1000, 0), false);
-  assert.equal(shouldPlaySfx({ muted: false, sfx: true, sfx_volume: 0 }, 1000, 0), false);
-  assert.equal(shouldPlaySfx({ muted: false, sfx: true, sfx_volume: 0.4 }, 1020, 1000), false);
-  assert.equal(shouldPlaySfx({ muted: false, sfx: true, sfx_volume: 0.4 }, 1100, 1000), true);
-  assert.equal(shouldPlayNotification({ muted: true, notifications: true, notification_volume: 0.5 }), false);
-  assert.equal(shouldPlayNotification({ muted: false, notifications: true, notification_volume: 0.5 }), true);
 });
 
 test("background music plays on every page and stops only when off, muted or hidden", () => {
@@ -54,6 +45,40 @@ test("development workspace summarizes milestones and separates preview vs gamep
   assert.equal(classifyEvidenceKind(snap.tasks[0].evidence), "preview");
   assert.equal(classifyEvidenceKind(snap.tasks[1].evidence), "gameplay");
   assert.equal(classifyEvidenceKind(""), "none");
+});
+
+test("development workspace groups tasks by human area, strips bracket tags, and hides rejected/superseded from Right now", () => {
+  assert.equal(taskArea({ id: "GAR-006", phase: "1.5 Garage and interface" }), "Garage & UI");
+  assert.equal(taskArea({ id: "SSR-021", phase: "1.8 Graphics overhaul" }), "Graphics & Effects");
+  assert.equal(taskArea({ id: "TEX-010", phase: "1.6 Texture overhaul" }), "Textures");
+  assert.equal(taskArea({ id: "CPU-012", phase: "1.7 Performance" }), "Performance");
+  assert.equal(taskArea({ id: "CAM-001", phase: "CAM Camera Studio" }), "Camera Studio");
+  assert.equal(taskArea({ id: "MAINT-005", phase: "1.4 Foundation" }), "App & Tools");
+
+  assert.deepEqual(parseTaskTitle("[REJECTED] Improve contact shadows"), { title: "Improve contact shadows", tag: "rejected" });
+  assert.deepEqual(parseTaskTitle("[SUPERSEDED] TAA V7"), { title: "TAA V7", tag: "superseded" });
+  assert.deepEqual(parseTaskTitle("[FAILED] SSR v3.2"), { title: "SSR v3.2", tag: "failed" });
+  assert.deepEqual(parseTaskTitle("Add favorites"), { title: "Add favorites", tag: "" });
+
+  assert.equal(taskBucket({ status: "In progress", title: "Work" }), "working");
+  assert.equal(taskBucket({ status: "Blocked", title: "Wait" }), "working");
+  assert.equal(taskBucket({ status: "Testing", title: "Check" }), "testing");
+  assert.equal(taskBucket({ status: "Planned", title: "Soon" }), "planned");
+  assert.equal(taskBucket({ status: "Paused", title: "Idea" }), "parked");
+  assert.equal(taskBucket({ status: "Paused", title: "[REJECTED] Dead idea" }), "archived");
+  assert.equal(taskBucket({ status: "Completed", title: "Shipped" }), "done");
+
+  const sum = summarizeBoardSnapshot({
+    tasks: [
+      { id: "GAR-006", title: "Styles", status: "Completed" },
+      { id: "SHD-003", title: "[REJECTED] Contact shadows", status: "Paused" },
+      { id: "DEV-013", title: "TAA V8", status: "Testing" },
+    ],
+  });
+  assert.equal(sum.counts.done, 1);
+  assert.equal(sum.counts.archived, 1);
+  assert.equal(sum.counts.testing, 1);
+  assert.equal(sum.areas.length, 3);
 });
 
 test("developer.js contains zero board mutation operations and wires roving tab keys", () => {
@@ -100,25 +125,6 @@ test("GAR-007: Garage customization notice and card tag markup exist", () => {
 // Evaluate page modules as one scope, imports and `export` stripped, so private functions can be called.
 const bundle = (files, tail) => '"use strict";\n' + files.map((file) => fs.readFileSync(path.join(import.meta.dirname, "..", "unified", "gui_static", "js", file + ".js"), "utf8")
   .replace(/^import\s[^;]*;\r?\n/gm, "").replace(/^(\s*)export\s+/gm, "$1")).join("\n") + tail;
-
-test("notifications chime even with no sound file installed", async () => {
-  let oscillators = 0;
-  const node = () => ({ connect() {}, start() {}, stop() {}, frequency: { setValueAtTime() {} },
-    gain: { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} } });
-  class AudioContext {
-    state = "running";
-    currentTime = 0;
-    destination = {};
-    createOscillator() { oscillators += 1; return node(); }
-    createGain() { return node(); }
-    createBufferSource() { return node(); }
-  }
-  const context = { window: { AudioContext }, fetch: async () => ({ status: 204 }), console };
-  vm.runInNewContext(bundle(["state", "api", "audio"], "\nglobalThis.chime = playNotificationChime;"), context);
-  context.chime("ok");
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(oscillators, 2);
-});
 
 test("the task list keeps its scroll position across a refresh", () => {
   let list = { scrollTop: 0 };

@@ -2,7 +2,7 @@
 """Read-only report of cache_upscaled/ PNGs that the current config.json would NOT read.
 
 Ownership is decided conservatively: when a file cannot be proven stale it is classified live.
-`--move-to DIR` relocates orphans (os.replace, relative paths preserved); nothing is ever deleted.
+`--move-to DIR` preserves relative paths and stops on a destination collision.
 """
 from __future__ import annotations
 
@@ -319,7 +319,11 @@ def move_orphans(report: dict[str, Any], dest: str) -> int:
         if not os.path.isfile(src):
             continue
         os.makedirs(os.path.dirname(target), exist_ok=True)
-        os.replace(src, target)
+        if os.name == "nt":
+            os.rename(src, target)
+        else:
+            os.link(src, target)
+            os.unlink(src)
         moved += 1
     return moved
 

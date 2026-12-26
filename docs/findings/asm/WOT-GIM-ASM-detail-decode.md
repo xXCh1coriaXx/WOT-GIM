@@ -145,7 +145,7 @@ Engine changes (preset 0 only, max Shadow Quality; stock-bytes check, `-safe` sk
 - **Manifest:** `OFF_ASM_RADIUS_LOAD`, `OFF_ASM_ONE_CONST`, `OFF_ASM_ATLAS_SIZE`, `OFF_ASM_SPLIT_TABLES`, `data_rva_delta` (.data), and `OFF_PATCH_E_ASM` now in the header.
 - **Tests:** `test_proxy --check-scenery-detail` maps the real `WorldOfTanks.exe` with `LOAD_LIBRARY_AS_IMAGE_RESOURCE` (copy-on-write, file untouched). It checks the stock bytes, refusal on one foreign value with nothing written, every patched value, and that a second apply changes nothing. WARP 5f checks that the scenery atlas, stock or 8192², is left alone. Proxy build + WARP OK; `quick_check.py` 746 tests OK.
 
-## Step 6: first game run (2026-12-16, FSR41-Replay-C1 copy, restored afterwards)
+## Step 6: first game run (2026-12-16, isolated test copy, restored afterwards)
 
 The lab copy has **no G.I.M mod files** (stock shaders) and the in-memory proxy patches A/B/C on (`BinaryPatch=1`, 600 m). No run was made with `SceneryDistanceDetail=0` in the same setup, so there is no baseline.
 
@@ -154,7 +154,7 @@ The lab copy has **no G.I.M mod files** (stock shaders) and the in-memory proxy 
   - In the frame, the tank mask (`dynamic_shadows.10#7`, R channel) covers only the area next to the own tank.
   - That shader reads only hi-Z, the tank atlas and cascade constants (`g_cameraPosLS.w` = 600²), nothing from ASM. The ASM draw (`asm.10#15`) writes B.
 - **Settled in step 6b (lab setup, not N4).** Original note: it was not known whether the tank shadow loss and flicker came from N4 or from the lab setup (stock shaders + 600 m in-memory patches, a combination the app never installs). Next: a baseline with the same setup and `SceneryDistanceDetail=0`, or a run in the user's normal setup. Neither has been run yet; both need the user's go.
-- The user doesn't want the FSR lab copy used: "I don't want no fsr".
+
 
 ## Step 6b: test in the user's own install (2026-12-16, restored afterwards)
 

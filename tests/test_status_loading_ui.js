@@ -92,6 +92,28 @@ test("The game is polled only while changes wait; an idle app starts no timer", 
   assert.equal(context.timers.cleared, 1);
 });
 
+test("Concurrent game checks share one request and recover after failure", async () => {
+  const { ui, context } = load();
+  let calls = 0;
+  let reject;
+  ui.setApi(() => {
+    calls++;
+    return new Promise((_, fail) => { reject = fail; });
+  });
+  const pending = Array.from({ length: 100 }, () => ui.pollGameRunning());
+  assert.equal(calls, 1);
+  reject(new Error("timeout"));
+  await Promise.all(pending);
+  context.document.visibilityState = "hidden";
+  await ui.pollGameRunning();
+  assert.equal(calls, 1);
+  context.document.visibilityState = "visible";
+  ui.setApi(async () => { calls++; return { running: true }; });
+  await ui.pollGameRunning();
+  assert.equal(calls, 2);
+  assert.equal(ui.state.gameRunning, true);
+});
+
 test("An answer from /api/game-running sets the state, once", async () => {
   const { ui } = load();
   let asked = 0;
@@ -114,6 +136,26 @@ test("The queue under the footer shows only while the log is open", () => {
   ui.renderActivityQueue();
   assert.equal(element("activityQueue").hidden, false);
   assert.match(element("activityQueue").innerHTML, /Tiger/);
+});
+
+test("Queue rows say a short status and keep the detail in the tooltip", () => {
+  const { ui, element } = load();
+  ui.state.drawerCollapsed = false;
+  ui.state.jobs = [{ id: 1, label: "Core", status: "done", percent: 100, detail: "Installed OK (12 files)" },
+    { id: 2, label: "Tiger", status: "running", percent: 71, detail: "Sharpening hull" }, { id: 3, label: "Maus", status: "queued", percent: 0 }];
+  ui.renderActivityQueue();
+  const html = element("activityQueue").innerHTML;
+  assert.deepEqual([...html.matchAll(/class="queue-status[^"]*"[^>]*>([^<]*)</g)].map((m) => m[1]), ["Done", "71%", "Queued"]);
+  assert.match(html, /title="[^"]*Installed OK \(12 files\)/);
+});
+
+test("Repeated notices become one with a count, and stay unread while any is", async () => {
+  const accounts = fs.readFileSync(path.join(guiJs, "accounts.js"), "utf8");
+  const body = accounts.match(/export (function groupNotices[\s\S]*?\r?\n\})/)[1];
+  const groupNotices = vm.runInNewContext(`(${body})`);
+  const notice = (title, read) => ({ title, message: "m", read });
+  const groups = groupNotices([notice("A", true), notice("A", false), notice("B", true), notice("A", true)]);
+  assert.equal(groups.map((g) => `${g.title}${g.count}${g.read}`).join(), "A2false,B1true,A1true");
 });
 
 test("Garage limits the initial grid and searches and sorts beyond the first batch", () => {
@@ -187,4 +229,23 @@ test("Garage controls reflect live inheritance and keep a staged update visible 
   delete tank.am_scale;
   ui.renderMyTanks();
   assert.match(cards(), /No tanks match/);
+});
+
+test("Build queue keeps a failed job's reason readable without a mouse", () => {
+  const { ui, element } = load();
+  ui.state.drawerCollapsed = false;
+  ui.state.jobRunning = true;
+  ui.state.jobs = [{ id: 1, label: "Tiger", status: "error", detail: "Disk <full>" }, { id: 2, label: "E50", status: "queued" }];
+  ui.renderActivityQueue();
+  assert.match(element("activityQueue").innerHTML, /class="visually-hidden">Disk &lt;full&gt;</);
+
+  // Progress updates the existing row in place.
+  ui.state.jobs = [{ id: 1, label: "Tiger", status: "running", percent: 5, detail: "Reading" }, { id: 2, label: "E50", status: "queued" }];
+  ui.renderActivityQueue();
+  const parts = { ".queue-fill": { style: {} }, ".queue-status": {}, ".visually-hidden": {} };
+  Object.assign(element("activityQueue"), { childElementCount: 2, children: [{ querySelector: (sel) => parts[sel] }, {}] });
+  Object.assign(ui.state.jobs[0], { percent: 40, detail: "Upscaling" });
+  ui.renderActivityQueue();
+  assert.equal(parts[".queue-status"].textContent, "40%");
+  assert.equal(parts[".visually-hidden"].textContent, "Upscaling");
 });

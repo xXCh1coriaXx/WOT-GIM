@@ -47,7 +47,7 @@ The **Film** page lays a film look over the picture: **35mm Film**, **Fury**, **
 
 **Reset film** turns off both the film and sharpening, keeping your blur, bars, colour and HUD settings. **Off** in the film list keeps independent sharpening. The filter releases its render targets when both effects are off.
 
-**Film filter active** means the graphics proxy acknowledged the grade. The film needs the graphics proxy (**Apply to game** with shadows on) and works in replays only: it is off in battles, and whenever the studio rests, for example while a rewind rebuilds the world. Replays opened with FSR 4.1 run the lab's own proxy and show no film yet.
+**Film filter active** means the graphics proxy acknowledged the grade. The film needs the graphics proxy (**Apply to game** with shadows on) and works in replays only: it is off in battles, and whenever the studio rests, for example while a rewind rebuilds the world.
 
 ## Audio
 

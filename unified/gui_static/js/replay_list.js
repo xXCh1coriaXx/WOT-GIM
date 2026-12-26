@@ -135,6 +135,18 @@ export function groupByDay(replays, now) {
   return groups;
 }
 
+// Latest replay timestamp (ms) per lower-cased vehicle_dir, for Garage "Recently played" filtering/sorting.
+export function latestPlayedByVehicle(replays) {
+  const latest = new Map();
+  for (const r of replays || []) {
+    const dir = String(r?.vehicle_dir || "").trim().toLowerCase();
+    if (!dir) continue;
+    const ms = replayDate(r)?.getTime() ?? 0;
+    if (ms > 0 && ms > (latest.get(dir) || 0)) latest.set(dir, ms);
+  }
+  return latest;
+}
+
 // The tanks that occur in the replays, with counts, by name. Only these make the tank list.
 export function replayTankOptions(replays, facts) {
   const counts = new Map();
@@ -166,33 +178,19 @@ export function replayRowLabel(replay, facts) {
     date ? `${dayLabel(date, new Date())} ${timeText(date)}` : ""].filter(Boolean).join(", ");
 }
 
-// The replay mode row: F10 frame capture, the FSR 4.1 test (only with the lab) and whether either loads the
-// player's mods. Pure, so the rules are testable. Both modes can be on together when the lab has its capture
-// build (fsr.capture); otherwise F10 wins, as only that proxy can load RenderDoc.
-export function replayModeView({ fsr, renderdoc, f10 = false, fsrOn = false, mods = true, jobRunning = false,
+// The replay mode row: F10 frame capture and whether it loads the player's mods. Pure, so the rules are testable.
+export function replayModeView({ renderdoc, f10 = false, mods = true, jobRunning = false,
   gameRunning = false } = {}) {
-  const fsrShown = Boolean(fsr?.installed);
-  const fsrUsable = fsrShown && Boolean(fsr.available);
-  const together = fsrUsable && Boolean(fsr.capture);
   const f10Usable = renderdoc !== false;
   const f10On = f10Usable && f10;
   const view = {
-    fsrHidden: !fsrShown, fsrDisabled: !fsrUsable, fsrOn: fsrUsable && fsrOn && (!f10On || together),
-    f10Disabled: !f10Usable, f10On, modsHidden: true, mods, note: "",
+    f10Disabled: !f10Usable, f10On, modsHidden: !f10On, mods, note: "",
   };
-  view.modsHidden = !(view.fsrOn || view.f10On);
   const withMods = mods ? "with your mods" : "without mods";
   const pressF10 = "Pause, click inside the game and press F10.";
   if (gameRunning) view.note = "Close World of Tanks first.";
-  else if (view.fsrOn && jobRunning) view.note = "Wait for the current task to finish.";
-  else if (view.fsrOn) {
-    view.note = `Select a battle and play it with FSR 4.1 ${withMods}, in the lab's own copy of the game. `
-      + (view.f10On ? pressF10 : "2.4.2 replays only.");
-  } else if (view.f10On) view.note = `Use Play replay to launch ${withMods}. ${pressF10}`;
-  else if (fsrShown && !fsrUsable) view.note = fsr.reason || "The FSR 4.1 lab didn't pass its checks.";
+  else if (view.f10On && jobRunning) view.note = "Wait for the current task to finish.";
+  else if (view.f10On) view.note = `Use Play replay to launch ${withMods}. ${pressF10}`;
   else if (!f10Usable) view.note = "Saving frames needs RenderDoc. Choose Download RenderDoc here, then turn on F10 again.";
-  else if (fsrShown && !together) {
-    view.note = `One at a time: FSR replays can't save F10 frames. ${fsr.capture_reason || ""}`.trim();
-  } else view.note = fsrShown ? "Test tools. Turn both on to save F10 frames in an FSR replay." : "";
   return view;
 }

@@ -9,6 +9,7 @@ import { tabDotStates } from "./settings_model.js";
 import { renderSettingsSectionDots, renderSetup, updateMaintenanceButtons } from "./settings.js";
 
 let lastReportedDirty = false;
+let dirtySyncSeq = 0;
 
   export function renderHeader() {
     if (!state.status) return;
@@ -29,10 +30,12 @@ let lastReportedDirty = false;
   function syncDirtyUiState(dirty) {
     const next = Boolean(dirty);
     if (next === lastReportedDirty) return;
-    lastReportedDirty = next;
+    const seq = ++dirtySyncSeq;
     apiFetch("/api/ui-state", {
       method: "POST",
       body: JSON.stringify({ dirty: next }),
+    }).then(() => {
+      if (seq === dirtySyncSeq) lastReportedDirty = next;
     }).catch(() => {});
   }
 
@@ -120,30 +123,37 @@ let lastReportedDirty = false;
     }
     el.hidden = false;
     const percent = (j) => Math.min(100, Math.max(0, Number(j.percent ?? 0)));
-    const runningText = (j, pct) => j.detail ? `${pct}% — ${j.detail}` : `${pct}%`;
+    const statusNames = { queued: "Queued", done: "Done", error: "Failed", cancelled: "Canceled" };
+    const statusText = (j) => j.status === "running" ? `${percent(j)}%` : (statusNames[j.status] || j.status);
+    const tooltip = (j) => [j.label, j.detail].filter(Boolean).join(" — ");
     // Percentages change much more often than queue membership.
     const signature = JSON.stringify(jobs.map((j) => [j.id, j.label, j.status, j.status === "running" ? null : [j.detail, j.percent]]));
     if (el.childElementCount === jobs.length && el._queue === signature) {
       jobs.forEach((j, i) => {
         if (j.status !== "running") return;
         const row = el.children[i];
+        if (!row) return;
         const pct = percent(j);
-        row.querySelector(".queue-fill").style.width = pct + "%";
-        const detail = row.querySelector(".queue-detail");
-        detail.title = detail.textContent = runningText(j, pct);
+        const fill = row.querySelector(".queue-fill");
+        if (fill) fill.style.width = pct + "%";
+        row.title = tooltip(j);
+        const status = row.querySelector(".queue-status");
+        if (status) status.textContent = statusText(j);
+        const hidden = row.querySelector(".visually-hidden");
+        if (hidden) hidden.textContent = j.detail || "";
       });
       return;
     }
     el._queue = signature;
     el.innerHTML = jobs.map((j) => {
       const pct = percent(j);
-      const detailText = j.status === "running" ? runningText(j, pct) : (j.detail || j.status);
       return `
-        <div class="queue-row">
+        <div class="queue-row" title="${escapeHtml(tooltip(j))}">
           <span class="queue-dot ${escapeHtml(j.status)}" aria-hidden="true"></span>
-          <span class="queue-name" title="${escapeHtml(j.label)}">${escapeHtml(j.label)}</span>
+          <span class="queue-name">${escapeHtml(j.label)}</span>
+          <span class="queue-status">${escapeHtml(statusText(j))}</span>
+          <span class="visually-hidden">${escapeHtml(j.detail || "")}</span>
           <div class="queue-bar"><div class="queue-fill ${escapeHtml(j.status)}" style="width: ${pct}%"></div></div>
-          <span class="queue-detail" title="${escapeHtml(detailText)}">${escapeHtml(detailText)}</span>
         </div>`;
     }).join("");
   }

@@ -11,7 +11,6 @@ Subcommands:
     stock           Restore stock game files and remove WOT G.I.M packages
     setup-run       Execute one setup_assistant action (tools, directml, models, renderdoc)
     migrate         Migrate storage folders and update config.json
-    fsr-replay      Launch an FSR 4.1.2 lab replay session
 
 Stdout emits strict UTF-8 JSON-lines (`progress`, `log`, `result`, `error`); inner prints are
 captured as `log` events. Send `{"cmd":"cancel"}\\n` on stdin or SIGINT to cancel.
@@ -59,7 +58,7 @@ class _LogStream:
     def __init__(self, emitter: _JsonLineEmitter, default_level: str = "info") -> None:
         self._emitter = emitter
         self._default_level = default_level
-        self._buf = ""
+        self._tails: dict[threading.Thread, str] = {}
         self._lock = threading.Lock()
 
     @staticmethod
@@ -74,26 +73,25 @@ class _LogStream:
     def write(self, data: str) -> int:
         if not data:
             return 0
-        lines: list[str] = []
+        writer = threading.current_thread()
         with self._lock:
-            self._buf += data
-            while "\n" in self._buf:
-                line, self._buf = self._buf.split("\n", 1)
-                stripped = line.rstrip("\r")
-                if stripped:
-                    lines.append(stripped)
-        for stripped in lines:
-            self._emitter.emit("log", line=stripped, level=self._infer_level(stripped, self._default_level))
+            lines = (self._tails.pop(writer, "") + data).split("\n")
+            tail = lines.pop()
+            if tail:
+                self._tails[writer] = tail
+        for line in lines:
+            stripped = line.rstrip("\r")
+            if stripped:
+                self._emitter.emit("log", line=stripped, level=self._infer_level(stripped, self._default_level))
         return len(data)
 
     def flush(self) -> None:
-        tail = ""
         with self._lock:
-            if self._buf.strip():
-                tail = self._buf.strip()
-            self._buf = ""
-        if tail:
-            self._emitter.emit("log", line=tail, level=self._infer_level(tail, self._default_level))
+            tails, self._tails = self._tails, {}
+        for fragment in tails.values():
+            tail = fragment.strip()
+            if tail:
+                self._emitter.emit("log", line=tail, level=self._infer_level(tail, self._default_level))
 
 
 def _make_progress_cb(
@@ -322,19 +320,12 @@ def _run_subjobs(
     exclusive_running = False
     state: dict[str, Any] = {"data_cache_refreshed": False, "errors": [], "codes": [], "cancelled": False}
 
-    def _run_one(entry: dict[str, Any]) -> None:
-        nonlocal active_count, exclusive_running
+    def _execute(entry: dict[str, Any]) -> None:
         pcb = _make_progress_cb(emitter, entry["target"], entry["label"], job_id=entry["id"])
         emitter.emit("subjob", id=entry["id"], target=entry["target"], label=entry["label"], status="running", detail="Running...")
         try:
             emitter.emit("log", line=f"[JOB] Starting: {entry['label']}", level="info")
             res = entry["fn"](pcb, cancel_event)
-            with cond:
-                if entry["target"]:
-                    statuses[entry["target"]] = "done"
-                if isinstance(res, dict) and res.get("data_cache_refreshed") is True:
-                    state["data_cache_refreshed"] = True
-            emitter.emit("subjob", id=entry["id"], target=entry["target"], label=entry["label"], status="done", percent=100, detail="Done")
         except BuildCancelled:
             with cond:
                 if entry["target"]:
@@ -349,6 +340,24 @@ def _run_subjobs(
                 state["errors"].append(str(err))
                 state["codes"].append(_error_code(err))
             emitter.emit("subjob", id=entry["id"], target=entry["target"], label=entry["label"], status="error", detail=str(err))
+        else:
+            emitter.emit("subjob", id=entry["id"], target=entry["target"], label=entry["label"], status="done", percent=100, detail="Done")
+            with cond:
+                if entry["target"]:
+                    statuses[entry["target"]] = "done"
+                if isinstance(res, dict) and res.get("data_cache_refreshed") is True:
+                    state["data_cache_refreshed"] = True
+
+    fatal: list[BaseException] = []
+
+    def _run_one(entry: dict[str, Any]) -> None:
+        nonlocal active_count, exclusive_running
+        try:
+            _execute(entry)
+        except BaseException as exc:
+            with cond:
+                fatal.append(exc)
+                cancel_event.set()
         finally:
             with cond:
                 active_count -= 1
@@ -360,8 +369,11 @@ def _run_subjobs(
         while True:
             to_launch: list[dict[str, Any]] = []
             with cond:
+                if fatal:
+                    raise fatal[0]
                 if cancel_event.is_set():
                     pending.clear()
+                before = len(pending)
                 idx = 0
                 while idx < len(pending):
                     cand = pending[idx]
@@ -391,6 +403,10 @@ def _run_subjobs(
                         break
                 done = not to_launch and not pending and active_count == 0
                 if not to_launch and not done:
+                    if active_count == 0:
+                        if len(pending) < before:
+                            continue
+                        raise ValueError(f"Unresolvable subjob dependencies: {[job['target'] for job in pending]}")
                     cond.wait(timeout=0.1)
                     continue
             for entry in to_launch:
@@ -584,7 +600,7 @@ def _run_apply_core(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_
 
         subjobs.append(("Blocked changes", None, _report_blocked, {"exclusive": True}))
 
-    with mutation_lock(cfg["game_dir"], out_dir):
+    with mutation_lock(cfg["game_dir"], out_dir, paths["cache_dir"], paths.get("attachment_cache_dir", "")):
         remove_stale_build_temp_files(out_dir)
         res = _run_subjobs(subjobs, emitter, cancel_event)
 
@@ -662,7 +678,8 @@ def _run_build(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_event
         subjobs.append(deploy_subjob(deployment, out_dir, packages, depends_on=sorted(built),
                                      force_refresh=(target == "all")))
 
-    with mutation_lock(cfg["game_dir"], out_dir):
+    caches = () if target in ("core", "replay_studio") else (paths["cache_dir"], paths.get("attachment_cache_dir", ""))
+    with mutation_lock(cfg["game_dir"], out_dir, *caches):
         remove_stale_build_temp_files(out_dir)
         res = _run_subjobs(subjobs, emitter, cancel_event)
 
@@ -724,6 +741,7 @@ def _run_setup(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_event
 
 
 def _run_migrate(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_event: threading.Event) -> int:
+    from textures.scripts.build_mod import BuildCancelled
     from textures.scripts.wot_discovery import CONFIG_IO_LOCK, normalize_paths, save_config
     from unified.unified_core import (
         ensure_unified_config,
@@ -738,6 +756,7 @@ def _run_migrate(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_eve
     with CONFIG_IO_LOCK:
         cfg = ensure_unified_config(args.config)
         old_paths = _runtime_paths(cfg)
+        original_settings = normalize_paths(cfg.get("paths"))
         norm_paths = normalize_paths(raw_paths)
         new_paths = _runtime_paths({**cfg, "paths": norm_paths})
 
@@ -748,43 +767,27 @@ def _run_migrate(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_eve
         for k in ("cache_dir", "out_dir")
     )
     pcb = _make_progress_cb(emitter, "storage:migrate", "migrate")
-    if not needs_move:
-        with mutation_lock(old_paths["out_dir"], new_paths["out_dir"]), CONFIG_IO_LOCK:
-            fresh = ensure_unified_config(args.config)
-            fresh["paths"] = norm_paths
-            save_config(fresh, args.config)
-        emitter.emit("result", ok=True, moved=False, paths=new_paths, message="Storage folders updated")
-        return 0
 
-    with mutation_lock(old_paths["out_dir"], new_paths["out_dir"]):
-        res = migrate_storage_folders(old_paths, new_paths, move_files=True, progress_cb=pcb, cancel_event=cancel_event)
+    def commit_paths() -> None:
         with CONFIG_IO_LOCK:
             fresh = ensure_unified_config(args.config)
+            if cancel_event.is_set():
+                raise BuildCancelled()
+            if normalize_paths(fresh.get("paths")) != original_settings:
+                raise RuntimeError("Storage settings changed during migration. Refresh settings and retry.")
             fresh["paths"] = norm_paths
             save_config(fresh, args.config)
+
+    with mutation_lock(old_paths["out_dir"], new_paths["out_dir"], old_paths["cache_dir"], new_paths["cache_dir"]):
+        if not needs_move:
+            commit_paths()
+            emitter.emit("result", ok=True, moved=False, paths=new_paths, message="Storage folders updated")
+            return 0
+        res = migrate_storage_folders(old_paths, new_paths, move_files=True, progress_cb=pcb, cancel_event=cancel_event)
+        commit_paths()
         cleanup = finalize_storage_migration_cleanup(res["copied_sources"])
     emitter.emit("result", ok=True, moved=True, paths=new_paths, message="Storage folders moved",
                  data={**res, "cleanup": cleanup})
-    return 0
-
-
-def _run_fsr_replay(args: argparse.Namespace, emitter: _JsonLineEmitter) -> int:
-    from unified.replay_lab.fsr_replay import CLIENT as FSR_CLIENT, check_replay, run as run_fsr, status as fsr_status
-    from unified.unified_core import ensure_unified_config, mutation_lock
-    from unified.inspector.capture_api import capture_folder
-
-    cfg = ensure_unified_config(args.config)
-    game_dir = cfg.get("game_dir", "")
-    st = fsr_status(game_dir)
-    if st["reason"]:
-        raise ValueError(st["reason"])
-    if args.capture and not st.get("capture"):
-        raise ValueError(st.get("capture_reason") or "F10 frames aren't available in FSR replays.")
-    meta = check_replay(args.replay_path)
-    frames = str(capture_folder(cfg)) if args.capture else ""
-    with mutation_lock(str(FSR_CLIENT), str(FSR_CLIENT)):
-        res = run_fsr(game_dir, args.replay_path, args.mods, frames)
-    emitter.emit("result", ok=True, message=f"FSR replay finished: {meta['filename']}", data=res)
     return 0
 
 
@@ -836,7 +839,7 @@ def _run_prune_cache(args: argparse.Namespace, emitter: _JsonLineEmitter) -> int
 
     cfg = ensure_unified_config(args.config)
     paths = _runtime_paths(cfg)
-    with mutation_lock(cfg["game_dir"], paths["out_dir"]):
+    with mutation_lock(cfg["game_dir"], paths["out_dir"], paths["cache_dir"]):
         res = cache_report.prune_unused_cache(cfg, paths["cache_dir"])
     emitter.emit("result", ok=True, message="Unused cache pruned", data=res)
     return 0
@@ -853,7 +856,7 @@ def _run_clear_tank_cache(args: argparse.Namespace, emitter: _JsonLineEmitter) -
     if key not in {tank_key_for(t) for t in cfg.get("tanks", []) if isinstance(t, dict)}:
         raise ValidationError(f"Unknown tank: {key}")
     paths = _runtime_paths(cfg)
-    with mutation_lock(cfg["game_dir"], paths["out_dir"]):
+    with mutation_lock(cfg["game_dir"], paths["out_dir"], paths["cache_dir"]):
         res = cache_report.clear_tank_cache(cfg, paths["cache_dir"], key)
     body = {
         "ok": True,
@@ -919,16 +922,6 @@ def _run_package_signatures(emitter: _JsonLineEmitter) -> int:
     return 0
 
 
-def _run_fsr_status(args: argparse.Namespace, emitter: _JsonLineEmitter) -> int:
-    from unified.replay_lab import fsr_replay
-
-    game_dir = args.game_dir or ""
-    if not game_dir and os.path.isfile(args.config):
-        game_dir = load_config(args.config).get("game_dir") or ""
-    emitter.emit("result", ok=True, message="ok", data=fsr_replay.status(game_dir))
-    return 0
-
-
 def _run_cache_check(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_event: threading.Event) -> int:
     from textures.scripts import cache_integrity
     from unified.unified_core import ensure_unified_config, mutation_lock
@@ -938,7 +931,7 @@ def _run_cache_check(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel
     dirs = [paths["cache_dir"], paths.get("attachment_cache_dir", "")]
     pcb = _make_progress_cb(emitter, "cache-check", "cache-check")
     # Hold the build lock: a running build's staging files must not count as leftovers.
-    with mutation_lock(cfg.get("game_dir", ""), paths["out_dir"]):
+    with mutation_lock(cfg.get("game_dir", ""), paths["out_dir"], *dirs):
         report = cache_integrity.scan(dirs, progress_cb=pcb, cancel_event=cancel_event)
         moved = (cache_integrity.quarantine(report, os.path.join(os.path.dirname(paths["cache_dir"]), "cache_quarantine"))
                  if args.quarantine else None)
@@ -1035,7 +1028,7 @@ def _run_delta_job(
             native=None,
         ))
 
-    with mutation_lock(game_dir, out_dir):
+    with mutation_lock(game_dir, out_dir, paths["cache_dir"]):
         remove_stale_build_temp_files(out_dir)
         res = _run_subjobs(subjobs, emitter, cancel_event)
 
@@ -1099,13 +1092,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_mig = sub.add_parser("migrate", help="Migrate storage folders")
     p_mig.add_argument("--paths-json", required=True)
 
-    p_fsr = sub.add_parser("fsr-replay", help="Run an FSR 4.1.2 lab replay")
-    p_fsr.add_argument("--replay-path", required=True)
-    p_fsr.add_argument("--mods", dest="mods", action="store_true", default=True)
-    p_fsr.add_argument("--no-mods", dest="mods", action="store_false")
-    p_fsr.add_argument("--capture", dest="capture", action="store_true", default=False)
-    p_fsr.add_argument("--no-capture", dest="capture", action="store_false")
-
     sub.add_parser("cache-report", help="Classify upscaled cache usage")
     sub.add_parser("storage-tanks", help="Inspect per-tank cache ownership")
     sub.add_parser("prune-cache", help="Prune unused upscaled cache files")
@@ -1122,9 +1108,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("engineering", help="Request a configured local extension")
     sub.add_parser("package-signatures", help="Expected package signatures (config JSON on stdin)")
-
-    p_fsr_st = sub.add_parser("fsr-status", help="Inspect FSR 4.1 replay lab status")
-    p_fsr_st.add_argument("--game-dir", default="")
     return parser
 
 
@@ -1166,16 +1149,11 @@ def main(argv: list[str] | None = None) -> int:
     sys.stderr = err_log  # type: ignore[assignment]
     try:
         cmd = args.command
-        if cmd in ("inspector-action", "inspector-picture", "fsr-status", "fsr-replay", "engineering") or (
+        if cmd in ("inspector-action", "inspector-picture", "engineering") or (
             cmd == "setup-run" and args.action == "renderdoc"
         ):
             if not app_paths.is_developer_mode(load_config(args.config)):
                 raise ValueError("Developer mode is off")
-        if cmd in ("fsr-status", "fsr-replay"):
-            workspace = _engineering({"op": "workspace"})
-            if not isinstance(workspace, str) or not Path(workspace).is_absolute():
-                raise ValueError("Engineering unavailable")
-            os.environ["WOT_GIM_WORKSPACE_ROOT"] = workspace
         if cmd == "engineering":
             emitter.emit("result", ok=True, message="ok", data=_engineering(json.load(sys.stdin)))
             rc = 0
@@ -1201,8 +1179,6 @@ def main(argv: list[str] | None = None) -> int:
             rc = _run_setup(args, emitter, cancel_event)
         elif cmd == "migrate":
             rc = _run_migrate(args, emitter, cancel_event)
-        elif cmd == "fsr-replay":
-            rc = _run_fsr_replay(args, emitter)
         elif cmd == "cache-report":
             rc = _run_cache_report(args, emitter)
         elif cmd == "storage-tanks":
@@ -1219,8 +1195,6 @@ def main(argv: list[str] | None = None) -> int:
             rc = _run_inspector_action(args, emitter)
         elif cmd == "package-signatures":
             rc = _run_package_signatures(emitter)
-        elif cmd == "fsr-status":
-            rc = _run_fsr_status(args, emitter)
         else:
             emitter.emit("error", message=f"Unknown command: {cmd}", code="validation_error", cancelled=False)
             rc = 1

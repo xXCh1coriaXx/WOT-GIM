@@ -111,7 +111,7 @@ test("changes ready: singular, plural, button and summary", () => {
   assert.deepEqual(ids(one), ["apply", "details"]);
   const three = run({ plan: { ...emptyPlan(), tanks_build: ["a"], tanks_sync: ["b"], core_build: true } });
   assert.equal(three.title, "3 changes ready");
-  assert.equal(three.text, "Builds Graphics pack and Tiger, copies E 50 into the game.");
+  assert.equal(three.text, "Builds Graphics pack and Tiger · Copies E 50 into the game.");
 });
 
 test("unsaved edits add Save for later and Discard", () => {
@@ -462,7 +462,7 @@ test("the working note asks to keep the game closed only for jobs that write to 
   const note = (...targets) => run({ status: okStatus(), jobRunning: true,
     jobs: targets.map((target) => ({ status: "running", target, label: "x" })) }).notes[0];
   for (const targets of [["apply"], ["stock"], ["auto_delta"], ["maus", "deploy"]]) assert.match(note(...targets), /Keep World of Tanks closed/);
-  for (const targets of [["verify"], ["cache-check"], ["fsr_replay"], ["storage:migrate"], ["setup:tools"], ["prepare_delta"], ["maus", "t34"]]) {
+  for (const targets of [["verify"], ["cache-check"], ["storage:migrate"], ["setup:tools"], ["prepare_delta"], ["maus", "t34"]]) {
     assert.equal(note(...targets), "You can keep using the app.", targets.join());
   }
 });
@@ -503,7 +503,7 @@ test("native apply wording distinguishes CPU optimizer, shadow patch, removals a
     diff: { hasChanges: true, items: ["Graphics options"], payload: { patch: { shadows: { exe_shadow_patch: true, cpu_opt: false } } } },
     shadows: { exe_shadow_patch: true, cpu_opt: false },
   });
-  assert.equal(shadowInstall.text, "Installs the shadow program patch. Saves your settings too.");
+  assert.equal(shadowInstall.text, "Installs Longer shadow distance. Saves your settings too.");
 
   const shadowRemove = run({
     status: { ...okStatus(), native_shadow: { ...nsBase, exe_state: "SHADOWS_ONLY", exe_matches: false } },
@@ -591,7 +591,7 @@ test("settings that touch nothing in the game: Save, not Apply to game", () => {
   const s = run({ diff: one });
   assert.equal(s.kind, "save-only");
   assert.equal(s.title, "1 setting changed");
-  assert.equal(s.text, "Nothing to change in the game.");
+  assert.equal(s.text, "Compute mode. Nothing to change in the game.");
   assert.deepEqual(ids(s), ["save", "discard"]);
   assert.equal(main(s).label, "Save");
   const two = { ...one, items: ["Compute mode", "NPU"] };
@@ -601,4 +601,123 @@ test("settings that touch nothing in the game: Save, not Apply to game", () => {
   assert.equal(run({ diff: one, gameRunning: true }).kind, "save-only");
   // A pending rebuild keeps the normal Apply flow.
   assert.equal(run({ diff: one, plan: { ...emptyPlan(), core_build: true } }).kind, "changes");
+});
+
+test("apply summary names exact pending graphics options, combined native+CPU changes, int values, and save-only graphics edits", () => {
+  const nsBase = { exe_state: "PATCHED", proxy_state: "current", cpu_opt_state: "absent",
+    exe_matches: true, proxy_matches: true, cpu_opt_matches: true };
+
+  // Saved pending VFS + native options name exact features without a draft diff
+  const savedPending = run({
+    status: {
+      ...okStatus(),
+      native_shadow: { ...nsBase, proxy_matches: false },
+      shadow_features: {
+        water_effects: { state: "pending", detail: "Apply to game to use this" },
+        screen_space_reflections: { state: "pending", detail: "Apply to game to use this" },
+        own_tank_sss: { state: "pending", detail: "Apply to game to use this" },
+      },
+    },
+    plan: { ...emptyPlan(), core_build: true, tanks_build: ["a"], native_apply: true },
+    shadows: { water_effects: true, screen_space_reflections: true, own_tank_sss: true },
+  });
+  assert.equal(
+    savedPending.text,
+    "Builds Graphics pack (Water trails for every tank) and Tiger · Updates Better reflections and Crisp own-tank shadows."
+  );
+
+  // Combined native_shadow + cpu_opt change stays specific instead of generic fallback
+  const bothNative = run({
+    status: { ...okStatus(), native_shadow: { ...nsBase, proxy_matches: false, cpu_opt_matches: false } },
+    plan: { ...emptyPlan(), native_apply: true },
+    diff: { hasChanges: true, items: ["Graphics options"], payload: { patch: { shadows: { fast_taa: true, cpu_opt: true } } } },
+    shadows: { fast_taa: true, cpu_opt: true },
+  });
+  assert.equal(bothNative.text, "Updates TAA V8 and installs the CPU optimizer. Saves your settings too.");
+
+  // Int option edit includes its target value
+  const intEdit = run({
+    status: { ...okStatus(), native_shadow: { ...nsBase, proxy_matches: false } },
+    plan: { ...emptyPlan(), native_apply: true },
+    diff: { hasChanges: true, items: ["Graphics options"], payload: { patch: { shadows: { atlas_scale: 4 } } } },
+    shadows: { universal_atlas: true, atlas_scale: 4 },
+  });
+  assert.equal(intEdit.text, "Updates Shadow detail 4×. Saves your settings too.");
+
+  // Turning off one native option while shadow patch stays installed reads as "turns off"
+  const subsetOff = run({
+    status: { ...okStatus(), native_shadow: { ...nsBase, proxy_matches: false } },
+    plan: { ...emptyPlan(), native_apply: true },
+    diff: { hasChanges: true, items: ["Graphics options"], payload: { patch: { shadows: { foliage_cull: false } } } },
+    shadows: { universal_atlas: true, foliage_cull: false },
+  });
+  assert.equal(subsetOff.text, "Turns off Faster bushes. Saves your settings too.");
+
+  // Reverting a saved-pending option in draft omits it from the summary
+  const reverted = run({
+    status: {
+      ...okStatus(),
+      native_shadow: { ...nsBase, proxy_matches: false },
+      shadow_features: {
+        fast_taa: { state: "pending", detail: "Apply to game to use this" },
+        own_tank_sss: { state: "pending", detail: "Apply to game to use this" },
+      },
+    },
+    plan: { ...emptyPlan(), native_apply: true },
+    diff: { hasChanges: true, items: ["Graphics options"], payload: { patch: { shadows: { fast_taa: false } } } },
+    shadows: { universal_atlas: true, fast_taa: false, own_tank_sss: true },
+  });
+  assert.equal(reverted.text, "Updates Crisp own-tank shadows. Saves your settings too.");
+
+  // Save-only diagnostic_logs edit expands "Graphics options"
+  const diagSaveOnly = run({
+    diff: { hasChanges: true, items: ["Graphics options"], payload: { patch: { shadows: { diagnostic_logs: false } } } },
+    shadows: { diagnostic_logs: false },
+  });
+  assert.equal(diagSaveOnly.kind, "save-only");
+  assert.equal(diagSaveOnly.text, "Diagnostic logs. Nothing to change in the game.");
+
+  // Unknown/missing-exe pending details are ignored (not misclassified as enabling or reverting)
+  const unverifiedPending = run({
+    status: {
+      ...okStatus(),
+      shadow_features: {
+        fast_taa: { state: "pending", detail: "WorldOfTanks.exe wasn't found" },
+        own_tank_sss: { state: "pending", detail: "Couldn't check the game" },
+      },
+    },
+    plan: { ...emptyPlan(), native_apply: true },
+    shadows: null,
+  });
+  assert.equal(unverifiedPending.text, "Applies game program changes.");
+
+  const draftOverUnverified = run({
+    status: {
+      ...okStatus(),
+      native_shadow: { ...nsBase, proxy_matches: false },
+      shadow_features: {
+        fast_taa: { state: "pending", detail: "Couldn't check the game" },
+      },
+    },
+    plan: { ...emptyPlan(), native_apply: true },
+    diff: { hasChanges: true, items: ["Graphics options"], payload: { patch: { shadows: { fast_taa: false } } } },
+    shadows: { universal_atlas: true, fast_taa: false },
+  });
+  assert.equal(draftOverUnverified.text, "Turns off TAA V8. Saves your settings too.");
+
+  // 3+ native options plus CPU optimizer keeps "CPU optimizer" visible in unit label
+  const manyPlusCpu = applyUnits(
+    { ...emptyPlan(), native_apply: true },
+    names,
+    {
+      status: { ...okStatus(), native_shadow: { ...nsBase, proxy_matches: false, cpu_opt_matches: false } },
+      diff: {
+        hasChanges: true,
+        items: ["Graphics options"],
+        payload: { patch: { shadows: { fast_taa: true, own_tank_sss: true, foliage_cull: true, cpu_opt: true } } },
+      },
+      shadows: { universal_atlas: true, fast_taa: true, own_tank_sss: true, foliage_cull: true, cpu_opt: true },
+    },
+  );
+  assert.equal(manyPlusCpu[0].label, "Crisp own-tank shadows, TAA V8, CPU optimizer and 1 more");
 });

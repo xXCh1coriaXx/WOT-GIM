@@ -25,10 +25,11 @@ const source = bundle(files) + `
     setLoadSetup: (fn) => { loadSetup = fn; }, setTrigger: (fn) => { triggerAction = fn; },
     showSettingsSection, syncSettingsFormToDraft, renderSettingsAndGit, renderSettingsSectionDots, renderTabDots, renderSetup,
     nextSettingsSection, setupSummary, setupAllLabel, tabDotStates, settingsSectionDots, effectiveComputeMode, computeModeSummary,
-    shortCardName, videoMemoryInfo, storageRows, storageFree, runSetupSteps, resolveDoneWaiters, trackFirstStart,
+    shortCardName, videoMemoryInfo, hardwareRecommendation, storageRows, storageFree, runSetupSteps, resolveDoneWaiters, trackFirstStart,
     cleanStaleVersions, pruneUnusedCache, moveStorage, loadStorage, bindSettings, setRadio, radioValue, SETTINGS_SECTIONS,
-    scanTankCache, clearTankCache, exportDiagnostics, tankCacheRows,
+    scanTankCache, clearTankCache, exportDiagnostics, tankCacheRows, soldVehicleCacheSummary,
     applyPreset, presetValue, renderTierBadges, renderShadowFeatureChips, GAME_PROGRAM_OPTIONS,
+    FEATURE_COSTS, formatFeatureCost,
     renderAttachmentPackage: realRenderAttachmentPackage,
   };
 `;
@@ -376,6 +377,33 @@ test("per-tank upscales: biggest first, shown names, shared files kept", () => {
   ]);
 });
 
+test("soldVehicleCacheSummary detects not-in-garage exclusive caches and respects unknown/stale states", () => {
+  const { ui } = load();
+  const rows = [
+    { key: "owned", name: "Owned", files: 4, bytes: 400, shared: 1 },
+    { key: "sold", name: "Sold", files: 3, bytes: 300, shared: 0 },
+    { key: "sold_empty", name: "Empty", files: 0, bytes: 0, shared: 0 },
+  ];
+  const cfgTanks = [
+    { key: "owned", vehicle_dir: "G01_Owned" },
+    { key: "sold", vehicle_dir: "G02_Sold" },
+    { key: "sold_empty", vehicle_dir: "G03_Empty" },
+  ];
+  assert.equal(ui.soldVehicleCacheSummary(rows, cfgTanks, null).status, "unknown");
+  assert.equal(ui.soldVehicleCacheSummary(rows, cfgTanks, { ownership_state: "unknown" }).status, "unknown");
+  const ready = JSON.parse(JSON.stringify(ui.soldVehicleCacheSummary(rows, cfgTanks, {
+    ownership_state: "known",
+    snapshot_stale: true,
+    active_owned_dirs: ["g01_owned"],
+  })));
+  assert.equal(ready.status, "ready");
+  assert.equal(ready.stale, true);
+  assert.deepEqual(ready.soldKeys, ["sold", "sold_empty"]);
+  assert.deepEqual(ready.recoverable.map((r) => r.key), ["sold"]);
+  assert.equal(ready.totalBytes, 300);
+  assert.equal(ready.totalFiles, 3);
+});
+
 test("deleting one tank's upscales asks first, names the tank and size, and does nothing when declined", async () => {
   const { ui, page, context } = load();
   const calls = [];
@@ -409,6 +437,57 @@ test("deleting one tank's upscales asks first, names the tank and size, and does
   calls.length = 0;
   await ui.clearTankCache(button);
   assert.equal(calls.length, 0, "nothing is deleted while a job runs");
+});
+
+test("FEATURE_COSTS reports sourced measurements with scope and keeps unmeasured options explicit", () => {
+  const { ui } = load();
+  const ssr = ui.formatFeatureCost("screen_space_reflections");
+  assert.equal(ssr.measured, true);
+  assert.ok(ssr.parts.some((p) => p.includes("22%")));
+  assert.match(ssr.scope, /RX 9070 XT/);
+  const taa = ui.formatFeatureCost("fast_taa");
+  assert.equal(taa.measured, true);
+  assert.ok(taa.parts.some((p) => p.includes("70 MB")));
+  assert.ok(taa.parts.some((p) => p.includes("11.5%")));
+  const unmeasured = ui.formatFeatureCost("water_effects");
+  assert.equal(unmeasured.measured, false);
+  assert.deepEqual([...unmeasured.parts], ["Cost not measured"]);
+  assert.equal(ui.FEATURE_COSTS.water_effects, undefined);
+});
+
+test("hardwareRecommendation produces draft-only suggestions from VRAM, DirectML, and hybrid CPU", () => {
+  const GIB = 1024 ** 3;
+  const { ui } = load();
+  assert.equal(ui.hardwareRecommendation(null, null, {}).ready, false);
+
+  const high = JSON.parse(JSON.stringify(ui.hardwareRecommendation(
+    { gpus: [{ name: "AMD Radeon RX 9070 XT", vram_bytes: 16 * GIB }], streaming_profile: "enthusiast" },
+    { compute: { directml: { ready: true }, hybrid: true, e_cores: [12, 13, 14, 15] } },
+    { profile: "midrange", upscale_mode: "fast", e_cores_only: false, defaults: { tank_am_scale: 2, tank_anm_scale: 1, camo_scale: 2, attachment_scale: 2 } },
+  )));
+  assert.equal(high.ready, true);
+  assert.equal(high.patch.profile, "enthusiast");
+  assert.equal(high.patch.upscale_mode, "ai");
+  assert.equal(high.patch.e_cores_only, true);
+  assert.deepEqual(high.patch.defaults, { tank_am_scale: 4, tank_anm_scale: 2, camo_scale: 4 });
+  assert.equal(high.patch.shadows, undefined);
+
+  const low = JSON.parse(JSON.stringify(ui.hardwareRecommendation(
+    { gpus: [{ name: "GTX 1060", vram_bytes: 6 * GIB }], streaming_profile: "stock" },
+    { compute: { directml: { ready: false }, hybrid: false, total_cores: 6 } },
+    { profile: "enthusiast", upscale_mode: "ai", defaults: { tank_am_scale: 4, tank_anm_scale: 2, camo_scale: 4, attachment_scale: 2 } },
+  )));
+  assert.equal(low.patch.profile, "stock");
+  assert.equal(low.patch.upscale_mode, "fast");
+  assert.deepEqual(low.patch.defaults, { tank_am_scale: 2, tank_anm_scale: 1, camo_scale: 2 });
+
+  const noDml = ui.hardwareRecommendation(
+    { gpus: [{ name: "RTX 3080", vram_bytes: 10 * GIB }], streaming_profile: "midrange" },
+    null,
+    { profile: "midrange", upscale_mode: "ai", defaults: { tank_am_scale: 4, tank_anm_scale: 2, camo_scale: 2, attachment_scale: 2 } },
+  );
+  assert.equal(noDml.changesCount, 0);
+  assert.equal(noDml.patch.upscale_mode, undefined);
 });
 
 test("export diagnostics saves one zip and says where, and what was missing", async () => {
@@ -576,7 +655,7 @@ test("a cancelled step stops with a plain message", async () => {
   const { ui, started } = setupRun({ steps: [{ action: "tools" }, { action: "models" }], outcomeFor: () => ({ ok: false, cancelled: true }) });
   assert.equal(await ui.runSetupSteps(), "failed");
   assert.deepEqual(started, ["tools"]);
-  assert.equal(ui.state.setupNote, "Setup was cancelled.");
+  assert.equal(ui.state.setupNote, "Setup was canceled.");
 });
 
 test("a step that still shows as needed after it finished stops the loop instead of repeating", async () => {

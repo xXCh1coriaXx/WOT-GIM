@@ -2,12 +2,12 @@ import { $, escapeHtml, formatBytes, PAGE_SIZE, state, toast } from "./state.js"
 import { apiFetch } from "./api.js";
 import { defaultScales, loadCamoCatalog, syncCamoDraftFromSelection, tankEffectiveScales } from "./core.js";
 import {
-  attachmentLabel, camoLabels, CLASS_LABELS, CLASS_ORDER, compareTanks, describeCatalogEntry, filterCatalog,
-  nationLabel, normalizeSearch, romanTier, tankInfo,
+  attachmentLabel, camoLabels, CLASS_LABELS, CLASS_ORDER, compareTanks, describeCatalogEntry,
+  equippedStyleSummary, filterCatalog, nationLabel, normalizeSearch, romanTier, tankInfo,
 } from "./tanks.js";
 import { canQueueTarget, targetBadgeState, updateApplyArea } from "./draft.js";
 import { pushHistoryState } from "./shell.js";
-import { gameArtUrl, renderMyTanks, tankStatusInfo } from "./dashboard.js";
+import { gameArtUrl, isFavoriteVehicle, renderMyTanks, tankStatusInfo } from "./dashboard.js";
 import { openTextureComparison } from "../comparison.js";
 
   export function getVehicleState(key) {
@@ -108,7 +108,7 @@ import { openTextureComparison } from "../comparison.js";
 
   const QUALITY_NAMES = { 2: "Sharp (2×)", 4: "Sharpest (4×)" };
 
-  // "Before and after" for the first hull colour texture, through the same comparison window as the texture list.
+  // "Before and after" for the first hull color texture, through the same comparison window as the texture list.
   function renderVehicleCompare(vehState) {
     const button = $("btnVehCompare");
     const list = vehState.textures;
@@ -126,7 +126,7 @@ import { openTextureComparison } from "../comparison.js";
     } else if (thumb.src) {
       thumb.removeAttribute("src");
     }
-    $("vehCompareHint").textContent = tex ? "Compares the colour texture of the hull with the original."
+    $("vehCompareHint").textContent = tex ? "Compares the color texture of the hull with the original."
       : vehState.loading ? "Reading the textures…" : "No texture to compare yet.";
   }
 
@@ -156,6 +156,17 @@ import { openTextureComparison } from "../comparison.js";
     (same || box.querySelector("input"))?.focus({ preventScroll: true });
   }
 
+  // Status events redraw this page many times during a build. Unchanged markup stays, or a picture that takes a moment
+  // to load would start again each time and never show.
+  function setHtml(el, html) {
+    if (el._html === html && el.childElementCount) {
+      for (const box of el.querySelectorAll('input[type="checkbox"]')) box.checked = box.defaultChecked;
+      return;
+    }
+    el._html = html;
+    el.innerHTML = html;
+  }
+
   export function renderVehicleHeader(tank) {
     if (tank) keepListFocus(() => drawVehicleHeader(tank));
   }
@@ -163,7 +174,7 @@ import { openTextureComparison } from "../comparison.js";
   function drawVehicleHeader(tank) {
     const { st, exists, needsRebuild, checking, pillClass, pillText } = tankStatusInfo(tank);
     const info = tankInfo(tank, state.vehicleFacts);
-    $("vehHeaderIcon").innerHTML = `<img class="vehicle-preview-image" src="/api/vehicle-icon?size=big&vehicle=${encodeURIComponent(tank.vehicle_dir)}" alt="" />`;
+    setHtml($("vehHeaderIcon"), `<img class="vehicle-preview-image" src="/api/vehicle-icon?size=big&vehicle=${encodeURIComponent(tank.vehicle_dir)}" alt="" />`);
     $("vehHeaderTitle").closest(".tank-head").style.setProperty("--flag", `url('${gameArtUrl("flag", tank.nation || "")}')`);
     $("vehHeaderTitle").textContent = info.name;
     $("vehHeaderTitle").title = tank.vehicle_dir || "";
@@ -197,28 +208,55 @@ import { openTextureComparison } from "../comparison.js";
     anmSel.value = anmOverride == null ? "" : String(anmOverride);
 
     $("vehOptEnabled").checked = tank.enabled !== false;
+    const favBtn = $("vehFavoriteBtn");
+    if (favBtn) {
+      const fav = isFavoriteVehicle(tank.vehicle_dir);
+      favBtn.setAttribute("aria-pressed", String(fav));
+      favBtn.setAttribute("aria-label", fav ? `Remove ${info.name} from favorites` : `Add ${info.name} to favorites`);
+      const labelEl = favBtn.querySelector("span");
+      if (labelEl) labelEl.textContent = fav ? "Favorited" : "Favorite";
+    }
     $("vehOptChassis").checked = Boolean(tank.include_chassis);
     $("vehOptBadges").checked = Boolean(tank.mark_badges);
     renderVehicleCompare(vehState);
 
     const garageVeh = state.garage?.available ? state.garage.vehicles?.[tank.vehicle_dir] : null;
+    const styleInfo = equippedStyleSummary(garageVeh);
+    const stylesEl = $("vehHeaderStyles");
+    if (stylesEl) {
+      if (styleInfo.styles.length) {
+        const label = styleInfo.styles.length === 1 ? "Style: " : "Styles: ";
+        const items = styleInfo.styles.map((s) =>
+          `<span class="tank-style-item">${escapeHtml(s.name)}${s.is3d ? ' <span class="pill pill-accent">3D</span>' : ""}</span>`
+        ).join(", ");
+        setHtml(stylesEl, `<span class="muted">${label}</span>${items}`);
+        stylesEl.hidden = false;
+      } else if (styleInfo.unverifiedCount > 0) {
+        setHtml(stylesEl, `<span class="muted">${styleInfo.unverifiedCount === 1 ? "Equipped style name unavailable for this game version." : "Equipped style names unavailable for this game version."}</span>`);
+        stylesEl.hidden = false;
+      } else {
+        setHtml(stylesEl, "");
+        stylesEl.hidden = true;
+      }
+    }
     const skinDirs = equippedStyleDirs(garageVeh, vehState.skinDirs);
-    const styleNames = new Map((garageVeh?.styles || []).filter((style) => style.is_3d)
+    const styleNames = new Map((garageVeh?.styles || [])
+      .filter((style) => style.is_3d && style.name && style.name_verified !== false)
       .map((style) => [style.models_set, style.name]));
     const skinsRow = $("vehSkinsRow");
     const skinsToggles = $("vehSkinsToggles");
     if (skinDirs.length > 0) {
       const enabledSkins = new Set(tank.include_skins_chassis || []);
-      skinsToggles.innerHTML = skinDirs.map((skin) => `
+      setHtml(skinsToggles, skinDirs.map((skin) => `
         <label class="toggle-row">
           <input type="checkbox" data-veh-skin-chassis="${escapeHtml(skin)}" ${enabledSkins.has(skin) ? "checked" : ""} />
           <span>${escapeHtml(styleNames.get(skin) || skin)}</span>
           <span class="pill pill-accent">Equipped</span>
         </label>
-      `).join("");
+      `).join(""));
       skinsRow.hidden = false;
     } else {
-      skinsToggles.innerHTML = "";
+      setHtml(skinsToggles, "");
       skinsRow.hidden = true;
     }
 
@@ -229,18 +267,18 @@ import { openTextureComparison } from "../comparison.js";
       const vehCamos = garageVeh?.camos || [];
       garageCamosRow.hidden = false;
       if (!state.garage?.available) {
-        garageCamosList.innerHTML = '<p class="muted">Open the game\'s Garage once and its camouflages show up here.</p>';
+        setHtml(garageCamosList, '<p class="muted">Open the game\'s Garage once and its camouflages show up here.</p>');
       } else if (!vehCamos.length) {
-        garageCamosList.innerHTML = '<p class="muted">This tank has no camouflage equipped in your garage.</p>';
+        setHtml(garageCamosList, '<p class="muted">This tank has no camouflage equipped in your garage.</p>');
       } else if (state.camoCatalogError) {
-        garageCamosList.innerHTML = `<p class="muted">Could not load camouflage patterns: ${escapeHtml(state.camoCatalogError)}</p>`;
+        setHtml(garageCamosList, `<p class="muted">Could not load camouflage patterns: ${escapeHtml(state.camoCatalogError)}</p>`);
       } else if (!state.camoCatalogLoaded) {
-        garageCamosList.innerHTML = '<p class="muted">Loading camouflages…</p>';
+        setHtml(garageCamosList, '<p class="muted">Loading camouflages…</p>');
         loadCamoCatalog();
       } else {
         const textures = vehCamos.map((c) => state.camoCatalog.find((tex) => tex.entry === c.entry)).filter(Boolean);
         const labels = camoLabels(vehCamos.map((c) => ({ name: c.name || state.camoCatalog.find((tex) => tex.entry === c.entry)?.name, entry: c.entry })));
-        garageCamosList.innerHTML = vehCamos.map((c, i) => {
+        setHtml(garageCamosList, vehCamos.map((c, i) => {
           const tex = textures.find((item) => item.entry === c.entry);
           const selected = state.camoSelection.has(c.entry);
           if (!tex) return `<p class="muted">${escapeHtml(labels[i].text)}: not in this game version</p>`;
@@ -252,7 +290,7 @@ import { openTextureComparison } from "../comparison.js";
             <div class="catalog-stats"><span class="pill">${escapeHtml(textureTargetLabel(tex, state.camoScale, reason))}</span>${tex.built ? '<span class="pill pill-green">Built</span>' : tex.cache_file ? '<span class="pill">Sharpened before</span>' : ''}</div>
             <label class="toggle-row"><input type="checkbox" data-vehicle-camo="${escapeHtml(tex.entry)}" data-blocked="${Boolean(reason)}" ${selected ? 'checked' : ''} ${reason && !selected ? 'disabled' : ''}> ${escapeHtml(reason || 'Make sharper')}</label>
           </article>`;
-        }).join("");
+        }).join(""));
         garageCamosList.onclick = (event) => {
           const button = event.target.closest("[data-vehicle-camo-preview]");
           if (button) openTextureComparison(textures, Number(button.dataset.vehicleCamoPreview));
@@ -337,14 +375,14 @@ import { openTextureComparison } from "../comparison.js";
       return;
     }
     if (!attachments.length) {
-      list.innerHTML = '<p class="muted">Open the game\'s Garage once to see the attachments your tanks have equipped.</p>';
+      setHtml(list, '<p class="muted">Open the game\'s Garage once to see the attachments your tanks have equipped.</p>');
       return;
     }
     const selected = selectedAttachments();
     const status = state.status?.attachments;
     const savedIds = new Set(state.savedConfig?.attachment_ids || []);
     const previews = [];
-    list.innerHTML = attachments.map((item) => {
+    setHtml(list, attachments.map((item) => {
       const label = attachmentLabel(item.id, item.name, garageAttachmentNames());
       const assets = item.textures || [];
       const previewButtons = assets.map((asset) => {
@@ -369,7 +407,7 @@ import { openTextureComparison } from "../comparison.js";
           ${assets.length ? `Make sharper (${attachmentScale()}×)` : escapeHtml(item.blocked_reason || "No supported textures")}
         </label>
       </article>`;
-    }).join("");
+    }).join(""));
     list.onclick = (event) => {
       const button = event.target.closest("[data-attachment-preview]");
       if (button) openTextureComparison(previews, Number(button.dataset.attachmentPreview));
@@ -549,8 +587,8 @@ import { openTextureComparison } from "../comparison.js";
     const vehState = getVehicleState(key);
     renderVehicleHeader(tank);
     if (!force && vehState.loading && activeTexLoad?.key === key) {
-      // Another tank took the request number meanwhile; take it back so the reply is not thrown away.
-      vehicleTexRequest = activeTexLoad.request;
+      // Keep the sequence number strictly monotonic while adopting the in-flight request.
+      activeTexLoad.request = ++vehicleTexRequest;
       renderActiveVehicleTextures();
       return activeTexLoad.promise;
     }
@@ -561,7 +599,8 @@ import { openTextureComparison } from "../comparison.js";
     }
     vehState.loading = true;
     renderActiveVehicleTextures();
-    const promise = (async () => {
+    const load = { key, request, promise: null };
+    load.promise = (async () => {
       try {
         const { amScale, anmScale } = tankEffectiveScales(tank);
         const qs = new URLSearchParams({
@@ -573,24 +612,24 @@ import { openTextureComparison } from "../comparison.js";
           anm_scale: String(anmScale),
         });
         const data = await apiFetch(`/api/tank-textures?${qs}`);
-        if (request !== vehicleTexRequest) return;
+        if (load.request !== vehicleTexRequest) return;
         vehState.textures = data.textures || [];
         vehState.skinDirs = data.skin_dirs || [];
         vehState.includeSkinsChassis = data.include_skins_chassis || [];
         vehState.loaded = true;
         vehState.error = "";
       } catch (err) {
-        if (request !== vehicleTexRequest) return;
+        if (load.request !== vehicleTexRequest) return;
         vehState.error = err.message;
         $("vehTexSummary").textContent = `Could not read the textures: ${err.message}`;
       } finally {
-        if (request === vehicleTexRequest || state.activeVehicle !== key) vehState.loading = false;
-        if (activeTexLoad?.request === request) activeTexLoad = null;
-        if (request === vehicleTexRequest) renderActiveVehicleTextures();
+        if (load.request === vehicleTexRequest || state.activeVehicle !== key) vehState.loading = false;
+        if (activeTexLoad === load) activeTexLoad = null;
+        if (load.request === vehicleTexRequest) renderActiveVehicleTextures();
       }
     })();
-    activeTexLoad = { key, request, promise };
-    return promise;
+    activeTexLoad = load;
+    return load.promise;
   }
 
   let catalogRequest = 0;
@@ -605,7 +644,7 @@ import { openTextureComparison } from "../comparison.js";
       if (request !== catalogRequest) return;
       state.catalog = data.vehicles || data.catalog || (Array.isArray(data) ? data : []);
       state.catalogLoaded = true;
-      state.catalogShown = PAGE_SIZE;
+      state.catalogPage = 1;
       renderCatalogPage();
     } catch (err) {
       if (request === catalogRequest) $("catalogSummary").textContent = `Could not load the tank list: ${err.message}`;
@@ -642,6 +681,12 @@ import { openTextureComparison } from "../comparison.js";
     const n = state.catalogPicked.size;
     $("catalogPickBar").hidden = !n;
     $("btnCatalogAddPicked").textContent = `Add ${n} ${n === 1 ? "tank" : "tanks"}`;
+    const selectAllBtn = $("btnCatalogSelectAll");
+    const boxes = [...($("catalogGrid")?.querySelectorAll?.(".tank-pick") || [])];
+    if (selectAllBtn && boxes.length >= 2) {
+      const allPicked = boxes.every((box) => box.checked);
+      selectAllBtn.textContent = allPicked ? `Deselect shown (${boxes.length})` : `Select all shown (${boxes.length})`;
+    }
   }
 
   export function pickTank(data, picked) {
@@ -681,7 +726,7 @@ import { openTextureComparison } from "../comparison.js";
 
     const nations = [...new Set(all.map((d) => d.entry.nation).filter(Boolean))]
       .sort((a, b) => nationLabel(a).localeCompare(nationLabel(b)));
-    const tiers = [...new Set(all.map((d) => d.info.tier).filter((t) => t > 0))].sort((a, b) => b - a);
+    const tiers = [...new Set(all.map((d) => d.info.tier).filter((t) => t > 0))].sort((a, b) => a - b);
     const classes = CLASS_ORDER.filter((c) => all.some((d) => d.info.cls === c));
     renderFilterGroup($("catalogNations"), "nations", nations.map((n) => ({
       value: n, label: nationLabel(n), title: nationLabel(n), art: gameArtUrl("nation", n) })), filters.nations);
@@ -707,20 +752,35 @@ import { openTextureComparison } from "../comparison.js";
       query, nations: filters.nations, tiers: filters.tiers, classes: filters.classes,
       garageDirs, onlyGarage: state.catalogGarageOnly,
     });
-    const shown = results.slice(0, state.catalogShown);
+    const configuredByDir = new Map((state.config?.tanks || []).map((t) => [`${t.nation}:${t.vehicle_dir}`, t]));
+    const unaddedAll = results.filter(({ entry: v }) => !configuredByDir.has(`${v.nation}:${v.vehicle_dir}`));
+    const addedAll = results.filter(({ entry: v }) => configuredByDir.has(`${v.nation}:${v.vehicle_dir}`));
+    const totalPages = Math.max(1, Math.ceil(unaddedAll.length / PAGE_SIZE));
+    state.catalogPage = Math.max(1, Math.min(state.catalogPage || 1, totalPages));
+    const start = (state.catalogPage - 1) * PAGE_SIZE;
+    const unaddedShown = unaddedAll.slice(start, start + PAGE_SIZE);
     $("catalogSummary").textContent = !state.catalogLoaded ? "Loading tanks…"
       : `${results.length} ${results.length === 1 ? "tank" : "tanks"}${searching ? " found in all tanks" : ""}`;
 
-    const configuredByDir = new Map((state.config?.tanks || []).map((t) => [`${t.nation}:${t.vehicle_dir}`, t]));
-    $("catalogGrid").innerHTML = shown.length ? shown.map(({ entry: v, info }) => {
+    const selectAllBtn = $("btnCatalogSelectAll");
+    if (selectAllBtn) {
+      selectAllBtn.hidden = unaddedShown.length < 2;
+      const allPicked = unaddedShown.length > 0 && unaddedShown.every(({ entry: v }) => state.catalogPicked.has(`${v.nation}:${v.vehicle_dir}`));
+      selectAllBtn.textContent = allPicked
+        ? `Deselect shown (${unaddedShown.length})`
+        : `Select all shown (${unaddedShown.length})`;
+    }
+
+    const renderCatalogCard = ({ entry: v, info }) => {
       const existingTank = configuredByDir.get(`${v.nation}:${v.vehicle_dir}`);
       const gVeh = garageVehicles ? garageVehicles[v.vehicle_dir] : null;
       const isOwned = knownOwnedDirs ? knownOwnedDirs.has(v.vehicle_dir) : Boolean(gVeh);
       const equipped3d = (gVeh?.styles || []).filter((s) => s.is_3d);
+      const picked = !existingTank && state.catalogPicked.has(`${v.nation}:${v.vehicle_dir}`);
       const label = [info.name, info.roman ? `tier ${info.roman}` : "", info.classLabel.toLowerCase()].filter(Boolean).join(", ");
       return `
-        <article class="tank-card tank-card-add" aria-label="${escapeHtml(label)}">
-          ${existingTank ? "" : `<input type="checkbox" class="tank-pick" aria-label="Select ${escapeHtml(info.name)} to add" ${state.catalogPicked.has(`${v.nation}:${v.vehicle_dir}`) ? "checked" : ""}
+        <article class="tank-card tank-card-add${existingTank ? " is-added" : ""}${picked ? " is-picked" : ""}" aria-label="${escapeHtml(label)}">
+          ${existingTank ? "" : `<input type="checkbox" class="tank-pick" aria-label="Select ${escapeHtml(info.name)} to add" ${picked ? "checked" : ""}
             data-nation="${escapeHtml(v.nation)}" data-dir="${escapeHtml(v.vehicle_dir)}" data-name="${escapeHtml(v.display_name || v.vehicle_dir)}" data-tier="${info.tier || ""}">`}
           ${v.nation ? `<img class="tank-flag" alt="" loading="lazy" decoding="async" src="${escapeHtml(gameArtUrl("flag", v.nation))}">` : ""}
           <span class="tank-card-top">
@@ -730,27 +790,56 @@ import { openTextureComparison } from "../comparison.js";
           <img class="tank-art" alt="" loading="lazy" decoding="async" src="/api/vehicle-icon?vehicle=${encodeURIComponent(v.vehicle_dir)}">
           <span class="tank-card-name">${escapeHtml(info.name)}</span>
           <span class="tank-card-status">
-            ${isOwned ? '<span class="pill-badge pill-green">In your garage</span>' : "<span></span>"}
+            ${existingTank ? '<span class="pill-badge pill-green">Added</span>' : isOwned ? '<span class="pill-badge pill-green">In your garage</span>' : "<span></span>"}
             ${equipped3d.length ? `<em title="Equipped 3D style: ${escapeHtml(equipped3d.map((s) => s.name).join(", "))}">3D style</em>` : ""}
           </span>
           ${existingTank
-            ? `<button type="button" class="btn btn-secondary btn-sm" data-open-added-tank="${escapeHtml(existingTank.key)}" aria-label="${escapeHtml(info.name)} is added. Open it">Added ✓ · Open</button>`
+            ? `<button type="button" class="btn btn-secondary btn-sm" data-open-added-tank="${escapeHtml(existingTank.key)}" aria-label="${escapeHtml(info.name)} is added. Open it">Open</button>`
             : `<button type="button" class="btn btn-secondary btn-sm btn-add-catalog" aria-label="Add ${escapeHtml(info.name)}"
                 data-nation="${escapeHtml(v.nation)}" data-dir="${escapeHtml(v.vehicle_dir)}" data-name="${escapeHtml(v.display_name || v.vehicle_dir)}"
                 data-tier="${info.tier || ""}">Add</button>`}
         </article>`;
-    }).join("") : `<p class="muted">${state.catalogLoaded ? "No tanks match." : ""}</p>`;
+    };
+
+    $("catalogGrid").innerHTML = unaddedShown.length
+      ? unaddedShown.map(renderCatalogCard).join("")
+      : !addedAll.length
+        ? `<p class="muted">${state.catalogLoaded ? "No tanks match." : ""}</p>`
+        : "";
+
+    const addedGrid = $("catalogAddedGrid");
+    if (addedGrid) {
+      addedGrid.hidden = addedAll.length === 0;
+      addedGrid.innerHTML = addedAll.length
+        ? `<div class="catalog-section-head"><span>Already added for upscaling (${addedAll.length})</span></div>`
+          + addedAll.map(renderCatalogCard).join("")
+        : "";
+    }
 
     for (const key of [...state.catalogPicked.keys()]) if (configuredByDir.has(key)) state.catalogPicked.delete(key);
     renderPickBar();
 
-    const more = $("btnCatalogMore");
-    const wasMoreFocused = document.activeElement === more;
-    more.hidden = results.length <= shown.length;
-    more.textContent = `Show more (${results.length - shown.length})`;
-    if (wasMoreFocused && more.hidden) {
-      const buttons = $("catalogGrid")?.querySelectorAll?.(".tank-card-add button") || [];
-      (buttons[buttons.length - 1] || $("catalogSearch"))?.focus?.();
+    const pager = $("catalogPager");
+    if (pager) {
+      pager.hidden = totalPages <= 1;
+      if (totalPages > 1) {
+        const cur = state.catalogPage;
+        const nums = new Set([1, totalPages]);
+        for (let p = Math.max(1, cur - 2); p <= Math.min(totalPages, cur + 2); p++) nums.add(p);
+        const sorted = [...nums].sort((a, b) => a - b);
+        const btns = [`<button type="button" class="btn btn-secondary btn-sm" data-catalog-page="${cur - 1}" ${cur <= 1 ? "disabled" : ""}>‹ Prev</button>`];
+        let prev = 0;
+        for (const p of sorted) {
+          if (prev && p - prev > 1) btns.push('<span class="pager-ellipsis" aria-hidden="true">…</span>');
+          btns.push(`<button type="button" class="btn btn-secondary btn-sm${p === cur ? " is-current" : ""}" data-catalog-page="${p}" ${p === cur ? 'aria-current="page"' : ""}>${p}</button>`);
+          prev = p;
+        }
+        btns.push(`<button type="button" class="btn btn-secondary btn-sm" data-catalog-page="${cur + 1}" ${cur >= totalPages ? "disabled" : ""}>Next ›</button>`);
+        btns.push(`<span class="muted pager-info">Page ${cur} of ${totalPages}</span>`);
+        pager.innerHTML = btns.join("");
+      } else {
+        pager.innerHTML = "";
+      }
     }
   }
 

@@ -24,6 +24,67 @@ from unified.core import deployer, planner, storage
 
 
 class WorkerProtocolTests(unittest.TestCase):
+    def test_parallel_log_fragments_do_not_mix(self):
+        emitter = mock.Mock()
+        stream = worker._LogStream(emitter)
+        stream.write("foreground")
+        other = threading.Thread(target=stream.write, args=("background\r\n",))
+        other.start()
+        other.join()
+        stream.write("\n")
+        stream.flush()
+        self.assertCountEqual([c.kwargs["line"] for c in emitter.emit.call_args_list],
+                              ["foreground", "background"])
+
+    def test_scheduler_stops_on_unresolvable_dependencies(self):
+        for deps in (["missing"], ["self"]):
+            with self.subTest(deps=deps):
+                cancel = threading.Event()
+                timer = threading.Timer(0.5, cancel.set)
+                timer.start()
+                try:
+                    with self.assertRaisesRegex(ValueError, "dependencies"):
+                        worker._run_subjobs([("job", "self", mock.Mock(), {"depends_on": deps})],
+                                            mock.Mock(), cancel)
+                finally:
+                    timer.cancel()
+
+    def test_emitter_failure_releases_scheduler_slot(self):
+        emitter = mock.Mock()
+        def emit(event, **payload):
+            if payload.get("status") == "running":
+                raise BrokenPipeError("closed")
+        emitter.emit.side_effect = emit
+        # Bound the wait even if a failed worker leaves active_count nonzero.
+        original = threading.Condition.wait
+        def bounded(condition, timeout=None):
+            if timeout == 0.1 and not original(condition, timeout=0.25):
+                raise AssertionError("scheduler stalled")
+            return True if timeout == 0.1 else original(condition, timeout)
+        job = mock.Mock()
+        with mock.patch.object(threading.Condition, "wait", bounded):
+            with self.assertRaises(BrokenPipeError):
+                worker._run_subjobs([("job", "job", job)], emitter, threading.Event())
+        job.assert_not_called()
+
+    def test_failed_communication_reaps_child_and_closes_pipes(self):
+        import sys
+        from textures.scripts import hw_compute
+        proc = hw_compute.subprocess.Popen([sys.executable, "-c", "import time; time.sleep(10)"],
+                                           stdout=hw_compute.subprocess.PIPE, stderr=hw_compute.subprocess.PIPE)
+        try:
+            with mock.patch.object(hw_compute.subprocess, "Popen", return_value=proc), \
+                    mock.patch.object(proc, "communicate", side_effect=OSError("read failed")):
+                with self.assertRaisesRegex(OSError, "read failed"):
+                    hw_compute.run_subprocess_ecore(["unused"], e_cores_only=False)
+            self.assertIsNotNone(proc.poll())
+            self.assertTrue(proc.stdout.closed and proc.stderr.closed)
+        finally:
+            proc.kill()
+            proc.wait()
+            proc.stdout.close()
+            proc.stderr.close()
+
     def test_worker_subjobs_emits_plan_and_subjob_events_with_v1(self):
         emitted = []
 

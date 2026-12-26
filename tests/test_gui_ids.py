@@ -3,15 +3,27 @@ import unittest
 from pathlib import Path
 
 STATIC = Path(__file__).resolve().parents[1] / "unified" / "gui_static"
+CREATED_ID = re.compile(
+    r"""\b(?P<element>\w+)\s*=\s*document\.createElement\(["'][\w-]+["']\);\s*"""
+    r"""(?P=element)\.id\s*=\s*["'](?P<id>[\w-]+)["']"""
+)
 
 
 class GuiIdTests(unittest.TestCase):
+    def test_created_ids_require_the_same_element(self):
+        create = 'const hint = document.createElement("p");\n'
+        self.assertEqual(CREATED_ID.search(create + 'hint.id = "empty";')["id"], "empty")
+        for invalid in ('other.id = "empty";', 'hint.id === "empty"', 'hint.id = getName();'):
+            self.assertIsNone(CREATED_ID.search(create + invalid))
+
     def test_every_id_the_scripts_look_up_exists(self):
         scripts = sorted((STATIC / "js").glob("*.js")) + [STATIC / "app.js"]
         known = set(re.findall(r'\bid="([\w-]+)"', (STATIC / "index.html").read_text(encoding="utf-8")))
         # Parts that scripts build as HTML strings carry their own ids.
         for script in scripts:
-            known |= set(re.findall(r'\bid="([\w-]+)"', script.read_text(encoding="utf-8")))
+            text = script.read_text(encoding="utf-8")
+            known.update(re.findall(r'\bid="([\w-]+)"', text))
+            known.update(match["id"] for match in CREATED_ID.finditer(text))
         missing = {}
         for script in scripts:
             for name in re.findall(r'\$\("([\w-]+)"\)', script.read_text(encoding="utf-8")):

@@ -503,14 +503,18 @@ pub fn apply_camo_palette_rgb(img: &RgbaImage, palette: &[[u8; 4]]) -> Vec<u8> {
 }
 
 pub fn encode_rgb_png(width: u32, height: u32, rgb: &[u8]) -> Result<Vec<u8>, String> {
+    encode_png(width, height, png::ColorType::Rgb, rgb)
+}
+
+fn encode_png(width: u32, height: u32, color: png::ColorType, pixels: &[u8]) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     {
         let mut encoder = png::Encoder::new(Cursor::new(&mut out), width, height);
-        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_color(color);
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_compression(png::Compression::Fast);
         let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
-        writer.write_image_data(rgb).map_err(|e| e.to_string())?;
+        writer.write_image_data(pixels).map_err(|e| e.to_string())?;
     }
     Ok(out)
 }
@@ -599,14 +603,18 @@ pub fn render_dds_preview_png(
 
 struct LruBytesCache {
     cap: usize,
+    max_bytes: usize,
+    bytes: usize,
     map: HashMap<String, Vec<u8>>,
     order: VecDeque<String>,
 }
 
 impl LruBytesCache {
-    fn new(cap: usize) -> Self {
+    fn new(cap: usize, max_bytes: usize) -> Self {
         Self {
             cap,
+            max_bytes,
+            bytes: 0,
             map: HashMap::new(),
             order: VecDeque::new(),
         }
@@ -622,15 +630,20 @@ impl LruBytesCache {
     }
 
     fn put(&mut self, key: String, val: Vec<u8>) {
-        if self.map.contains_key(&key) {
-            if let Some(pos) = self.order.iter().position(|k| k == &key) {
-                self.order.remove(pos);
-            }
-        } else if self.map.len() >= self.cap {
-            if let Some(old) = self.order.pop_front() {
-                self.map.remove(&old);
+        if val.len() > self.max_bytes {
+            return;
+        }
+        if let Some(old) = self.map.remove(&key) {
+            self.bytes -= old.len();
+            self.order.retain(|k| k != &key);
+        }
+        while self.map.len() >= self.cap || self.bytes + val.len() > self.max_bytes {
+            let Some(old) = self.order.pop_front() else { break };
+            if let Some(old) = self.map.remove(&old) {
+                self.bytes -= old.len();
             }
         }
+        self.bytes += val.len();
         self.order.push_back(key.clone());
         self.map.insert(key, val);
     }
@@ -639,7 +652,67 @@ impl LruBytesCache {
 static PREVIEW_LRU: OnceLock<Mutex<LruBytesCache>> = OnceLock::new();
 
 fn lru() -> &'static Mutex<LruBytesCache> {
-    PREVIEW_LRU.get_or_init(|| Mutex::new(LruBytesCache::new(256)))
+    PREVIEW_LRU.get_or_init(|| Mutex::new(LruBytesCache::new(256, usize::MAX)))
+}
+
+/// Longest side of the reduced images the comparison viewer shows in Fit view.
+pub const FITTED_MAX_EDGE: u32 = 2048;
+static FITTED_LRU: OnceLock<Mutex<LruBytesCache>> = OnceLock::new();
+
+fn fitted_lru() -> &'static Mutex<LruBytesCache> {
+    FITTED_LRU.get_or_init(|| Mutex::new(LruBytesCache::new(256, 64 * 1024 * 1024)))
+}
+
+/// A reduced PNG and the size of the texture it stands for.
+pub struct FittedPng {
+    pub png: Vec<u8>,
+    pub full: (u32, u32),
+}
+
+/// Cached values are the full size (two little-endian u32) followed by the PNG.
+fn cached_fitted(key: String, render: impl FnOnce() -> Result<FittedPng, String>) -> Result<FittedPng, String> {
+    if let Some(hit) = fitted_lru().lock().ok().and_then(|mut g| g.get(&key)) {
+        let side = |at: usize| u32::from_le_bytes([hit[at], hit[at + 1], hit[at + 2], hit[at + 3]]);
+        return Ok(FittedPng { full: (side(0), side(4)), png: hit[8..].to_vec() });
+    }
+    let out = render()?;
+    if let Ok(mut g) = fitted_lru().lock() {
+        let mut val = Vec::with_capacity(8 + out.png.len());
+        val.extend_from_slice(&out.full.0.to_le_bytes());
+        val.extend_from_slice(&out.full.1.to_le_bytes());
+        val.extend_from_slice(&out.png);
+        g.put(key, val);
+    }
+    Ok(out)
+}
+
+fn fit_rgba(img: RgbaImage, normal_map: bool, palette: &[[u8; 4]]) -> Result<FittedPng, String> {
+    let full = (img.width, img.height);
+    let small = if img.width.max(img.height) > FITTED_MAX_EDGE {
+        downscale_rgba(&img, FITTED_MAX_EDGE)
+    } else {
+        img
+    };
+    Ok(FittedPng { png: render_rgba_preview_png(&small, false, normal_map, palette)?, full })
+}
+
+/// Reduced version of a finished PNG in the upscaling cache.
+pub fn fitted_png_file(path: &Path, palette: &[[u8; 4]]) -> Result<FittedPng, String> {
+    let (sz, mt) = crate::paths::file_stat_token(path).ok_or_else(|| "Preview file not found".to_string())?;
+    cached_fitted(format!("png|{}|{sz}|{mt}|{palette:?}", path.display()), || {
+        let raw = fs::read(path).map_err(|e| e.to_string())?;
+        let img = decode_png_to_rgba(&raw)?;
+        if !palette.is_empty() {
+            return fit_rgba(img, false, palette);
+        }
+        // Full detail serves this file as it is, so the reduced copy keeps its alpha too.
+        let full = (img.width, img.height);
+        if full.0.max(full.1) <= FITTED_MAX_EDGE {
+            return Ok(FittedPng { png: raw, full });
+        }
+        let small = downscale_rgba(&img, FITTED_MAX_EDGE);
+        Ok(FittedPng { png: encode_png(small.width, small.height, png::ColorType::Rgba, &small.data)?, full })
+    })
 }
 
 /// Read an archive entry (`.png`) with bounded LRU caching keyed by `(archive, entry, mtime)`.
@@ -764,13 +837,6 @@ pub fn render_archive_dds_png_with_texconv(
     palette: &[[u8; 4]],
     texconv_path: Option<&Path>,
 ) -> Result<Vec<u8>, String> {
-    let lower;
-    let (entry, level) = if mip > 0 && entry.to_ascii_lowercase().ends_with("_hd.dds") {
-        lower = format!("{}.dds", &entry[..entry.len() - 7]);
-        (lower.as_str(), mip - 1)
-    } else {
-        (entry, mip)
-    };
     let (sz, mt) = crate::paths::file_stat_token(Path::new(archive_path))
         .ok_or_else(|| "Texture archive not found".to_string())?;
     let key = format!(
@@ -783,31 +849,89 @@ pub fn render_archive_dds_png_with_texconv(
             }
         }
     }
-    let file = File::open(archive_path).map_err(|e| e.to_string())?;
-    let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
-    let mut zf = zip.by_name(entry).map_err(|e| e.to_string())?;
-    let mut raw = Vec::new();
-    zf.read_to_end(&mut raw).map_err(|e| e.to_string())?;
-    let hdr = parse_dds_header(&raw)?;
-    let is_bc7 = hdr.fourcc == "DX10" && matches!(hdr.dxgi_format, Some(98 | 99));
-    let png = if is_bc7 {
-        let Some(tc) = texconv_path else {
-            return Err(format!("Unsupported DDS format for native preview: {}", hdr.encoding_name()));
-        };
-        let rgba = decode_bc7_with_texconv(&raw, &hdr, if mip == 0 { 0 } else { level }, tc)?;
-        render_rgba_preview_png(&rgba, thumbnail, normal_map, palette)?
-    } else if mip == 0 {
-        render_dds_preview_png(&raw, thumbnail, normal_map, palette)?
-    } else {
-        let rgba = decode_level(&raw, u32::MAX, Some(level))?;
-        render_rgba_preview_png(&rgba, thumbnail, normal_map, palette)?
-    };
+    let max_edge = if thumbnail { 112 } else { u32::MAX };
+    let rgba = decode_archive_level(mip, archive_path, entry, max_edge, texconv_path)?;
+    let png = render_rgba_preview_png(&rgba, thumbnail, normal_map, palette)?;
     if thumbnail {
         if let Ok(mut g) = lru().lock() {
             g.put(key, png.clone());
         }
     }
     Ok(png)
+}
+
+/// Decode one level of an archived texture. Levels below an `_hd` texture live in its plain `.dds`.
+fn decode_archive_level(
+    mip: u32,
+    archive_path: &str,
+    entry: &str,
+    max_edge: u32,
+    texconv_path: Option<&Path>,
+) -> Result<RgbaImage, String> {
+    let lower;
+    let (entry, level) = if mip > 0 && entry.to_ascii_lowercase().ends_with("_hd.dds") {
+        lower = format!("{}.dds", &entry[..entry.len() - 7]);
+        (lower.as_str(), mip - 1)
+    } else {
+        (entry, mip)
+    };
+    let raw = read_archive_entry(archive_path, entry, u64::MAX)?;
+    let hdr = parse_dds_header(&raw)?;
+    let is_bc7 = hdr.fourcc == "DX10" && matches!(hdr.dxgi_format, Some(98 | 99));
+    if is_bc7 {
+        let Some(tc) = texconv_path else {
+            return Err(format!("Unsupported DDS format for native preview: {}", hdr.encoding_name()));
+        };
+        decode_bc7_with_texconv(&raw, &hdr, level, tc)
+    } else if mip == 0 {
+        decode_dds(&raw, max_edge)
+    } else {
+        decode_level(&raw, u32::MAX, Some(level))
+    }
+}
+
+fn read_archive_entry(archive_path: &str, entry: &str, limit: u64) -> Result<Vec<u8>, String> {
+    let file = File::open(archive_path).map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+    let mut raw = Vec::new();
+    zip.by_name(entry)
+        .map_err(|e| e.to_string())?
+        .take(limit)
+        .read_to_end(&mut raw)
+        .map_err(|e| e.to_string())?;
+    Ok(raw)
+}
+
+/// Reduced version of an archived texture. Uses the texture's own smaller level when it has one,
+/// so the large top level is neither decoded nor sent.
+pub fn fitted_archive_dds_png(
+    mip: u32,
+    archive_path: &str,
+    entry: &str,
+    normal_map: bool,
+    palette: &[[u8; 4]],
+    texconv_path: Option<&Path>,
+) -> Result<FittedPng, String> {
+    let (sz, mt) = crate::paths::file_stat_token(Path::new(archive_path))
+        .ok_or_else(|| "Texture archive not found".to_string())?;
+    let key = format!("dds|{mip}|{archive_path}|{entry}|{sz}|{mt}|{normal_map}|{palette:?}");
+    cached_fitted(key, || {
+        let top = parse_dds_header(&read_archive_entry(archive_path, entry, 148)?)?;
+        let at = |level: u32| ((top.width >> level).max(1), (top.height >> level).max(1));
+        let full = at(mip);
+        let mut level = mip;
+        while at(level).0.max(at(level).1) > FITTED_MAX_EDGE {
+            level += 1;
+        }
+        if level > mip {
+            if let Ok(img) = decode_archive_level(level, archive_path, entry, u32::MAX, texconv_path) {
+                if (img.width, img.height) == at(level) {
+                    return Ok(FittedPng { png: render_rgba_preview_png(&img, false, normal_map, palette)?, full });
+                }
+            }
+        }
+        fit_rgba(decode_archive_level(mip, archive_path, entry, u32::MAX, texconv_path)?, normal_map, palette)
+    })
 }
 
 /// Read DDS `(width, height)` for all `.dds` entries inside a built `.wotmod`.
@@ -864,6 +988,58 @@ mod tests {
         assert!(decode_level(&dds, u32::MAX, Some(2)).is_err());
         dds.pop();
         assert!(decode_level(&dds, u32::MAX, Some(1)).is_err());
+    }
+
+    #[test]
+    fn byte_limited_cache_drops_the_oldest_images() {
+        let mut cache = LruBytesCache::new(8, 10);
+        cache.put("a".into(), vec![0; 4]);
+        cache.put("b".into(), vec![0; 4]);
+        cache.get("a");
+        cache.put("c".into(), vec![0; 4]);
+        assert!(cache.get("a").is_some() && cache.get("b").is_none() && cache.get("c").is_some());
+        cache.put("a".into(), vec![0; 6]);
+        assert_eq!(cache.bytes, 10);
+        cache.put("huge".into(), vec![0; 11]);
+        assert!(cache.get("huge").is_none() && cache.bytes == 10);
+    }
+
+    #[test]
+    fn fitted_preview_uses_the_smaller_level_and_reports_the_full_size() {
+        use std::io::Write;
+        let path = std::env::temp_dir().join(format!("wotgim_fitted_{}.wotmod", std::process::id()));
+        let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
+        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        // Red top level; its plain .dds starts one level down and is blue.
+        let block = |c: u16| [c.to_le_bytes(), c.to_le_bytes(), [0; 2], [0; 2]].concat();
+        for (name, w, colour) in [("t_hd.dds", 4096u32, 0xF800u16), ("t.dds", 2048, 0x001F), ("alone_hd.dds", 4096, 0xF800)] {
+            zip.start_file(name, opts).unwrap();
+            zip.write_all(&make_synthetic_dds(b"DXT1", w, w / 512, &block(colour).repeat(w as usize / 2))).unwrap();
+        }
+        zip.finish().unwrap();
+        let archive = path.to_string_lossy();
+        for (entry, first_pixel) in [("t_hd.dds", [0, 0, 255]), ("alone_hd.dds", [255, 0, 0])] {
+            let out = fitted_archive_dds_png(0, &archive, entry, false, &[], None).unwrap();
+            assert_eq!(out.full, (4096, 8));
+            let img = decode_png_to_rgba(&out.png).unwrap();
+            assert_eq!((img.width, img.height), (2048, 4));
+            assert_eq!(img.data[..3], first_pixel);
+        }
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn fitted_png_keeps_alpha_like_the_full_file() {
+        let path = std::env::temp_dir().join(format!("wotgim_fitted_{}.png", std::process::id()));
+        for (width, fitted) in [(4096u32, 2048), (16, 16)] {
+            let pixels = [10, 20, 30, 0].repeat(width as usize * 8);
+            fs::write(&path, encode_png(width, 8, png::ColorType::Rgba, &pixels).unwrap()).unwrap();
+            let out = fitted_png_file(&path, &[]).unwrap();
+            let img = decode_png_to_rgba(&out.png).unwrap();
+            assert_eq!((out.full, img.width), ((width, 8), fitted));
+            assert_eq!(img.data[..4], [10, 20, 30, 0]);
+        }
+        let _ = fs::remove_file(&path);
     }
 
     #[test]

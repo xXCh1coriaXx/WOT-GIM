@@ -208,30 +208,46 @@ def run_subprocess_ecore(
 ) -> subprocess.CompletedProcess:
     """Runs a subprocess pinned to E-cores at below-normal priority on Windows hybrid CPUs."""
     creationflags = (BELOW_NORMAL_PRIORITY_CLASS | getattr(subprocess, "CREATE_NO_WINDOW", 0)) if sys.platform == "win32" else 0
-    proc = subprocess.Popen(
+    with subprocess.Popen(
         cmd,
         cwd=cwd,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=text,
         creationflags=creationflags,
-    )
-
-    if e_cores_only and sys.platform == "win32":
-        topo = detect_cpu_topology()
-        if topo["hybrid"] and topo["e_core_mask"]:
-            try:
-                _set_process_affinity(int(proc._handle), topo["e_core_mask"])
-            except Exception:
-                pass
-
-    stdout, stderr = proc.communicate()
+    ) as proc:
+        try:
+            if e_cores_only and sys.platform == "win32":
+                topo = detect_cpu_topology()
+                if topo["hybrid"] and topo["e_core_mask"]:
+                    try:
+                        _set_process_affinity(int(proc._handle), topo["e_core_mask"])
+                    except Exception:
+                        pass
+            stdout, stderr = proc.communicate()
+        except BaseException:
+            proc.kill()
+            raise
     if check and proc.returncode != 0:
         raise subprocess.CalledProcessError(proc.returncode, cmd, output=stdout, stderr=stderr)
     return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
 
 
 _GPU_VENDORS = {0x10DE: "NVIDIA", 0x1002: "AMD", 0x1022: "AMD", 0x8086: "Intel"}
+
+
+# ctypes caches pointer and callback types by class identity across adapter refreshes.
+class _Guid(ctypes.Structure):
+    _fields_ = [("d1", ctypes.c_uint32), ("d2", ctypes.c_uint16), ("d3", ctypes.c_uint16),
+                ("d4", ctypes.c_ubyte * 8)]
+
+
+class _AdapterDesc1(ctypes.Structure):
+    _fields_ = [("Description", ctypes.c_wchar * 128), ("VendorId", ctypes.c_uint),
+                ("DeviceId", ctypes.c_uint), ("SubSysId", ctypes.c_uint), ("Revision", ctypes.c_uint),
+                ("DedicatedVideoMemory", ctypes.c_size_t), ("DedicatedSystemMemory", ctypes.c_size_t),
+                ("SharedSystemMemory", ctypes.c_size_t), ("LuidLow", ctypes.c_uint32),
+                ("LuidHigh", ctypes.c_int32), ("Flags", ctypes.c_uint)]
 
 
 @functools.lru_cache(maxsize=1)
@@ -243,17 +259,6 @@ def list_gpu_adapters() -> list[dict[str, Any]]:
     """
     if sys.platform != "win32":
         return []
-
-    class _Guid(ctypes.Structure):
-        _fields_ = [("d1", ctypes.c_uint32), ("d2", ctypes.c_uint16), ("d3", ctypes.c_uint16),
-                    ("d4", ctypes.c_ubyte * 8)]
-
-    class _AdapterDesc1(ctypes.Structure):
-        _fields_ = [("Description", ctypes.c_wchar * 128), ("VendorId", ctypes.c_uint),
-                    ("DeviceId", ctypes.c_uint), ("SubSysId", ctypes.c_uint), ("Revision", ctypes.c_uint),
-                    ("DedicatedVideoMemory", ctypes.c_size_t), ("DedicatedSystemMemory", ctypes.c_size_t),
-                    ("SharedSystemMemory", ctypes.c_size_t), ("LuidLow", ctypes.c_uint32),
-                    ("LuidHigh", ctypes.c_int32), ("Flags", ctypes.c_uint)]
 
     def _method(obj: ctypes.c_void_p, index: int, restype: Any, *argtypes: Any) -> Any:
         vtable = ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents

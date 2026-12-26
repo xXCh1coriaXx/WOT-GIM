@@ -117,6 +117,95 @@ export function videoMemoryInfo(setup) {
   return { name: shortCardName(card.name), gb, profile: setup.streaming_profile || "", text: `Your card: ${shortCardName(card.name)}, ${gb} GB` };
 }
 
+const PROFILE_LABELS = { enthusiast: "16 GB or more", midrange: "8 to 12 GB", stock: "Less than 8 GB" };
+const UPSCALE_LABELS = { ai: "Full AI", light: "Light AI", fast: "Fast (No AI)" };
+
+// Rule-of-thumb draft recommendations from detected VRAM, DirectML readiness, and hybrid CPU topology.
+// Never enables Experimental options, never modifies Game program patches, and never fabricates missing specs.
+export function hardwareRecommendation(setup, diagnostics, draft) {
+  if (!setup) {
+    return { ready: false, hardware: "", items: [], patch: {}, changesCount: 0 };
+  }
+  const vm = videoMemoryInfo(setup);
+  const compute = diagnostics?.compute || null;
+  const dml = compute?.directml;
+  if (!vm && !compute) {
+    return { ready: false, hardware: "No hardware details detected yet.", items: [], patch: {}, changesCount: 0 };
+  }
+
+  const profile = vm?.profile || (vm ? (vm.gb >= 16 ? "enthusiast" : vm.gb >= 8 ? "midrange" : "stock") : "");
+  const hwParts = [];
+  if (vm) hwParts.push(`${vm.name} (${vm.gb} GB VRAM)`);
+  else hwParts.push("No graphics card detected");
+  if (compute?.hybrid && (compute.e_cores || []).length) {
+    hwParts.push(`hybrid CPU (${compute.e_cores.length} E-cores)`);
+  } else if (compute?.total_cores) {
+    hwParts.push(`${compute.total_cores} CPU cores`);
+  }
+
+  const curDefs = draft?.defaults || {};
+  const items = [];
+  const patch = {};
+  const push = (field, label, value, current, valueLabel, currentLabel, reason) => {
+    const changed = current !== value;
+    items.push({ field, label, value, valueLabel, currentLabel, reason, changed });
+    if (changed) patch[field] = value;
+  };
+
+  if (profile && PROFILE_LABELS[profile]) {
+    const cur = draft?.profile || "enthusiast";
+    const reason = vm
+      ? `Matches ${vm.gb} GB detected video memory.`
+      : "Conservative default when no graphics card is detected.";
+    push("profile", "Video memory profile", profile, cur, PROFILE_LABELS[profile], PROFILE_LABELS[cur] || cur, reason);
+
+    const scalePlan = profile === "enthusiast"
+      ? { am: 4, anm: 2, camo: 4, att: 2, reason: "Fits 16 GB or more of video memory." }
+      : profile === "midrange"
+        ? { am: 4, anm: 2, camo: 2, att: 2, reason: "Balanced detail for 8 to 12 GB of video memory." }
+        : { am: 2, anm: 1, camo: 2, att: 2, reason: "Lower memory footprint for under 8 GB of video memory." };
+
+    const scaleRow = (key, label, rec, fallback) => {
+      const curVal = Number(curDefs[key]) || fallback;
+      const fmt = (v) => (v === 1 ? "Original (1×)" : `${v}×`);
+      const changed = curVal !== rec;
+      items.push({ field: `defaults.${key}`, label, value: rec, valueLabel: fmt(rec), currentLabel: fmt(curVal), reason: scalePlan.reason, changed });
+      if (changed) {
+        patch.defaults = { ...(patch.defaults || {}), [key]: rec };
+      }
+    };
+    scaleRow("tank_am_scale", "Color detail", scalePlan.am, 4);
+    scaleRow("tank_anm_scale", "Surface detail", scalePlan.anm, 2);
+    scaleRow("camo_scale", "Camouflage detail", scalePlan.camo, 4);
+    scaleRow("attachment_scale", "3D attachment detail", scalePlan.att, 2);
+  }
+
+  if (dml && typeof dml.ready === "boolean") {
+    const recMode = dml.ready && (!vm || vm.gb >= 4) ? "ai" : "fast";
+    const curMode = draft?.upscale_mode || "ai";
+    const modeReason = recMode === "ai"
+      ? "DirectML GPU upscaling is ready."
+      : "No compatible GPU upscaling detected; Fast avoids slow CPU AI runs.";
+    push("upscale_mode", "Upscaling mode", recMode, curMode, UPSCALE_LABELS[recMode], UPSCALE_LABELS[curMode] || curMode, modeReason);
+  }
+
+  if (compute?.hybrid === true && (compute.e_cores || []).length > 0) {
+    const curE = draft?.e_cores_only !== false;
+    push(
+      "e_cores_only",
+      "Efficiency cores only",
+      true,
+      curE,
+      "On",
+      curE ? "On" : "Off",
+      "Hybrid CPU detected; keeps background upscaling off performance cores.",
+    );
+  }
+
+  const changesCount = items.filter((i) => i.changed).length;
+  return { ready: true, hardware: hwParts.join(" · "), items, patch, changesCount };
+}
+
 // ---- Storage --------------------------------------------------------------------------------------
 
 export const STORAGE_ROWS = [
@@ -146,4 +235,29 @@ export function tankCacheRows(tanks, nameFor = () => "") {
     key: t.key, name: nameFor(t.key) || t.name || t.key,
     files: Number(t.files) || 0, bytes: Number(t.bytes) || 0, shared: Number(t.shared_files) || 0,
   })).sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name));
+}
+
+// Identify configured tanks with exclusive cache files that are absent from the active EU account snapshot.
+export function soldVehicleCacheSummary(rows, configTanks, accounts) {
+  const known = accounts?.ownership_state === "known" && Array.isArray(accounts?.active_owned_dirs);
+  if (!known) {
+    return { status: "unknown", stale: false, soldKeys: [], recoverable: [], totalBytes: 0, totalFiles: 0 };
+  }
+  const owned = new Set(accounts.active_owned_dirs.map((d) => String(d || "").trim().toLowerCase()).filter(Boolean));
+  const dirByKey = new Map((configTanks || []).map((t) => [t.key, String(t.vehicle_dir || "").trim().toLowerCase()]));
+  const soldKeys = [];
+  const recoverable = [];
+  let totalBytes = 0;
+  let totalFiles = 0;
+  for (const r of rows || []) {
+    const dir = dirByKey.get(r.key);
+    if (!dir || owned.has(dir)) continue;
+    soldKeys.push(r.key);
+    if (r.files > 0 && r.bytes > 0) {
+      recoverable.push(r);
+      totalBytes += r.bytes;
+      totalFiles += r.files;
+    }
+  }
+  return { status: "ready", stale: Boolean(accounts?.snapshot_stale || accounts?.stale), soldKeys, recoverable, totalBytes, totalFiles };
 }

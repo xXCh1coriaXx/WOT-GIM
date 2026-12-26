@@ -132,7 +132,69 @@ import { patchDayLine } from "./apply.js";
     "ssr_water_shader",
   ]);
 
-  // Once, at start: neutral tier badges (plus amber Experimental badge) after each option's name.
+  // Measured VRAM / GPU costs from recorded benchmarks & product docs only. Never invent numbers for unmeasured options.
+  export const FEATURE_COSTS = {
+    dynamic_shadows: {
+      gpu: "−18% to −36% shadow pass",
+      scope: "Saved frames · SHD-007",
+      detail: "Median shadow-resolve savings on saved frames (RX 9070 XT): dyn7 −17.85%, dyn18 −30.6%, vol1 −36.45%. Live FPS and VRAM delta not measured.",
+    },
+    sharp_scenery_shadows: {
+      vram: "~340 MB VRAM",
+      scope: "Documented estimate",
+      detail: "Uses about 340 MB more video memory for extended scenery shadow detail. Isolated GPU timing not measured.",
+    },
+    screen_space_reflections: {
+      gpu: "−22% GPU time",
+      scope: "Saved frames · RX 9070 XT · 1440p",
+      detail: "SSR-020 holdout: 0.185 ms vs 0.238 ms stock (0.78×, 0 slower frames); SSR-021 holdout ratio 0.791×. Saved frames only; live-game check open.",
+    },
+    ssr_surface_reflections: {
+      gpu: "−24% ice/glossy",
+      scope: "Saved frames · RX 9070 XT · 1440p",
+      detail: "SSR-020 holdout ratio 0.765× on ice and glossy surfaces (with Better reflections). Saved frames only.",
+    },
+    ssr_water_reflections: {
+      gpu: "−21% water (with SSR)",
+      scope: "Saved frames · RX 9070 XT · 1440p",
+      detail: "SSR-020 holdout ratio 0.786× when combined with Better reflections. On its own it costs slightly more GPU time than stock water reflections.",
+    },
+    fast_taa: {
+      vram: "~70 MB VRAM (1440p)",
+      gpu: "−11.5% GPU time",
+      scope: "Saved frames · 1440p · DEV-013",
+      detail: "TAA V8 across 7 interleaved scenes: 175.4 µs vs 198.3 µs stock (DEV-013). About 70 MB VRAM at 2560×1440. Saved frames only; live check open.",
+    },
+    foliage_cull: {
+      status: "Not measured in battle",
+      scope: "Saved frames",
+      detail: "In-battle GPU saving is not measured yet.",
+    },
+    cpu_opt: {
+      status: "No fixed VRAM/GPU cost",
+      scope: "CPU pacing · live check open",
+      detail: "Targets CPU frame-time spikes; live-game delta vs stock is not measured (Redshire replay V18 recorded 164.37 FPS mean, 121.34 1% / 91.44 0.1% lows).",
+    },
+    diagnostic_logs: {
+      status: "No measurable FPS effect",
+      scope: "Documented",
+      detail: "Writes short log files (about 30 lines per session).",
+    },
+  };
+
+  export function formatFeatureCost(key) {
+    const entry = FEATURE_COSTS[key];
+    if (!entry) return { measured: false, parts: ["Cost not measured"], scope: "", title: "No verified VRAM or GPU timing measurement recorded yet." };
+    const parts = [entry.vram, entry.gpu, entry.status].filter(Boolean);
+    return {
+      measured: Boolean(entry.vram || entry.gpu),
+      parts,
+      scope: entry.scope || "",
+      title: entry.detail || "",
+    };
+  }
+
+  // Once, at start: neutral tier badges (plus amber Experimental badge) after each option's name, and measured cost line.
   export function renderTierBadges() {
     const schema = getGraphicsSchema(state);
     const tierByKey = new Map(schema.options.map((o) => [o.key, o.tier]));
@@ -150,6 +212,14 @@ import { patchDayLine } from "./apply.js";
       const need = needs.map((req) => ` <span class="pill-badge pill-neutral tier-badge option-dep">Needs ${escapeHtml(schema.options.find((o) => o.key === req)?.label || req)}</span>`).join("");
       option.querySelector(".option-text strong")?.insertAdjacentHTML("beforeend",
         ` <span class="pill-badge pill-neutral tier-badge" title="${title}">${label}</span>${exp}${need}`);
+
+      const cost = formatFeatureCost(key);
+      const textEl = option.querySelector(".option-text");
+      if (textEl && typeof textEl.insertAdjacentHTML === "function") {
+        const chips = cost.parts.map((part) => `<span class="option-cost-chip${cost.measured ? " is-measured" : ""}">${escapeHtml(part)}</span>`).join("");
+        const scope = cost.scope ? ` <span class="option-cost-scope">${escapeHtml(cost.scope)}</span>` : "";
+        textEl.insertAdjacentHTML("beforeend", `<span class="option-cost-line" title="${escapeHtml(cost.title)}">${chips}${scope}</span>`);
+      }
     });
   }
 
@@ -173,7 +243,34 @@ import { patchDayLine } from "./apply.js";
     }
   }
 
+  export function resetShadowOption(key) {
+    const opt = getGraphicsSchema(state).options.find((o) => o.key === key);
+    if (!opt) return null;
+    if (opt.key === "atlas_scale") {
+      const target = document.querySelector(`input[name="atlasScale"][value="${shadowInt(opt, opt.default)}"]`);
+      if (target) target.checked = true;
+      return target;
+    }
+    const el = opt.dom_id ? $(opt.dom_id) : null;
+    if (!el) return null;
+    if (opt.type === "bool") {
+      const want = Boolean(opt.default);
+      if (want && versionBlocksNative() && opt.tier === "program" && !el.checked) return null;
+      el.checked = want;
+      return el;
+    }
+    if (opt.type === "int" && el.type === "range") {
+      el.value = String(shadowInt(opt, opt.default));
+      const shown = $(`${opt.dom_id}Value`);
+      if (shown) shown.textContent = el.value;
+      return el;
+    }
+    return null;
+  }
+
   export function renderShadowFeatureChips() {
+    const schema = getGraphicsSchema(state);
+    const byKey = new Map(schema.options.map((o) => [o.key, o]));
     for (const group of document.querySelectorAll("#panel-shadows .option-group")) {
       const heading = group.querySelector("h2");
       const switches = group.querySelectorAll('.option input[role="switch"]');
@@ -182,13 +279,47 @@ import { patchDayLine } from "./apply.js";
       count.className = "muted";
       count.textContent = " " + [...switches].filter((input) => input.checked).length + " of " + switches.length + " on";
     }
+    for (const btn of document.querySelectorAll('#graphicsNav button[role="tab"]')) {
+      const panel = $(btn.getAttribute("aria-controls"));
+      const switches = panel ? panel.querySelectorAll('input[type="checkbox"][role="switch"]') : [];
+      const total = switches.length;
+      let badge = btn.querySelector(".nav-count");
+      if (!badge) {
+        badge = document.createElement("span");
+        badge.className = "nav-count";
+        badge.setAttribute("aria-hidden", "true");
+        btn.appendChild(badge);
+      }
+      if (total === 0) {
+        badge.hidden = true;
+      } else {
+        const on = [...switches].filter((input) => input.checked).length;
+        badge.hidden = false;
+        badge.textContent = `${on}/${total}`;
+      }
+    }
     const features = state.status?.shadow_features;
+    const draftSh = state.draft?.shadows || {};
     document.querySelectorAll("#panel-shadows [data-sh-state]").forEach((el) => {
       const key = el.dataset.shState;
-      const found = shadowChipFor(key, features?.[key], state.draft?.shadows, state.savedConfig?.shadows);
-      el.innerHTML = found
+      const found = shadowChipFor(key, features?.[key], draftSh, state.savedConfig?.shadows);
+      const opt = byKey.get(key);
+      let isModified = false;
+      if (opt && opt.default !== undefined && opt.tier !== "diagnostic") {
+        if (opt.type === "bool") {
+          const cur = opt.default === true ? draftSh[key] !== false && Boolean(draftSh[key] ?? true) : Boolean(draftSh[key]);
+          isModified = cur !== Boolean(opt.default);
+        } else if (opt.type === "int") {
+          isModified = shadowInt(opt, draftSh[key]) !== shadowInt(opt, opt.default);
+        }
+      }
+      const chip = found
         ? `<span class="pill-badge ${found.chip[0]}"${found.detail ? ` title="${escapeHtml(found.detail)}"` : ""}>${found.chip[1]}</span>`
         : "";
+      const resetBtn = isModified && !(opt?.tier === "program" && opt?.default === true && versionBlocksNative())
+        ? `<button type="button" class="btn btn-ghost btn-xs option-reset" data-reset-option="${escapeHtml(key)}" title="Reset to default">Reset</button>`
+        : "";
+      el.innerHTML = `${chip}${resetBtn}`;
     });
   }
 
@@ -256,8 +387,9 @@ import { patchDayLine } from "./apply.js";
   // Better reflections does nothing without its parts, so switching it on starts with the two reflection parts.
   export function enableReflectionParts() {
     const parts = ["shSsrSurfaces", "shSsrWater", "shWaterSurface"].map((id) => $(id));
-    if (parts.some((el) => el.checked)) return;
-    parts[0].checked = parts[1].checked = true;
+    if (parts.some((el) => el?.checked)) return;
+    if (parts[0]) parts[0].checked = true;
+    if (parts[1]) parts[1].checked = true;
   }
 
   export function collectShadowsConfig() {

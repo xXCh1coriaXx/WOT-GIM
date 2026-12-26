@@ -156,6 +156,11 @@ test("comparison.js has no window globals, separates vanilla/upscaled layers, cy
     return elements.get(id);
   };
   const docListeners = new Map();
+  const frames = [];
+  const nextFrame = () => {
+    assert.equal(frames.length, 1);
+    frames.shift()();
+  };
   const context = {
     document: {
       getElementById: get,
@@ -166,12 +171,17 @@ test("comparison.js has no window globals, separates vanilla/upscaled layers, cy
       },
     },
     window: {},
+    ResizeObserver: class {
+      constructor(fn) { this.fn = fn; }
+      observe(target) { target.resized = this.fn; }
+    },
+    requestAnimationFrame: (fn) => frames.push(fn),
     URLSearchParams,
     console,
   };
   const stripped = compSrc
     .replace(/^(\s*)export\s+/gm, "$1")
-    + "\nglobalThis.testCmp = { bindComparisonDialog, openComparisonModal, finalizeComparisonImages };\n";
+    + "\nglobalThis.testCmp = { bindComparisonDialog, openComparisonModal, finalizeComparisonImages,\n  setController: (c) => { comparison.controller = c; } };\n";
   vm.runInNewContext(stripped, context);
 
   get("comparisonZoom").options = [{ value: "fit", dataset: {} }, { value: "1", dataset: {} }, { value: "2", dataset: {} }];
@@ -193,6 +203,15 @@ test("comparison.js has no window globals, separates vanilla/upscaled layers, cy
   assert.equal(left.className, "comparison-vanilla");
   assert.equal(right.className, "comparison-upscaled");
   assert.ok(ui.stage.children.some((c) => c.className === "comparison-handle"));
+  // A larger window asks for the full picture.
+  const { clientWidth } = ui.stage;
+  Object.assign(left, { fullUrl: "/full", naturalWidth: 100 });
+  context.testCmp.setController({ signal: { aborted: true } });
+  ui.stage.clientWidth = 500;
+  ui.stage.resized();
+  assert.equal(left.fullUrl, "");
+  assert.match(ui.details.textContent, /Loading full detail/);
+  ui.stage.clientWidth = clientWidth;
 
   const pressV = () => {
     for (const fn of docListeners.get("keydown") || []) {
@@ -208,15 +227,19 @@ test("comparison.js has no window globals, separates vanilla/upscaled layers, cy
   assert.equal(get("comparisonView").value, "split");
 
   // Wheel zoom updates stage width and custom zoom option
-  ui.viewport.dispatchEvent({ type: "wheel", deltaY: -100, clientX: 100, clientY: 100, preventDefault() {} });
+  for (let i = 0; i < 3; i++) ui.viewport.dispatchEvent({ type: "wheel", deltaY: -100, clientX: 100, clientY: 100, preventDefault() {} });
+  assert.equal(get("comparisonZoom").value, "fit");
+  nextFrame();
   assert.notEqual(get("comparisonZoom").value, "fit");
   assert.notEqual(ui.stage.style.width, "");
 
   // Divider handle drag updates --split and #comparisonSplit
   const handle = ui.stage.children.find((c) => c.className === "comparison-handle");
   ui.viewport.dispatchEvent({ type: "pointerdown", button: 0, pointerId: 1, target: { closest: (s) => (s === ".comparison-handle" ? handle : null) }, preventDefault() {} });
+  ui.viewport.dispatchEvent({ type: "pointermove", pointerId: 1, clientX: 250 });
   ui.viewport.dispatchEvent({ type: "pointermove", pointerId: 1, clientX: 300 });
   ui.viewport.dispatchEvent({ type: "pointerup", pointerId: 1 });
+  nextFrame();
   assert.equal(get("comparisonSplit").value, "75");
   assert.equal(ui.stage.style.vars["--split"], "75.00%");
 
@@ -236,6 +259,109 @@ test("comparison.js has no window globals, separates vanilla/upscaled layers, cy
     fn({ key: "0", altKey: false, ctrlKey: false, metaKey: false, repeat: false, preventDefault() {} });
   }
   assert.equal(get("comparisonZoom").value, "fit");
+});
+
+test("comparison zoom swaps the reduced picture for full detail only when it is enlarged past its pixels", async () => {
+  const elements = new Map();
+  const get = (id) => {
+    if (!elements.has(id)) elements.set(id, makeDomElement(id));
+    return elements.get(id);
+  };
+  const loaded = [];
+  const context = {
+    document: { getElementById: get },
+    window: { devicePixelRatio: 1 },
+    Image: function Image() {
+      return Object.assign(makeDomElement("", "img"), {
+        naturalWidth: 8192,
+        naturalHeight: 8192,
+        async decode() {
+          loaded.push(this.src);
+          if (loaded.length === 1) throw new Error("server busy");
+        },
+      });
+    },
+    console,
+  };
+  vm.runInNewContext(readGui("comparison.js").replace(/^(\s*)export\s+/gm, "$1")
+    + "\nglobalThis.testCmp = { syncDetail, fullSize, start: (c) => { comparison = c; } };\n", context);
+  context.testCmp.start({ controller: new AbortController(), details: "Sharper 8192×8192" });
+  const small = Object.assign(makeDomElement("", "img"), {
+    className: "comparison-upscaled", naturalWidth: 2048, naturalHeight: 2048,
+    fullWidth: 8192, fullHeight: 8192, fullUrl: "/full",
+  });
+  let shown = small;
+  small.replaceWith = (next) => { shown = next; };
+  assert.equal(context.testCmp.fullSize(small).join("x"), "8192x8192");
+
+  context.testCmp.syncDetail({ clientWidth: 2048, children: [small] });
+  assert.equal(get("comparisonDetails").textContent, "");
+  context.testCmp.syncDetail({ clientWidth: 8192, children: [small] });
+  context.testCmp.syncDetail({ clientWidth: 8192, children: [small] });
+  assert.equal(shown, small);
+  assert.match(get("comparisonDetails").textContent, /Loading full detail/);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(shown, small);
+  assert.match(get("comparisonDetails").textContent, /couldn't be loaded/);
+  // A failed load is tried again.
+  context.testCmp.syncDetail({ clientWidth: 8192, children: [small] });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(loaded, ["/full", "/full"]);
+  assert.equal(shown.naturalWidth, 8192);
+  assert.equal(shown.className, "comparison-upscaled");
+  assert.equal(get("comparisonDetails").textContent, "Sharper 8192×8192");
+});
+
+test("comparison reads the texture's real size from the reduced copy's response", async () => {
+  const requested = [];
+  const revoked = [];
+  const context = {
+    document: {}, window: {}, console, Number,
+    fetch: async (url) => {
+      requested.push(url);
+      return { ok: true, blob: async () => ({}), headers: { get: () => (url.includes("small") ? "1024x512" : "8192x4096") } };
+    },
+    URL: { createObjectURL: () => "blob:1", revokeObjectURL: (url) => revoked.push(url) },
+    Image: function Image() {
+      return Object.assign(makeDomElement("", "img"), { naturalWidth: 1024, naturalHeight: 512, async decode() {} });
+    },
+  };
+  vm.runInNewContext(readGui("comparison.js").replace(/^(\s*)export\s+/gm, "$1")
+    + "\nglobalThis.testCmp = { loadFittedImage };\n", context);
+  const { signal } = new AbortController();
+  const big = await context.testCmp.loadFittedImage("/x?big", "", signal);
+  assert.deepEqual([big.fullWidth, big.fullHeight, big.fullUrl], [8192, 4096, "/x?big"]);
+  const small = await context.testCmp.loadFittedImage("/x?small", "", signal);
+  assert.equal(small.fullUrl, undefined);
+  assert.deepEqual(requested, ["/x?big&fit=1", "/x?small&fit=1"]);
+  assert.deepEqual(revoked, ["blob:1", "blob:1"]);
+});
+
+test("status redraws keep loaded pictures, and the log follows only from its end", () => {
+  const source = bundle(["state", "api", "core", "graphics_schema", "apply", "tanks", "draft", "shell", "dashboard", "vehicles"])
+    + "\nglobalThis.testParts = { setHtml, appendLogNodes };\n";
+  const context = {
+    document: { getElementById: () => null, querySelectorAll: () => [], querySelector: () => null },
+    window: {}, URLSearchParams, console, setTimeout, clearTimeout,
+  };
+  vm.runInNewContext(source, context);
+  let writes = 0;
+  const box = { checked: true, defaultChecked: false };
+  const list = { childElementCount: 1, querySelectorAll: () => [box], set innerHTML(_) { writes += 1; } };
+  context.testParts.setHtml(list, "<img>");
+  context.testParts.setHtml(list, "<img>");
+  assert.equal(writes, 1);
+  assert.equal(box.checked, false);
+  context.testParts.setHtml(list, "<b>");
+  assert.equal(writes, 2);
+
+  const log = (scrollTop) => {
+    const tail = { scrollTop, scrollHeight: 1000, clientHeight: 200, childElementCount: 1, appendChild() { this.scrollHeight += 20; } };
+    context.testParts.appendLogNodes(tail, {});
+    return tail.scrollTop;
+  };
+  assert.equal(log(800), 1020);
+  assert.equal(log(300), 300);
 });
 
 test("vehCategoryBar supports Arrow/Home/End roving tabindex and broken preview image disables button", () => {
@@ -311,14 +437,20 @@ test("vehCategoryBar supports Arrow/Home/End roving tabindex and broken preview 
   const previewBtn = makeDomElement("", "button");
   previewBtn.disabled = false;
   let replacedNode = null;
+  const retries = [];
+  context.setTimeout = (fn) => retries.push(fn);
   const imgTarget = {
+    dataset: {},
     matches: (sel) => sel.includes(".catalog-preview-image"),
     closest: (sel) => (sel === "button.camo-card-preview" ? previewBtn : null),
     replaceWith: (node) => { replacedNode = node; },
   };
-  for (const fn of docListeners.get("error") || []) {
-    fn({ target: imgTarget });
-  }
+  const failImage = () => { for (const fn of docListeners.get("error") || []) fn({ target: imgTarget }); };
+  failImage();
+  assert.equal(retries.length, 1);
+  assert.equal(replacedNode, null);
+  failImage();
+  assert.equal(retries.length, 1);
   assert.equal(previewBtn.disabled, true);
   assert.equal(previewBtn.title, "Preview unavailable");
   assert.equal(replacedNode.textContent, "Preview unavailable");
@@ -461,8 +593,8 @@ async function runAppBoot(fetchImpl) {
   const appSrc = readGui("app.js")
     .replace(/^import\s[^;]*;\r?\n/gm, "")
     .replace(/connectSSE\(\);/, "");
-  const fullSrc = bundle(["state", "api", "core", "graphics_schema", "apply", "tanks", "draft", "close", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings", "events"])
-    + "\nglobalThis.bindWorkspaces = globalThis.bindPalette = globalThis.bindDeveloperMode = globalThis.syncDeveloperMode = globalThis.bindComparisonDialog = globalThis.bindAccountsAndAutomation = globalThis.syncAccounts = globalThis.loadAutomation = globalThis.renderAccountsUI = globalThis.renderAutomationSettings = globalThis.handleAutomationSSE = globalThis.bindAudio = globalThis.syncAmbience = globalThis.playNotificationChime = () => {};\nbindEvents = () => {};\n"
+  const fullSrc = bundle(["state", "api", "core", "graphics_schema", "apply", "tanks", "draft", "close", "shell", "dashboard", "vehicles", "shadows", "settings_model", "settings", "context_menu", "events"])
+    + "\nglobalThis.bindWorkspaces = globalThis.bindDeveloperMode = globalThis.syncDeveloperMode = globalThis.bindComparisonDialog = globalThis.bindAccountsAndAutomation = globalThis.syncAccounts = globalThis.loadAutomation = globalThis.renderAccountsUI = globalThis.renderAutomationSettings = globalThis.handleAutomationSSE = globalThis.bindAudio = globalThis.syncAmbience = () => {};\nbindEvents = () => {};\n"
     + appSrc;
 
   const context = {
@@ -650,6 +782,206 @@ test("skin.css takes every colour from tokens.css", () => {
 test("Defeat text is readable, and the page's sound and optimizer wording is true", () => {
   assert.match(readGui("css/pages.css"), /\.result-loss\s*\{\s*color:\s*var\(--err-text\)/);
   const html = readGui("index.html");
-  assert.match(html, /Background music needs your own file/);
+  assert.match(html, /To use your own music, put garage_ambience\.mp3/);
   assert.doesNotMatch(html, /efficiency cores/);
+});
+
+test("unified controls, context menu, and QoL hooks are wired cleanly", () => {
+  const html = readGui("index.html");
+  const skin = readGui("css/skin.css");
+  const ctxJs = readGui("js/context_menu.js");
+  const workspacesCss = readGui("css/workspaces.css");
+
+  assert.match(html, /id="toolsMenu"[^>]*class="[^"]*popup-menu|class="[^"]*popup-menu[^"]*"[^>]*id="toolsMenu"/);
+  assert.match(html, /id="contextMenu"[^>]*role="menu"/);
+  assert.match(html, /id="graphicsSearch"/);
+  assert.match(html, /id="btnCopyLog"/);
+  assert.match(html, /class="filter-btn filter-check"[^>]*><input type="checkbox" class="sr-only" id="garageFavorites"/);
+  assert.match(html, /role="switch" id="chkReplayMods"/);
+  assert.match(skin, /\.popup-menu\s*\{/);
+  assert.match(skin, /input\[type="range"\]/);
+  assert.match(skin, /\.filter-btn:hover:not\(:disabled\):not\(:has\(input:disabled\)\)/);
+  assert.match(workspacesCss, /@keyframes panel-in \{ from \{ opacity:\.72; \} to \{ opacity:1; \} \}/);
+  assert.match(ctxJs, /#vehiclesCatalog \.tank-card-add/);
+  assert.match(ctxJs, /button\[id\^='compare'\]/);
+  assert.match(ctxJs, /\[data-clear-tank\]/);
+  assert.match(ctxJs, /role", "menuitemcheckbox"/);
+  assert.match(ctxJs, /menu\.contains\(event\.target\)/);
+});
+
+test("context_menu.js runtime: opens menu, uses menuitemcheckbox, ignores internal scroll, passes through text inputs", () => {
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const menuChildren = [];
+  const menuEl = {
+    id: "contextMenu",
+    hidden: true,
+    style: {},
+    replaceChildren() { menuChildren.length = 0; },
+    appendChild(child) { menuChildren.push(child); },
+    contains(node) { return node === menuEl || menuChildren.includes(node); },
+    getBoundingClientRect: () => ({ width: 200, height: 120 }),
+    querySelector: (sel) => menuChildren.find((c) => c.attrs?.role === "menuitem" || c.attrs?.role === "menuitemcheckbox") || null,
+    querySelectorAll: () => menuChildren.filter((c) => c.attrs?.role === "menuitem" || c.attrs?.role === "menuitemcheckbox"),
+    addEventListener(type, fn) { (menuEl._listeners ||= new Map()).set(type, fn); },
+  };
+  const makeEl = (tag) => ({
+    tagName: tag.toUpperCase(),
+    className: "",
+    textContent: "",
+    attrs: {},
+    children: [],
+    setAttribute(k, v) { this.attrs[k] = String(v); },
+    getAttribute(k) { return this.attrs[k] ?? null; },
+    appendChild(c) { this.children.push(c); },
+    addEventListener(type, fn) { (this._listeners ||= new Map()).set(type, fn); },
+    focus() { this.focused = true; },
+  });
+  class FakeElement {}
+  class FakeNode {}
+
+  const fullSrc = bundle(["state", "api", "graphics_schema", "shell", "shadows", "context_menu"])
+    + "\nglobalThis.__ctx = { bindContextMenu, registerContextMenu, closeContextMenu };\n";
+
+  const ctx = {
+    Element: FakeElement,
+    Node: FakeNode,
+    Event: class { constructor(t) { this.type = t; } },
+    MouseEvent: class { constructor(t) { this.type = t; } },
+    document: {
+      getElementById: (id) => (id === "contextMenu" ? menuEl : null),
+      createElement: makeEl,
+      createTextNode: (t) => ({ nodeValue: t }),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      contains: () => true,
+      activeElement: null,
+      addEventListener(type, fn) { docListeners.set(type, fn); },
+    },
+    window: {
+      innerWidth: 1440,
+      innerHeight: 900,
+      getSelection: () => ({ isCollapsed: true, toString: () => "" }),
+      addEventListener(type, fn) { winListeners.set(type, fn); },
+    },
+    navigator: {},
+    console,
+    setTimeout,
+    clearTimeout,
+  };
+  vm.runInNewContext(fullSrc, ctx);
+  ctx.__ctx.bindContextMenu();
+
+  // 1. Register a checkable item and fire contextmenu
+  ctx.__ctx.registerContextMenu(".custom-item", () => [
+    { header: "Tank" },
+    { label: "Upscale", checked: true, action: () => {} },
+  ]);
+  const target = Object.assign(new FakeElement(), {
+    closest: (sel) => (sel === ".custom-item" ? target : null),
+  });
+  let prevented = false;
+  docListeners.get("contextmenu")({
+    target,
+    clientX: 1400,
+    clientY: 880,
+    preventDefault() { prevented = true; },
+  });
+  assert.equal(prevented, true);
+  assert.equal(menuEl.hidden, false);
+  // Viewport clamped: 1440 - 200 - 8 = 1232, 900 - 120 - 8 = 772
+  assert.equal(menuEl.style.left, "1232px");
+  assert.equal(menuEl.style.top, "772px");
+  const checkItem = menuChildren.find((c) => c.attrs?.role === "menuitemcheckbox");
+  assert.ok(checkItem, "expected menuitemcheckbox role");
+  assert.equal(checkItem.attrs["aria-checked"], "true");
+
+  // 2. Scrolling INSIDE #contextMenu must NOT close it
+  winListeners.get("scroll")({ target: menuEl });
+  assert.equal(menuEl.hidden, false);
+
+  // 3. Scrolling outside #contextMenu closes it
+  winListeners.get("scroll")({ target: new FakeNode() });
+  assert.equal(menuEl.hidden, true);
+
+  // 4. Native passthrough for text <input>
+  const textInput = Object.assign(new FakeElement(), {
+    type: "search",
+    closest: (sel) => (sel === "input" ? textInput : null),
+  });
+  let inputPrevented = false;
+  docListeners.get("contextmenu")({
+    target: textInput,
+    clientX: 100,
+    clientY: 100,
+    preventDefault() { inputPrevented = true; },
+  });
+  assert.equal(inputPrevented, false);
+  assert.equal(menuEl.hidden, true);
+
+  // 5. Default providers match real DOM markup (Add Tank, Graphics Compare, Settings clear-tank)
+  let compareClicked = false;
+  const compareBtn = Object.assign(makeEl("button"), { textContent: "Compare shadows", click() { compareClicked = true; } });
+  const swEl = Object.assign(makeEl("input"), { checked: true, disabled: false, dispatchEvent() {} });
+  const optEl = Object.assign(new FakeElement(), {
+    dataset: { option: "universal_atlas" },
+    closest: (sel) => (sel === "#panel-shadows .option[data-option]" ? optEl : null),
+    querySelector: (sel) => {
+      if (sel.includes("strong")) return { childNodes: [{ textContent: "High-resolution shadows" }] };
+      if (sel.includes('role="switch"')) return swEl;
+      if (sel.includes("button[id^='compare']")) return compareBtn;
+      return null;
+    },
+  });
+  docListeners.get("contextmenu")({
+    target: optEl,
+    clientX: 200,
+    clientY: 200,
+    preventDefault() {},
+  });
+  assert.equal(menuEl.hidden, false);
+  const cmpItem = menuChildren.find((c) => c.children?.some((ch) => ch.children?.some((n) => n.nodeValue === "Compare shadows")));
+  assert.ok(cmpItem, "Graphics Compare shadows item must appear");
+  cmpItem._listeners.get("click")();
+  assert.equal(compareClicked, true);
+
+  let clearTankClicked = false;
+  const clearBtn = Object.assign(makeEl("button"), { disabled: false, click() { clearTankClicked = true; } });
+  const trEl = Object.assign(new FakeElement(), {
+    closest: (sel) => (sel === "#panel-settings tr" ? trEl : null),
+    querySelector: (sel) => (sel === "[data-clear-tank]" ? clearBtn : sel === "th, td" ? { textContent: "Tiger I" } : null),
+  });
+  docListeners.get("contextmenu")({
+    target: trEl,
+    clientX: 200,
+    clientY: 200,
+    preventDefault() {},
+  });
+  const delItem = menuChildren.find((c) => c.className.includes("popup-item-danger"));
+  assert.ok(delItem, "Settings Delete cached tank item must appear for [data-clear-tank]");
+  delItem._listeners.get("click")();
+  assert.equal(clearTankClicked, true);
+});
+
+test("WoT radio buttons, Garage bulk controls, toast dedup, and provider DOM contracts stay in sync", () => {
+  const html = readGui("index.html");
+  const skin = readGui("css/skin.css");
+  const pages = readGui("css/pages.css");
+  const stateJs = readGui("js/state.js");
+  const shellJs = readGui("js/shell.js");
+  const vehiclesJs = readGui("js/vehicles.js");
+  const settingsJs = readGui("js/settings.js");
+  assert.match(html, /id="btnGarageSelect"/);
+  assert.match(html, /id="btnGarageBulk"/);
+  assert.match(html, /id="garageBulkMenu"/);
+  assert.match(html, /id="btnGraphicsSearchClear"/);
+  assert.match(html, /id="compareShadows"/);
+  assert.match(vehiclesJs, /class="tank-card tank-card-add/);
+  assert.match(settingsJs, /data-clear-tank="/);
+  assert.match(skin, /\.choice input\[type="radio"\]\s*\{/);
+  assert.match(skin, /\.choice input\[type="radio"\]:checked::after\s*\{/);
+  assert.match(pages, /\.toast-container\s*\{[^}]*top:\s*72px;/);
+  assert.match(stateJs, /dataset\.toastKey/);
+  assert.match(shellJs, /no active job/);
+  assert.match(readGui("js/core.js"), /function sanitizeJobs\(/);
 });

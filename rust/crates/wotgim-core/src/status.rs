@@ -19,7 +19,8 @@ use crate::paths::{
     valid_ui_tab,
 };
 use crate::pkg_index::{
-    clear_all_pkg_caches, resolve_attachment_assets, scan_camo_catalog, scan_vehicle_catalog,
+    clear_all_pkg_caches, resolve_attachment_assets, scan_camo_catalog, scan_style_catalog,
+    scan_vehicle_catalog,
 };
 use crate::win32::{hardware_gpus, is_wot_running, proxy_ini_int};
 use crate::worker::run_worker_sync_with_stdin;
@@ -29,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -41,6 +42,32 @@ static SHA256_CACHE: OnceLock<Mutex<HashMap<(String, u64, u128), String>>> = Onc
 static SHA256_DISK_LOADED: OnceLock<Mutex<bool>> = OnceLock::new();
 static SHA256_DIRTY: AtomicBool = AtomicBool::new(false);
 static SHA256_PERSIST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static FILE_CACHE_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+// An explicit rescan must also notice replacements preserving size and mtime.
+pub fn invalidate_status_files() {
+    ensure_sha256_disk_loaded();
+    FILE_CACHE_GENERATION.fetch_add(1, Ordering::AcqRel);
+    if let Some(cache) = SHA256_CACHE.get() {
+        cache.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        SHA256_DIRTY.store(true, Ordering::Release);
+    }
+    if let Some(cache) = WOTMOD_META_CACHE.get() {
+        cache.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+}
+
+// A scan just above capacity should not discard every other package at once.
+fn insert_bounded<K: Clone + Eq + std::hash::Hash, V>(
+    cache: &mut HashMap<K, V>, key: K, value: V, capacity: usize,
+) {
+    if cache.len() >= capacity && !cache.contains_key(&key) {
+        if let Some(victim) = cache.keys().next().cloned() {
+            cache.remove(&victim);
+        }
+    }
+    cache.insert(key, value);
+}
 
 fn sha256_cache_file() -> PathBuf {
     local_appdata_wotgim()
@@ -59,7 +86,7 @@ fn ensure_sha256_disk_loaded() {
         if let Ok(map) = serde_json::from_slice::<HashMap<String, (u64, u128, String)>>(&raw) {
             let cache = SHA256_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
             if let Ok(mut g) = cache.lock() {
-                for (path, (sz, mt, hex)) in map {
+                for (path, (sz, mt, hex)) in map.into_iter().take(512) {
                     g.insert((path, sz, mt), hex);
                 }
             }
@@ -90,6 +117,7 @@ fn persist_sha256_cache(map: &HashMap<(String, u64, u128), String>) {
 
 pub fn sha256_file_cached(path: &Path) -> Option<String> {
     ensure_sha256_disk_loaded();
+    let generation = FILE_CACHE_GENERATION.load(Ordering::Acquire);
     let (sz, mt) = file_stat_token(path)?;
     let key = (normcase(&path.to_string_lossy()), sz, mt);
     let cache = SHA256_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
@@ -111,11 +139,10 @@ pub fn sha256_file_cached(path: &Path) -> Option<String> {
     }
     let hex = hex_lower(&hasher.finalize());
     if let Ok(mut g) = cache.lock() {
-        if g.len() > 512 {
-            g.clear();
+        if generation == FILE_CACHE_GENERATION.load(Ordering::Acquire) {
+            insert_bounded(&mut g, key, hex.clone(), 512);
+            SHA256_DIRTY.store(true, Ordering::Release);
         }
-        g.insert(key, hex.clone());
-        SHA256_DIRTY.store(true, Ordering::Release);
     }
     Some(hex)
 }
@@ -150,6 +177,7 @@ static WOTMOD_META_CACHE: OnceLock<Mutex<HashMap<(String, u64, u128), WotmodMeta
     OnceLock::new();
 
 pub fn read_wotmod_meta(path: &Path) -> Option<WotmodMeta> {
+    let generation = FILE_CACHE_GENERATION.load(Ordering::Acquire);
     let (sz, mt) = file_stat_token(path)?;
     let key = (normcase(&path.to_string_lossy()), sz, mt);
     let cache = WOTMOD_META_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
@@ -184,10 +212,9 @@ pub fn read_wotmod_meta(path: &Path) -> Option<WotmodMeta> {
         dds_entries,
     };
     if let Ok(mut g) = cache.lock() {
-        if g.len() > 256 {
-            g.clear();
+        if generation == FILE_CACHE_GENERATION.load(Ordering::Acquire) {
+            insert_bounded(&mut g, key, meta.clone(), 256);
         }
-        g.insert(key, meta.clone());
     }
     Some(meta)
 }
@@ -359,6 +386,7 @@ pub fn match_garage_snapshot(game_dir: &str) -> Value {
     };
     let identity = crate::accounts::parse_account_identity(Some(&snap));
     let (stale, stale_reason) = crate::accounts::snapshot_staleness(snap.get("updated_at"), crate::accounts::unix_now());
+    let snap_style_format = snap.get("style_format").and_then(|v| v.as_i64()).unwrap_or(0);
     let vehicles_arr = snap
         .get("vehicles")
         .and_then(|v| v.as_array())
@@ -381,8 +409,9 @@ pub fn match_garage_snapshot(game_dir: &str) -> Value {
     let attach_vec: Vec<i64> = all_attach_ids.into_iter().collect();
     let attach_catalog = resolve_attachment_assets(game_dir, &attach_vec);
 
-    // Lazy camo lookup
+    // Lazy camo & style lookups
     let mut camo_lookup: Option<HashMap<String, String>> = None;
+    let mut style_lookup: Option<HashMap<i64, crate::pkg_index::StyleInfo>> = None;
     let mut vehicles_out = Map::new();
     let mut equipped_camos: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut missing_camos: BTreeSet<String> = BTreeSet::new();
@@ -409,37 +438,53 @@ pub fn match_garage_snapshot(game_dir: &str) -> Value {
         let tier = obj.get("tier").and_then(|v| v.as_i64()).unwrap_or(0);
 
         let mut styles = Vec::new();
+        let mut seen_style_keys: HashSet<(i64, String)> = HashSet::new();
         let mut skin_dirs = Vec::new();
         let mut seen_skins = HashSet::new();
         if let Some(st_arr) = obj.get("styles").and_then(|v| v.as_array()) {
             for st in st_arr {
                 let Some(so) = st.as_object() else { continue };
-                let models_set = so
+                let sid = so.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+                let mut models_set = so
                     .get("models_set")
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .trim()
                     .to_string();
+                let mut resolved_name = String::new();
+                let mut name_verified = false;
+                if sid > 0 {
+                    let map = style_lookup.get_or_insert_with(|| scan_style_catalog(game_dir));
+                    if let Some(cat_st) = map.get(&sid) {
+                        if models_set.is_empty() && !cat_st.models_set.is_empty() {
+                            models_set = cat_st.models_set.clone();
+                        }
+                        if !cat_st.name.is_empty() {
+                            resolved_name = cat_st.name.clone();
+                            name_verified = true;
+                        }
+                    }
+                }
+                if resolved_name.is_empty()
+                    && snap_style_format >= 2
+                    && so.get("name_verified").and_then(|v| v.as_bool()) != Some(false)
+                {
+                    if let Some(raw_name) = so.get("name").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()) {
+                        resolved_name = raw_name.to_string();
+                        name_verified = so.get("name_verified").and_then(|v| v.as_bool()).unwrap_or(true);
+                    }
+                }
                 let is_3d = so.get("is_3d").and_then(|v| v.as_bool()).unwrap_or(false)
                     || !models_set.is_empty();
-                let sname = so
-                    .get("name")
-                    .and_then(|v| v.as_str())
-                    .filter(|s| !s.is_empty())
-                    .map(|s| s.to_string())
-                    .unwrap_or_else(|| {
-                        if models_set.is_empty() {
-                            "Style".to_string()
-                        } else {
-                            models_set.clone()
-                        }
-                    });
-                styles.push(json!({
-                    "id": so.get("id").and_then(|v| v.as_i64()).unwrap_or(0),
-                    "name": sname,
-                    "is_3d": is_3d,
-                    "models_set": models_set,
-                }));
+                if seen_style_keys.insert((sid, models_set.clone())) {
+                    styles.push(json!({
+                        "id": sid,
+                        "name": resolved_name,
+                        "name_verified": name_verified,
+                        "is_3d": is_3d,
+                        "models_set": models_set,
+                    }));
+                }
                 if is_3d && !models_set.is_empty() && seen_skins.insert(models_set.clone()) {
                     skin_dirs.push(models_set);
                 }
@@ -1925,6 +1970,7 @@ pub fn bootstrap_payload_result(
     let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
     if rescan {
         clear_all_pkg_caches();
+        invalidate_status_files();
         let _ = scan_vehicle_catalog(game_dir, true);
     }
     let mut status = get_unified_status(game_dir, &paths.out_dir, &cfg, app_root, false);
@@ -1966,11 +2012,18 @@ pub fn bootstrap_payload_result(
     if let Some(mode) = gui_state.get("interface_mode").and_then(Value::as_str) {
         ui_state.insert("interface_mode".into(), Value::String(mode.into()));
     }
-    if let Some(palette) = gui_state.get("palette").and_then(Value::as_str) {
-        ui_state.insert("palette".into(), Value::String(palette.into()));
-    }
     if let Some(audio) = gui_state.get("audio").filter(|v| v.is_object()) {
         ui_state.insert("audio".into(), audio.clone());
+    }
+    if let Some(favs) = gui_state.get("favorite_vehicles").and_then(Value::as_array) {
+        let clean: Vec<Value> = favs
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|s| !s.is_empty() && s.len() <= 96)
+            .take(500)
+            .map(|s| Value::String(s.to_string()))
+            .collect();
+        ui_state.insert("favorite_vehicles".into(), Value::Array(clean));
     }
     if let Some(sec) = gui_state
         .get("settings_section")
@@ -2008,8 +2061,10 @@ pub fn bootstrap_payload(
 static STORAGE_USAGE_CACHE: OnceLock<Mutex<HashMap<String, (Instant, Value)>>> =
     OnceLock::new();
 const STORAGE_USAGE_TTL: Duration = Duration::from_secs(20);
+static STORAGE_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 pub fn invalidate_storage_usage_cache() {
+    STORAGE_GENERATION.fetch_add(1, Ordering::AcqRel);
     if let Some(m) = STORAGE_USAGE_CACHE.get() {
         if let Ok(mut g) = m.lock() {
             g.clear();
@@ -2034,6 +2089,7 @@ pub fn storage_payload(
         },
     });
     if include_usage {
+        let generation = STORAGE_GENERATION.load(Ordering::Acquire);
         let cache = STORAGE_USAGE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
         let now = Instant::now();
         let mut scanned: HashMap<String, Value> = HashMap::new();
@@ -2058,10 +2114,9 @@ pub fn storage_payload(
                         let computed = serde_json::to_value(dir_size_and_free(dir))
                             .unwrap_or_else(|_| json!({}));
                         if let Ok(mut g) = cache.lock() {
-                            if g.len() > 32 {
-                                g.clear();
+                            if generation == STORAGE_GENERATION.load(Ordering::Acquire) {
+                                insert_bounded(&mut g, norm.clone(), (Instant::now(), computed.clone()), 32);
                             }
-                            g.insert(norm.clone(), (Instant::now(), computed.clone()));
                         }
                         computed
                     }
@@ -2504,6 +2559,17 @@ fn attachments_entries_match(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bounded_cache_preserves_other_entries_at_capacity() {
+        let mut cache = HashMap::from([(1, 10), (2, 20), (3, 30)]);
+        insert_bounded(&mut cache, 2, 21, 3);
+        assert_eq!(cache.len(), 3);
+        assert_eq!(cache[&2], 21);
+        insert_bounded(&mut cache, 4, 40, 3);
+        assert_eq!(cache.len(), 3);
+        assert_eq!(cache[&4], 40);
+    }
 
     #[test]
     fn proxy_build_metadata_is_optional_and_line_ending_independent() {

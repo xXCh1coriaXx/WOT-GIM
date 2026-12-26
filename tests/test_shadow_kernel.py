@@ -99,7 +99,7 @@ class FilterTests(unittest.TestCase):
             self.assertLess(margin, 12 / size)
 
     def test_bias_cap_follows_the_atlas_width(self):
-        # FSR replays run the stock 2048-texel atlas without front-culled casters: a 0.5 cm cap
+        # Stock 2048-texel atlases run without front-culled casters: a 0.5 cm cap
         # striped lit armour there. The proxy's atlases are 4096+ texels and keep the tight cap.
         limit = sk._temp(sk.DERIVATIVE, "y")
         self.assertIn(sk._instruction(sk.LT, sk._dest(sk.DERIVATIVE, "y"),

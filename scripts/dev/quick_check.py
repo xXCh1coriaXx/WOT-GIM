@@ -557,7 +557,8 @@ def main():
 
     elapsed = time.monotonic() - start
     budget = 10 if args.fast else 45
-    print(f"Checks {elapsed:.2f}s (target {budget}s)")
+    budget_exceeded = elapsed > budget
+    print(f"Checks {elapsed:.2f}s (target {budget}s)" + (" - budget exceeded" if budget_exceeded else ""))
     if args.full:
         if fixture_status == "blocked":
             blocked_suites.extend(["proxy", "cpu_opt"])
@@ -566,10 +567,13 @@ def main():
             ok = run("Proxy", sys.executable, "-B", "shadows/proxy/build_proxy.py") and ok
             ok = run("CPU Opt", sys.executable, "-B", "shadows/cpu_opt/build_cpu_opt.py") and ok
 
+    passed = bool(ok and not blocked_suites and not budget_exceeded)
     if report_path is not None:
         report = {
             "run_id": run_id,
-            "passed": bool(ok and not blocked_suites),
+            "passed": passed,
+            "budget_sec": budget,
+            "budget_exceeded": budget_exceeded,
             "independent_passed": bool(ok),
             "fixture_status": fixture_status,
             "missing_inputs": missing_inputs,
@@ -581,7 +585,7 @@ def main():
         report_path.parent.mkdir(parents=True, exist_ok=True)
         report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
 
-    return int(not ok or bool(blocked_suites) or elapsed > budget)
+    return int(not passed)
 
 
 if __name__ == "__main__":

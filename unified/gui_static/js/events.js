@@ -8,7 +8,8 @@ import { TANK_EDITS, tankInfo } from "./tanks.js";
 import { hasUnsavedEdits, renderActivityQueue, updateApplyArea } from "./draft.js";
 import { bindCloseFlow } from "./close.js";
 import { bindShell, confirmDialog, setDrawerOpen, showPage } from "./shell.js";
-import { bindGarageFilters, renderGarageTiles, renderMyTanks } from "./dashboard.js";
+import { copyText } from "./context_menu.js";
+import { bindGarageFilters, isGarageSelecting, renderGarageTiles, renderMyTanks, runGarageBulkAction, setGarageSelectMode, toggleFavoriteVehicle, toggleGarageSelection } from "./dashboard.js";
 import {
   addPickedTanks, addVehicleToConfig, pickTank, getVehicleState, loadActiveVehicleTextures, loadCatalog, openVehicleSizeLabels,
   invalidateVehicleTextures, renderActiveVehicleTextures, renderCamoCatalog, renderCatalogPage, renderCurrentAttachmentSelections,
@@ -16,7 +17,7 @@ import {
   unavailableTextures, updateCamoControls,
 } from "./vehicles.js";
 import {
-  applyPreset, applyShadowDeps, collectShadowsConfig, versionBlocksNative, enableReflectionParts, renderShadowFeatureChips, renderTierBadges,
+  applyPreset, applyShadowDeps, collectShadowsConfig, versionBlocksNative, enableReflectionParts, renderShadowFeatureChips, renderTierBadges, resetShadowOption,
 } from "./shadows.js";
 import { bindReplayEvents } from "./replays.js";
 import { bindInspectorEvents } from "./inspector.js";
@@ -33,6 +34,16 @@ import { openTextureComparison } from "../comparison.js";
         return;
       }
       if (!event.target.matches?.(".vehicle-preview-image, .catalog-preview-image")) return;
+      // One retry: the app may just be busy or restarting.
+      const image = event.target;
+      if (!image.dataset.retried) {
+        image.dataset.retried = "1";
+        setTimeout(() => {
+          if (!image.isConnected) return;
+          image.src = image.src;
+        }, 5000);
+        return;
+      }
       const previewBtn = event.target.closest("button.camo-card-preview");
       if (previewBtn) {
         previewBtn.disabled = true;
@@ -208,6 +219,11 @@ import { openTextureComparison } from "../comparison.js";
       mutateDraftTank(dialog.dataset.key, t => TANK_EDITS.quality(t, choice.dataset.scale), { refreshTextures: true });
     });
     $("myTanksGrid").addEventListener("click", (e) => {
+      const favBtn = e.target.closest("[data-favorite]");
+      if (favBtn) {
+        toggleFavoriteVehicle(favBtn.dataset.favorite);
+        return;
+      }
       const gear = e.target.closest("[data-quality]");
       if (gear) {
         const tank = state.draft?.tanks?.find(t => t.key === gear.dataset.quality);
@@ -225,6 +241,10 @@ import { openTextureComparison } from "../comparison.js";
       if (e.target.closest("[data-add-slot]")) return $("btnGoAddVehicle").click();
       const card = e.target.closest("[data-tank-key]");
       if (!card || !state.draft) return;
+      if (isGarageSelecting()) {
+        toggleGarageSelection(card.dataset.tankKey);
+        return;
+      }
       state.catalogReturnTo = "tanks";
       state.activeVehicle = card.dataset.tankKey;
       state.vehicleView = "mine";
@@ -304,6 +324,10 @@ import { openTextureComparison } from "../comparison.js";
     };
     $("vehQuality").addEventListener("change", onVehicleScaleChange);
     $("vehAnmScale").addEventListener("change", onVehicleScaleChange);
+    $("vehFavoriteBtn")?.addEventListener("click", () => {
+      const tank = (state.draft?.tanks || state.config?.tanks)?.find((t) => t.key === state.activeVehicle);
+      if (tank) toggleFavoriteVehicle(tank.vehicle_dir);
+    });
     $("vehOptEnabled").addEventListener("change", (e) => {
       if (!state.activeVehicle) return;
       mutateDraftTank(state.activeVehicle, (t) => TANK_EDITS.enabled(t, e.target.checked));
@@ -345,6 +369,32 @@ import { openTextureComparison } from "../comparison.js";
     $("btnDeleteVehicle").addEventListener("click", () => {
       if (state.activeVehicle) deleteConfiguredTank(state.activeVehicle);
     });
+    document.addEventListener("gim:remove-tank", (e) => {
+      const key = e.detail?.key;
+      if (key) deleteConfiguredTank(key);
+    });
+    document.addEventListener("gim:rebuild-tank", (e) => {
+      const key = e.detail?.key;
+      if (key) buildVehicle(key);
+    });
+    document.addEventListener("gim:remove-tanks-bulk", async (e) => {
+      const keys = Array.isArray(e.detail?.keys) ? e.detail.keys : [];
+      if (!keys.length || !state.draft) return;
+      const ok = await confirmDialog({
+        title: `Remove ${keys.length} ${keys.length === 1 ? "tank" : "tanks"}?`,
+        text: "They leave your Garage when you apply. Discard your changes to bring them back.",
+        action: `Remove ${keys.length} ${keys.length === 1 ? "tank" : "tanks"}`,
+        danger: true,
+      });
+      if (!ok) return;
+      const drop = new Set(keys);
+      state.draft.tanks = (state.draft.tanks || []).filter((t) => !drop.has(t.key));
+      if (drop.has(state.activeVehicle)) state.activeVehicle = state.draft.tanks[0]?.key || "";
+      setGarageSelectMode(false);
+      renderMyTanks({ force: true });
+      updateApplyArea();
+      toast(`Removed ${keys.length} ${keys.length === 1 ? "tank" : "tanks"} from draft.`, "ok");
+    });
     ["vehTexSearch", "vehTexType", "vehTexBuiltOnly", "vehTexCachedOnly"].forEach((id) => {
       const fn = id === "vehTexSearch" ? debounce(() => renderActiveVehicleTextures(), 150) : () => renderActiveVehicleTextures();
       $(id).addEventListener(id === "vehTexSearch" ? "input" : "change", fn);
@@ -376,6 +426,12 @@ import { openTextureComparison } from "../comparison.js";
       }
     };
     $("panel-shadows").addEventListener("change", onShadowsEdit);
+    $("panel-shadows").addEventListener("click", (event) => {
+      const btn = event.target.closest?.("[data-reset-option]");
+      if (!btn || !state.draft) return;
+      const target = resetShadowOption(btn.dataset.resetOption);
+      if (target) onShadowsEdit({ target });
+    });
     $("shDiagnosticLogs").addEventListener("change", (event) => {
       if (!state.developerMode || !state.draft) return;
       state.draft.shadows = { ...state.draft.shadows, diagnostic_logs: event.target.checked };
@@ -408,7 +464,7 @@ import { openTextureComparison } from "../comparison.js";
 
     // Add tank: the whole list is loaded once; every filter only re-renders it.
     const showFirstResults = () => {
-      state.catalogShown = PAGE_SIZE;
+      state.catalogPage = 1;
       renderCatalogPage();
     };
     $("catalogSearch").addEventListener("input", debounce(showFirstResults, 120));
@@ -429,15 +485,20 @@ import { openTextureComparison } from "../comparison.js";
       showFirstResults();
     });
     $("btnCatalogRescan").addEventListener("click", () => loadCatalog(true));
-    $("btnCatalogMore").addEventListener("click", () => {
-      const wasFocused = document.activeElement === $("btnCatalogMore");
-      const prevCount = state.catalogShown;
-      state.catalogShown += PAGE_SIZE;
+    $("catalogPager")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-catalog-page]");
+      if (!btn || btn.disabled) return;
+      const next = Number(btn.dataset.catalogPage);
+      if (!Number.isFinite(next) || next < 1 || next === state.catalogPage) return;
+      state.catalogPage = next;
       renderCatalogPage();
-      if (wasFocused && $("btnCatalogMore").hidden) {
-        const buttons = $("catalogGrid")?.querySelectorAll?.(".tank-card-add button") || [];
-        (buttons[prevCount] || buttons[buttons.length - 1] || $("catalogSearch"))?.focus?.();
-      }
+      $("vehiclesCatalog")?.scrollIntoView?.({ block: "start", behavior: "instant" });
+    });
+    $("catalogAddedGrid")?.addEventListener("click", (e) => {
+      const openBtn = e.target.closest("[data-open-added-tank]");
+      if (!openBtn) return;
+      state.activeVehicle = openBtn.dataset.openAddedTank;
+      switchVehicleView("mine");
     });
     const updateAttachmentSelection = (event) => {
       const id = Number(event.target.dataset.attachmentId);
@@ -503,7 +564,20 @@ import { openTextureComparison } from "../comparison.js";
     });
     $("catalogGrid").addEventListener("change", (e) => {
       const box = e.target.closest?.(".tank-pick");
-      if (box) pickTank(box.dataset, box.checked);
+      if (!box) return;
+      box.closest(".tank-card-add")?.classList.toggle("is-picked", box.checked);
+      pickTank(box.dataset, box.checked);
+    });
+    $("btnCatalogSelectAll")?.addEventListener("click", () => {
+      const boxes = [...($("catalogGrid")?.querySelectorAll(".tank-pick") || [])];
+      if (!boxes.length) return;
+      const anyUnchecked = boxes.some((box) => !box.checked);
+      for (const box of boxes) {
+        if (box.checked === anyUnchecked) continue;
+        box.checked = anyUnchecked;
+        box.closest(".tank-card-add")?.classList.toggle("is-picked", anyUnchecked);
+        pickTank(box.dataset, anyUnchecked);
+      }
     });
     $("btnCatalogAddPicked").addEventListener("click", async (e) => {
       const button = e.currentTarget;
@@ -527,7 +601,17 @@ import { openTextureComparison } from "../comparison.js";
         return;
       }
       const btn = e.target.closest(".btn-add-catalog");
-      if (!btn) return;
+      if (!btn) {
+        if (e.target.closest("button, input, a")) return;
+        const card = e.target.closest(".tank-card-add:not(.is-added)");
+        const box = card?.querySelector(".tank-pick");
+        if (box) {
+          box.checked = !box.checked;
+          card.classList.toggle("is-picked", box.checked);
+          pickTank(box.dataset, box.checked);
+        }
+        return;
+      }
       btn.disabled = true;
       try {
         await addVehicleToConfig(btn.dataset.nation, btn.dataset.dir, btn.dataset.name, btn.dataset.tier);
@@ -535,7 +619,7 @@ import { openTextureComparison } from "../comparison.js";
         btn.disabled = false;
       }
       if (state.vehicleView === "catalog" && state.page === "vehicles") {
-        $("catalogGrid").querySelector(`[data-open-added-tank="${state.activeVehicle}"]`)?.focus();
+        $("catalogAddedGrid")?.querySelector(`[data-open-added-tank="${state.activeVehicle}"]`)?.focus();
       }
     });
 
@@ -544,6 +628,9 @@ import { openTextureComparison } from "../comparison.js";
     bindReplayEvents();
 
     // Activity footer
+    $("btnCopyLog")?.addEventListener("click", () => {
+      copyText($("logTail")?.textContent || "", "Copied activity log");
+    });
     $("btnClearLog").addEventListener("click", () => {
       clearPendingLog();
       $("logTail").innerHTML = "";
@@ -553,4 +640,213 @@ import { openTextureComparison } from "../comparison.js";
       }
     });
     $("btnToggleDrawer").addEventListener("click", () => setDrawerOpen(state.drawerCollapsed));
+
+    // Garage Select mode & Bulk menu (keyboard + click accessible)
+    $("btnGarageSelect")?.addEventListener("click", () => setGarageSelectMode(!isGarageSelecting()));
+    const bulkBtn = $("btnGarageBulk");
+    const bulkMenu = $("garageBulkMenu");
+    if (bulkBtn && bulkMenu) {
+      const bulkItems = () => [...bulkMenu.querySelectorAll("[role=menuitem]:not(:disabled):not([hidden])")];
+      const closeBulk = ({ refocus = false } = {}) => {
+        bulkMenu.hidden = true;
+        bulkBtn.setAttribute("aria-expanded", "false");
+        if (refocus) bulkBtn.focus();
+      };
+      const openBulk = () => {
+        bulkMenu.hidden = false;
+        bulkBtn.setAttribute("aria-expanded", "true");
+        bulkItems()[0]?.focus();
+      };
+      bulkBtn.addEventListener("click", () => (bulkMenu.hidden ? openBulk() : closeBulk()));
+      bulkBtn.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          if (bulkMenu.hidden) openBulk();
+        }
+      });
+      bulkMenu.addEventListener("keydown", (e) => {
+        const list = bulkItems();
+        const idx = list.indexOf(document.activeElement);
+        if (e.key === "Escape") { e.preventDefault(); closeBulk({ refocus: true }); }
+        else if (e.key === "ArrowDown") { e.preventDefault(); list[(idx + 1) % list.length]?.focus(); }
+        else if (e.key === "ArrowUp") { e.preventDefault(); list[(idx + list.length - 1) % list.length]?.focus(); }
+        else if (e.key === "Home") { e.preventDefault(); list[0]?.focus(); }
+        else if (e.key === "End") { e.preventDefault(); list.at(-1)?.focus(); }
+        else if (e.key === "Tab") closeBulk();
+      });
+      bulkMenu.addEventListener("click", (e) => {
+        const item = e.target.closest("[data-bulk-action]");
+        if (!item) return;
+        closeBulk();
+        runGarageBulkAction(item.dataset.bulkAction);
+      });
+      document.addEventListener("click", (e) => {
+        if (!bulkMenu.hidden && !e.target.closest("#garageBulkWrap")) closeBulk();
+      });
+    }
+
+    // Graphics quick filter (live .nav-count match badges + single active tab sync)
+    const graphicsSearch = $("graphicsSearch");
+    const graphicsSearchClear = $("btnGraphicsSearchClear");
+    if (graphicsSearch) {
+      const optionsRoot = graphicsSearch.closest(".graphics-options");
+      let emptyEl = $("graphicsSearchEmpty");
+      if (!emptyEl && optionsRoot) {
+        emptyEl = document.createElement("p");
+        emptyEl.id = "graphicsSearchEmpty";
+        emptyEl.className = "card muted graphics-search-empty";
+        emptyEl.setAttribute("role", "status");
+        emptyEl.hidden = true;
+        optionsRoot.appendChild(emptyEl);
+      }
+      const applyGraphicsFilter = () => {
+        const q = graphicsSearch.value.trim().toLowerCase();
+        const navTabs = [...document.querySelectorAll('#graphicsNav button[role="tab"]')];
+        const panels = navTabs.map((t) => $(t.getAttribute("aria-controls"))).filter(Boolean);
+        if (graphicsSearchClear) graphicsSearchClear.hidden = !q;
+        if (!q) {
+          document.querySelectorAll("#panel-shadows .option.is-filtered-out, #panel-shadows .option-group.is-filtered-out")
+            .forEach((el) => el.classList.remove("is-filtered-out"));
+          navTabs.forEach((tab) => {
+            tab.classList.remove("is-search-empty", "has-search-hits");
+          });
+          const activeTab = navTabs.find((t) => t.getAttribute("aria-selected") === "true") || navTabs[0];
+          const activeId = activeTab?.getAttribute("aria-controls");
+          panels.forEach((p) => { p.hidden = p.id !== activeId; });
+          renderShadowFeatureChips();
+          if (emptyEl) emptyEl.hidden = true;
+          return;
+        }
+        let totalHits = 0;
+        let firstHitTab = null;
+        const hitsByTab = new Map();
+        navTabs.forEach((tab) => {
+          const panel = $(tab.getAttribute("aria-controls"));
+          if (!panel) return;
+          let panelHits = 0;
+          let panelTotal = 0;
+          const groups = panel.classList.contains("option-group")
+            ? [panel]
+            : [...panel.querySelectorAll(".option-group")];
+          groups.forEach((group) => {
+            let groupHits = 0;
+            group.querySelectorAll(".option[data-option]").forEach((opt) => {
+              panelTotal++;
+              const hay = `${opt.dataset.option || ""} ${opt.textContent || ""}`.toLowerCase();
+              const match = hay.includes(q);
+              opt.classList.toggle("is-filtered-out", !match);
+              if (match) groupHits++;
+            });
+            group.classList.toggle("is-filtered-out", groupHits === 0);
+            panelHits += groupHits;
+          });
+          hitsByTab.set(tab, panelHits);
+          tab.classList.toggle("is-search-empty", panelHits === 0);
+          tab.classList.toggle("has-search-hits", panelHits > 0);
+          const badge = tab.querySelector(".nav-count");
+          if (badge && panelTotal > 0) {
+            badge.hidden = false;
+            badge.textContent = String(panelHits);
+          }
+          if (panelHits > 0 && !firstHitTab) firstHitTab = tab;
+          totalHits += panelHits;
+        });
+        const currentTab = navTabs.find((t) => t.getAttribute("aria-selected") === "true") || navTabs[0];
+        const targetTab = (hitsByTab.get(currentTab) || 0) > 0 ? currentTab : firstHitTab;
+        if (targetTab) {
+          navTabs.forEach((t) => {
+            const on = t === targetTab;
+            t.setAttribute("aria-selected", String(on));
+            t.tabIndex = on ? 0 : -1;
+          });
+          const targetId = targetTab.getAttribute("aria-controls");
+          panels.forEach((p) => { p.hidden = p.id !== targetId; });
+        } else {
+          panels.forEach((p) => { p.hidden = true; });
+        }
+        if (emptyEl) {
+          emptyEl.hidden = totalHits > 0;
+          if (totalHits === 0) emptyEl.textContent = `No graphics options match “${graphicsSearch.value.trim()}”.`;
+        }
+      };
+      graphicsSearch.addEventListener("input", applyGraphicsFilter);
+      graphicsSearch.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && graphicsSearch.value) {
+          e.preventDefault();
+          graphicsSearch.value = "";
+          applyGraphicsFilter();
+        }
+      });
+      graphicsSearchClear?.addEventListener("click", () => {
+        graphicsSearch.value = "";
+        applyGraphicsFilter();
+        graphicsSearch.focus();
+      });
+      $("graphicsNav")?.addEventListener("click", (e) => {
+        const tab = e.target.closest?.('button[role="tab"]');
+        if (!tab || !graphicsSearch.value.trim() || !emptyEl) return;
+        const empty = tab.classList.contains("is-search-empty");
+        emptyEl.hidden = !empty;
+        if (empty) {
+          const name = tab.childNodes[0]?.textContent?.trim() || "this section";
+          emptyEl.textContent = `No options in ${name} match “${graphicsSearch.value.trim()}”.`;
+        }
+      });
+      $("panel-shadows")?.addEventListener("change", () => {
+        if (graphicsSearch.value.trim()) applyGraphicsFilter();
+      });
+    }
+
+    // Global keyboard shortcuts (ignored while typing in form controls or when a modal is open)
+    document.addEventListener("keydown", (event) => {
+      if (document.querySelector("dialog[open]")) return;
+      const target = event.target;
+      const typing = target instanceof Element && Boolean(
+        target.closest("input:not([type='checkbox']):not([type='radio']), textarea, select, [contenteditable]")
+      );
+      const focusActiveSearch = () => {
+        const searchIds = {
+          tanks: "garageSearch",
+          shadows: "graphicsSearch",
+          replays: "replaySearchInput",
+          development: "devTaskSearch",
+          vehicles: state.vehicleView === "catalog" ? "catalogSearch" : "vehTexSearch",
+        };
+        const input = $(searchIds[state.page]);
+        if (input && !input.hidden && !input.closest("[hidden]")) {
+          input.focus();
+          input.select?.();
+          return true;
+        }
+        return false;
+      };
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        focusActiveSearch();
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "l") {
+        event.preventDefault();
+        setDrawerOpen(state.drawerCollapsed);
+        return;
+      }
+      if (typing) return;
+      if (event.key === "Escape" && state.page === "tanks" && isGarageSelecting()
+          && $("contextMenu")?.hidden !== false && $("garageBulkMenu")?.hidden !== false && $("toolsMenu")?.hidden !== false) {
+        event.preventDefault();
+        setGarageSelectMode(false);
+        return;
+      }
+      if (event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        if (focusActiveSearch()) event.preventDefault();
+        return;
+      }
+      if (event.altKey && !event.ctrlKey && !event.metaKey && ["1", "2", "3", "4", "5"].includes(event.key)) {
+        const tabs = ["tanks", "shadows", "replays", "settings", "development"];
+        const targetPage = tabs[Number(event.key) - 1];
+        if (targetPage === "development" && !state.developerMode) return;
+        event.preventDefault();
+        showPage(targetPage);
+      }
+    });
   }

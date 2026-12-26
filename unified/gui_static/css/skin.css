@@ -77,7 +77,7 @@
   box-shadow: inset 0 1px 0 var(--go-bevel), inset 0 0 0 1px color-mix(in srgb, var(--gold) 55%, transparent),
     0 2px 8px var(--bevel-dark);
 }
-.btn-go { background: linear-gradient(180deg, var(--btn-go-top), var(--btn-go-bottom)); color: var(--on-accent); }
+.btn-go { background: linear-gradient(180deg, var(--btn-go-top), var(--btn-go-bottom)); color: var(--on-accent); box-shadow: inset 0 1px 0 var(--go-bevel), 0 2px 0 var(--metal-ridge-bottom); }
 .btn-go:hover:not(:disabled) { background: linear-gradient(180deg, var(--btn-go-hover), var(--btn-go-bottom)); }
 .btn-go::after {
   content: "";
@@ -89,13 +89,35 @@
   pointer-events: none;
 }
 .btn-go:hover:not(:disabled)::after { transform: translateX(320%) skewX(-18deg); transition: transform 0.55s ease; }
-.btn-go:disabled { filter: none; background: linear-gradient(180deg, var(--bg-hover), var(--bg-surface)); color: var(--text-dim); }
+.btn-go:active:not(:disabled),
+.btn-stop:active:not(:disabled) {
+  box-shadow: inset 0 2px 6px var(--bevel-dark);
+  transform: translateY(1px);
+}
+.btn-go:disabled {
+  filter: none;
+  background: linear-gradient(180deg, var(--bg-hover), var(--bg-surface));
+  border-color: var(--border-control);
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+/* Cancel while a job runs: the battle button's frame in red, in Apply's place. */
+.btn-stop,
+.btn-stop:hover:not(:disabled) {
+  border: 1px solid var(--go-edge);
+  box-shadow: inset 0 0 0 1px var(--stop-line), inset 0 0 0 2px var(--bevel-dark), inset 0 2px 0 var(--bevel-light), 0 2px 8px var(--bevel-dark);
+  color: var(--text-main);
+}
+.btn-stop { background: linear-gradient(180deg, var(--stop-top), var(--stop-bottom)); }
+.btn-stop:hover:not(:disabled) { background: linear-gradient(180deg, var(--stop-hover-top), var(--stop-hover-bottom)); }
 
 /* Panels. */
 .card, .fold, .apply-hero {
-  background: var(--grain), linear-gradient(160deg, var(--panel-top), var(--panel-bottom));
+  background: repeating-linear-gradient(135deg, transparent 0 4px, var(--plate-sheen) 4px 5px),
+    var(--grain), linear-gradient(160deg, var(--panel-top), var(--panel-bottom));
   border-color: var(--border);
-  box-shadow: inset 0 1px 0 var(--bevel-light), 0 2px 8px var(--shade-soft);
+  box-shadow: inset 0 1px 0 var(--metal-ridge-top), inset 0 -1px 0 var(--metal-ridge-bottom), 0 2px 6px var(--shade-soft);
 }
 .modal {
   background: var(--grain), var(--bg-surface);
@@ -147,6 +169,127 @@ input[type="checkbox"][role="switch"]::after {
 input[type="checkbox"][role="switch"]:checked { background: linear-gradient(180deg, var(--accent-hover), var(--accent)); }
 input[type="checkbox"][role="switch"]:checked::after { background: linear-gradient(180deg, var(--lever-on-top), var(--lever-on-bottom)); }
 
+/* Radio buttons inside choice cards: recessed circular metal socket with amber core. */
+.choice input[type="radio"] {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border-radius: 50%;
+  border: 1px solid var(--border-control);
+  background: var(--slot);
+  box-shadow: inset 0 2px 4px var(--bevel-dark);
+  cursor: pointer;
+}
+.choice input[type="radio"]:hover:not(:disabled) {
+  border-color: var(--gold);
+}
+.choice input[type="radio"]:checked {
+  border-color: var(--gold);
+  background: var(--recess);
+}
+.choice input[type="radio"]:checked::after {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, var(--accent-hover), var(--accent));
+  box-shadow: 0 0 6px var(--accent-soft);
+}
+.choice input[type="radio"]:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* Range sliders: recessed metal slot with a stamped lever thumb (excludes .wipe invisible overlay). */
+input[type="range"] {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  height: 22px;
+  cursor: pointer;
+}
+.wipe input[type="range"] {
+  appearance: auto;
+  -webkit-appearance: auto;
+  height: 100%;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 1px;
+  background: var(--slot);
+  border: 1px solid var(--border-strong);
+  box-shadow: inset 0 1px 3px var(--surface-edge);
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 18px;
+  margin-top: -7px;
+  border-radius: var(--radius);
+  border: 1px solid var(--edge-dark);
+  background: linear-gradient(180deg, var(--lever-on-top), var(--lever-on-bottom));
+  box-shadow: inset 0 1px 0 var(--bevel-light), 0 1px 3px var(--surface-edge);
+}
+input[type="range"]:hover:not(:disabled)::-webkit-slider-thumb {
+  border-color: var(--gold);
+  background: linear-gradient(180deg, var(--accent-hover), var(--accent));
+}
+input[type="range"]::-moz-range-track {
+  height: 6px;
+  border-radius: 1px;
+  background: var(--slot);
+  border: 1px solid var(--border-strong);
+  box-shadow: inset 0 1px 3px var(--surface-edge);
+}
+input[type="range"]::-moz-range-thumb {
+  width: 14px;
+  height: 18px;
+  border-radius: var(--radius);
+  border: 1px solid var(--edge-dark);
+  background: linear-gradient(180deg, var(--lever-on-top), var(--lever-on-bottom));
+  box-shadow: inset 0 1px 0 var(--bevel-light), 0 1px 3px var(--surface-edge);
+}
+input[type="range"]:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* Filter pills: stamped metal toggles matching .btn. */
+.filter-btn {
+  background: linear-gradient(180deg, var(--bg-hover), var(--bg-surface));
+  border-color: var(--edge-dark);
+  box-shadow: inset 0 1px 0 var(--bevel-light), inset 0 0 0 1px var(--border-strong), 0 1px 2px var(--bevel-dark);
+}
+.filter-btn:hover:not(:disabled):not(:has(input:disabled)) {
+  background: linear-gradient(180deg, var(--btn-hover-top), var(--bg-elevated));
+  box-shadow: inset 0 1px 0 var(--bevel-light), inset 0 0 0 1px var(--gold), 0 1px 2px var(--bevel-dark);
+}
+.filter-btn.active,
+.filter-btn[aria-pressed="true"],
+.filter-check:has(input:checked) {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--gold) 22%, var(--bg-hover)), var(--bg-surface));
+  border-color: var(--edge-dark);
+  box-shadow: inset 0 1px 0 var(--bevel-light), inset 0 0 0 1px var(--gold), 0 1px 3px var(--bevel-dark);
+  color: var(--gold);
+}
+
+/* Shared popup & right-click context menus: metal plate with gold hairline. */
+.popup-menu {
+  background: var(--hairline-gold) top / 100% 1px no-repeat, var(--grain), linear-gradient(180deg, var(--panel-top), var(--panel-bottom));
+  border-color: var(--border-strong);
+  box-shadow: inset 0 1px 0 var(--bevel-light), 0 0 0 1px var(--surface-edge), 0 14px 36px var(--shade-deep);
+}
+.popup-item:hover:not(:disabled),
+.popup-item:focus-visible {
+  background: var(--gold-soft);
+  border-color: color-mix(in srgb, var(--gold) 45%, transparent);
+  color: var(--gold);
+}
+.popup-item-danger:hover:not(:disabled),
+.popup-item-danger:focus-visible {
+  background: var(--red-soft);
+  border-color: color-mix(in srgb, var(--red) 55%, transparent);
+  color: var(--err-text);
+}
+
 /* Progress: the loading-bar segments. */
 .progress-bar { border-radius: 1px; border-color: var(--surface-edge); background: var(--slot); box-shadow: inset 0 1px 3px var(--surface-edge); }
 .progress-fill:not(.indeterminate) {
@@ -194,6 +337,16 @@ input[type="checkbox"][role="switch"]:checked::after { background: linear-gradie
 .apply-title { text-shadow: 0 2px 2px var(--surface-edge); }
 .apply-area[data-tone="ok"] .apply-title { color: var(--gold); }
 .drawer-header { background: var(--header-bottom); }
+.card > h3.card-title { padding-bottom: var(--space-2); border-bottom: 1px solid var(--border); }
+#appAudioCard .audio-row + .audio-row, .clean-block + .clean-block { border-top: 1px solid var(--border); padding-top: var(--space-2); }
+#activityNotifBadge {
+  border: 1px solid var(--gold);
+  box-shadow: inset 0 1px 0 var(--metal-ridge-top);
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  font-family: inherit;
+}
+#activityNotifBadge:hover { background: var(--gold-soft); color: var(--gold); }
 
 /* Replays read like battle records. */
 .replay-row { box-shadow: inset 0 1px 0 var(--bevel-light); }
@@ -202,20 +355,8 @@ input[type="checkbox"][role="switch"]:checked::after { background: linear-gradie
 
 .replay-empty { padding: var(--space-6) var(--space-4); border: 1px dashed var(--border-control); border-radius: var(--radius); background: var(--shade-soft); text-align: center; }
 
-/* Accent picker: painted chips. */
-.swatches { display: flex; flex-wrap: wrap; gap: var(--space-3); margin: 0; padding: 0; border: 0; }
-.swatches legend { margin-bottom: var(--space-2); padding: 0; font-weight: 700; }
-.swatch { position: relative; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-surface); cursor: pointer; }
-.swatch:has(input:checked) { border-color: var(--gold); background: var(--gold-soft); }
-.swatch:has(input:focus-visible) { outline: 2px solid var(--gold); outline-offset: 2px; }
-.swatch input { position: absolute; opacity: 0; pointer-events: none; }
-.swatch-chip { width: 18px; height: 18px; border-radius: var(--radius); border: 1px solid var(--surface-edge); box-shadow: inset 0 1px 0 var(--chip-shine); }
-.swatch-gunmetal { background: var(--swatch-gunmetal); }
-.swatch-olive { background: var(--swatch-olive); }
-.swatch-brass { background: var(--swatch-brass); }
-.swatch-steel { background: var(--swatch-steel); }
-
 @media (prefers-reduced-motion: reduce) {
   .vehicle-card, .vehicle-card:hover, .vehicle-card:focus-within { transform: none; transition: none; }
+  .btn-go:active:not(:disabled), .btn-stop:active:not(:disabled) { transform: none; }
   .btn-go::after { display: none; }
 }

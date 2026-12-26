@@ -1,4 +1,4 @@
-import { $, state, toast } from "./state.js";
+import { $, escapeHtml, state, toast } from "./state.js";
 import { apiFetch } from "./api.js";
 import { getGraphicsSchema } from "./graphics_schema.js";
 import { setDeveloperMode } from "./developer.js";
@@ -40,10 +40,10 @@ function showFeature(row) {
     media.firstChild.style.backgroundImage = 'url("/api/game-art?kind=scene&name=' + (scenes[key] || "09") + '")';
     return;
   }
-  media.innerHTML = `<div class="wipe"><img alt="Stock"><img alt="${pair[2]}">
-    <span>Stock</span><span>${pair[2]}</span>
+  media.innerHTML = `<div class="wipe"><img alt="Stock"><img alt="${escapeHtml(pair[2])}">
+    <span>Stock</span><span>${escapeHtml(pair[2])}</span>
     <input type="range" min="0" max="100" value="50" aria-label="Comparison split"></div>
-    <button class="btn btn-sm">Expand and zoom</button>`;
+    <div class="wipe-bar"><span class="muted">Drag divider to compare</span><button type="button" class="btn btn-secondary btn-sm">Expand and zoom</button></div>`;
   const wipe = media.firstChild;
   wipe.querySelector("input").oninput = e => wipe.style.setProperty("--split", e.target.value + "%");
   media.querySelector("button").onclick = () => $(pair[3]).click();
@@ -58,20 +58,33 @@ function bindFeatures() {
   const selectFirst = () => {
     showFeature(page.querySelector('.graphics-options > [role="tabpanel"]:not([hidden]) .option:not([hidden])'));
   };
+  let hoverTimer = null;
+  const cancelHover = () => {
+    clearTimeout(hoverTimer);
+    hoverTimer = null;
+  };
   const keys = new Set(getGraphicsSchema(state).options.map(o => o.key));
   for (const row of page.querySelectorAll("[data-option]")) {
     if (!keys.has(row.dataset.option)) { row.hidden = true; continue; }
-    let hoverTimer = null;
-    const select = () => { if (!row.classList.contains("inspected")) showFeature(row); };
+    const select = () => {
+      if (!row.isConnected || row.closest("[hidden]")) return;
+      if (!row.classList.contains("inspected")) showFeature(row);
+    };
     row.addEventListener("focusin", select);
     row.addEventListener("click", select);
     row.addEventListener("pointerenter", () => {
-      clearTimeout(hoverTimer);
-      hoverTimer = setTimeout(select, 140);
+      cancelHover();
+      hoverTimer = setTimeout(() => {
+        hoverTimer = null;
+        select();
+      }, 140);
     });
-    row.addEventListener("pointerleave", () => clearTimeout(hoverTimer));
+    row.addEventListener("pointerleave", cancelHover);
   }
-  $("graphicsNav").addEventListener("click", selectFirst);
+  $("graphicsNav").addEventListener("click", () => {
+    cancelHover();
+    selectFirst();
+  });
   selectFirst();
   const dialog = $("textureComparison");
   const expand = $("expandComparison");
@@ -106,13 +119,16 @@ export function bindWorkspaces(ui) {
   mode.addEventListener("mode-synced", sync);
   const changeMode = async value => {
     mode.disabled = true;
-    if ((value === "developer") !== Boolean(state.developerMode)) await setDeveloperMode(value === "developer");
-    if (value !== "developer" && !state.developerMode) {
-      standard = value;
-      await saveView({ interface_mode: standard });
+    try {
+      if ((value === "developer") !== Boolean(state.developerMode)) await setDeveloperMode(value === "developer");
+      if (value !== "developer" && !state.developerMode) {
+        standard = value;
+        await saveView({ interface_mode: standard });
+      }
+    } finally {
+      sync();
+      mode.disabled = false;
     }
-    sync();
-    mode.disabled = false;
   };
   mode.onchange = () => changeMode(mode.value);
   $("cfgDeveloperMode").addEventListener("change", () => { mode.disabled = true; });

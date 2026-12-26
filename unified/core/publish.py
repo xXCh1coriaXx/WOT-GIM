@@ -120,14 +120,16 @@ class PackageTransaction:
                 raise BuildCancelled()
             # Back up only the original: a second step on the same name must not overwrite its backup.
             backup = _is_regular(target) and not (self.backup_dir / name).exists()
-            self.steps.append({"kind": "install", "name": name, "backup": backup})
+            self.steps.append({"kind": "install", "name": name, "backup": backup, "sha256": sha256})
             self._write_journal()
             if backup:
                 os.replace(target, self.backup_dir / name)
             os.replace(staged, target)
         finally:
-            if os.path.exists(staged):
+            try:
                 os.unlink(staged)
+            except FileNotFoundError:
+                pass
         stat = target.stat()
         self.installed[name] = {"size": stat.st_size, "sha256": sha256,
                                 "owner": wotmod_meta_id(read_wotmod_meta(str(target))) or ""}
@@ -172,28 +174,49 @@ def _discard_backups(root: Path) -> None:
         pass
 
 
+def _installed_by_transaction(target: Path, installs: list[dict[str, Any]]) -> bool:
+    if not installs or not _is_regular(target):
+        return False
+    if "sha256" not in installs[-1]:  # Older journals only recorded package ownership indirectly.
+        return is_ours(str(target))
+    # A crash can leave the preceding install in place after the next step was journaled.
+    with target.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    return any(step.get("sha256") == digest for step in installs)
+
+
 def _rollback(root: Path, mods_dir: str, txn_id: str, steps: Sequence[dict[str, Any]]) -> list[str]:
-    """Undo journal steps newest first. Raises (keeping the journal) if anything can't be put back."""
+    """Restore each original once. Keep the journal and unresolved backups on conflict."""
     backup_dir = root / txn_id
     restored: list[str] = []
     problems: list[str] = []
-    for step in reversed(list(steps)):
+    by_name: dict[str, list[dict[str, Any]]] = {}
+    for step in steps:
         name = validate_wotmod_name(step["name"])
+        by_name.setdefault(os.path.normcase(name), []).append(step)
+    for history in reversed(by_name.values()):
+        name = history[0]["name"]
         target = Path(mods_dir) / name
         backup = backup_dir / name
         try:
-            if step.get("backup") and backup.is_file():
-                if step["kind"] == "remove" and os.path.lexists(target):
-                    problems.append(f"{target} reappeared; its backup stays in {backup_dir}")
-                    continue
+            had_original = history[0].get("backup")
+            if had_original and not os.path.lexists(backup):
+                # The original never moved, or a previous rollback already restored it.
+                continue
+            if had_original and not _is_regular(backup):
+                problems.append(f"Cannot restore non-regular backup {backup}")
+                continue
+            exists = os.path.lexists(target)
+            installs = [s for s in history if s["kind"] == "install"]
+            if exists and not _installed_by_transaction(target, installs):
+                problems.append(f"{target} isn't ours any more or has changed; left in place")
+                continue
+            if had_original:
                 os.replace(backup, target)
                 restored.append(name)
-            elif step["kind"] == "install" and not step.get("backup") and _is_regular(target):
-                if is_ours(str(target)):
-                    target.unlink()
-                    restored.append(name)
-                else:
-                    problems.append(f"{target} isn't ours any more; left in place")
+            elif exists:
+                target.unlink()
+                restored.append(name)
         except OSError as err:
             problems.append(f"Could not restore {target}: {err}")
     if problems:

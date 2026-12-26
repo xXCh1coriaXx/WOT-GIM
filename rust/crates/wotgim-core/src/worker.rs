@@ -640,8 +640,16 @@ impl JobManager {
             let detail = code.map(|c| json!({ "code": c }));
             self.finish_job(job_id, false, cancelled, &err_msg, detail);
             (false, cancelled, err_msg)
+        } else if exit_code == 2 {
+            let msg = "Cancelled".to_string();
+            self.finish_job(job_id, false, true, &msg, None);
+            (false, true, msg)
+        } else if exit_code != 0 {
+            let msg = format!("{label} exited with code {exit_code}");
+            self.finish_job(job_id, false, false, &msg, None);
+            (false, false, msg)
         } else if let Some(res) = final_result {
-            let ok = res.get("ok").and_then(|v| v.as_bool()).unwrap_or(exit_code == 0);
+            let ok = res.get("ok").and_then(|v| v.as_bool()).unwrap_or(true);
             let msg = res
                 .get("message")
                 .and_then(|v| v.as_str())
@@ -649,16 +657,8 @@ impl JobManager {
                 .to_string();
             self.finish_job(job_id, ok, false, &msg, Some(res));
             (ok, false, msg)
-        } else if exit_code == 2 {
-            let msg = "Cancelled".to_string();
-            self.finish_job(job_id, false, true, &msg, None);
-            (false, true, msg)
-        } else if exit_code == 0 {
-            let msg = format!("{label} finished");
-            self.finish_job(job_id, true, false, &msg, None);
-            (true, false, msg)
         } else {
-            let msg = format!("{label} exited with code {exit_code}");
+            let msg = format!("{label} exited without a result");
             self.finish_job(job_id, false, false, &msg, None);
             (false, false, msg)
         }
@@ -947,11 +947,11 @@ fn run_command_with_timeout(
             }
         }
     }
-    if let Some(res) = last_result {
-        return Ok(res);
-    }
     if let Some(err) = last_error {
         return Err(err);
+    }
+    if status.success() {
+        return last_result.ok_or_else(|| AppError::worker("Worker exited without a result"));
     }
     Err(AppError::worker(format!(
         "Worker exited with status {:?}: {}",
@@ -967,6 +967,55 @@ pub fn run_worker_sync(app_root: &Path, config_path: &Path, args: &[&str]) -> Ap
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn worker_fixture(case: &str, body: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "wotgim_worker_{case}_{}_{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        let package = root.join("unified");
+        std::fs::create_dir(&package).unwrap();
+        std::fs::write(package.join("__init__.py"), "").unwrap();
+        std::fs::write(package.join("worker.py"), body).unwrap();
+        root
+    }
+
+    #[test]
+    fn sync_worker_rejects_late_failure() {
+        for (case, tail) in [
+            ("exit", "raise SystemExit(7)"),
+            ("error", r#"print('{"event":"error","message":"write failed"}')"#),
+        ] {
+            let body = format!("print('{{\"event\":\"result\",\"ok\":true}}')\n{tail}");
+            let root = worker_fixture(case, &body);
+            let result = run_worker_sync(&root, &root.join("config.json"), &[]);
+            std::fs::remove_dir_all(&root).unwrap();
+            let err = result.unwrap_err();
+            if case == "error" {
+                assert_eq!(err.message, "write failed");
+            } else {
+                assert!(err.message.contains('7'));
+            }
+        }
+    }
+
+    #[test]
+    fn background_worker_needs_clean_exit_and_result() {
+        for (case, script, success, cancelled) in [
+            ("good", r#"print('{"event":"result","ok":true}')"#, true, false),
+            ("empty", "print('incomplete')", false, false),
+            ("crash", r#"print('{"event":"result","ok":true}');raise SystemExit(7)"#, false, false),
+            ("cancel", r#"print('{"event":"result","ok":true}');raise SystemExit(2)"#, false, true),
+        ] {
+            let root = worker_fixture(case, script);
+            let mgr = JobManager::new(root.clone());
+            let outcome = mgr.run_worker_thread_result(1, case.into(), root.join("config.json"), vec![]);
+            std::fs::remove_dir_all(&root).unwrap();
+            assert_eq!((outcome.0, outcome.1), (success, cancelled), "{case}");
+            assert_eq!(mgr.state()["last_outcome"]["ok"], success);
+        }
+    }
 
     #[test]
     fn sync_worker_kills_on_timeout_and_avoids_stdin_deadlock() {

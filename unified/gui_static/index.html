@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>WOT G.I.M — WoT 3.0</title>
   <link rel="icon" href="/favicon.ico" />
+  <link rel="preload" as="image" href="/api/game-art?kind=scene&name=09" />
   <link rel="stylesheet" href="/static/css/tokens.css" />
   <link rel="stylesheet" href="/static/css/base.css" />
   <link rel="stylesheet" href="/static/css/components.css" />
@@ -73,12 +74,13 @@
         <span class="game-status" id="gameStatus"><span class="status-dot" id="gameStatusDot"></span><span id="gameStatusText">Checking the game…</span></span>
         <div class="tools-menu">
           <button type="button" class="btn btn-secondary" id="btnTools" aria-haspopup="menu" aria-expanded="false" aria-controls="toolsMenu">Tools <span aria-hidden="true">▾</span></button>
-          <div class="tools-popup" id="toolsMenu" role="menu" aria-labelledby="btnTools" hidden>
-            <button type="button" role="menuitem" class="tools-item" id="btnVerifyAll" title="Check the packages, graphics pack and game files">Check installation</button>
-            <button type="button" role="menuitem" class="tools-item" id="btnCacheCheck" title="Find damaged or unfinished upscaled textures and set them aside">Check texture cache</button>
-            <button type="button" role="menuitem" class="tools-item" id="btnRebuildAll" title="Rebuild your packages and refresh the vehicle data cache">Rebuild everything</button>
-            <button type="button" role="menuitem" class="tools-item" id="btnRestartGui" title="Load code updates by reloading the app">Reload app</button>
-            <button type="button" role="menuitem" class="tools-item tools-item-danger" id="btnShutdown" title="Stop the app's local server">Quit</button>
+          <div class="tools-popup popup-menu" id="toolsMenu" role="menu" aria-labelledby="btnTools" hidden>
+            <button type="button" role="menuitem" class="tools-item popup-item" id="btnVerifyAll" title="Check the packages, graphics pack and game files">Check installation</button>
+            <button type="button" role="menuitem" class="tools-item popup-item" id="btnCacheCheck" title="Find damaged or unfinished upscaled textures and set them aside">Check texture cache</button>
+            <button type="button" role="menuitem" class="tools-item popup-item" id="btnRebuildAll" title="Rebuild your packages and refresh the vehicle data cache">Rebuild everything</button>
+            <button type="button" role="menuitem" class="tools-item popup-item" id="btnRestartGui" title="Load code updates by reloading the app">Reload app</button>
+            <div class="popup-sep" role="separator"></div>
+            <button type="button" role="menuitem" class="tools-item popup-item tools-item-danger popup-item-danger" id="btnShutdown" title="Stop the app's local server">Quit</button>
           </div>
         </div>
       </div>
@@ -121,9 +123,10 @@
             <div class="account-bar-main">
               <span class="pill-badge pill-neutral" id="accountIdentityBadge">Checking EU account…</span>
               <label class="field-inline" for="accountSelect"><span>EU account</span>
-                <select id="accountSelect" class="select select-sm" disabled>
+                <select id="accountSelect" class="select select-sm" aria-describedby="accountSelectHint" disabled>
                   <option value="">No EU account synced yet</option>
                 </select>
+                <span class="sr-only" id="accountSelectHint">Use Sync Garage to load your EU account list and ownership data.</span>
               </label>
               <button type="button" class="btn btn-secondary btn-sm" id="btnSyncAccounts">Sync Garage</button>
             </div>
@@ -163,22 +166,49 @@
           </div>
           <div class="section-row">
             <h3>Your tanks</h3>
-            <button type="button" class="btn btn-secondary section-row-action" id="btnGoAddVehicle">+ Add tank</button>
+            <div class="section-row-actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="btnGarageSelect" aria-pressed="false" hidden>Select</button>
+              <div class="bulk-menu-wrap" id="garageBulkWrap" hidden>
+                <button type="button" class="btn btn-secondary btn-sm" id="btnGarageBulk" aria-haspopup="menu" aria-expanded="false" aria-controls="garageBulkMenu">Bulk <span aria-hidden="true">▾</span></button>
+                <div class="tools-popup popup-menu" id="garageBulkMenu" role="menu" aria-labelledby="btnGarageBulk" hidden>
+                  <div class="popup-header" id="garageBulkHeader">Shown tanks</div>
+                  <button type="button" role="menuitem" class="popup-item" data-bulk-action="enable">Enable upscaling</button>
+                  <button type="button" role="menuitem" class="popup-item" data-bulk-action="disable">Disable upscaling</button>
+                  <div class="popup-sep" role="separator"></div>
+                  <button type="button" role="menuitem" class="popup-item" data-bulk-action="quality-default">Quality: Default (Settings)</button>
+                  <button type="button" role="menuitem" class="popup-item" data-bulk-action="quality-2">Quality: Sharp (2×)</button>
+                  <button type="button" role="menuitem" class="popup-item" data-bulk-action="quality-4">Quality: Sharpest (4×)</button>
+                  <div class="popup-sep" role="separator"></div>
+                  <button type="button" role="menuitem" class="popup-item" data-bulk-action="fav-add">Add to favorites</button>
+                  <button type="button" role="menuitem" class="popup-item" data-bulk-action="fav-remove">Remove from favorites</button>
+                  <div class="popup-sep" role="separator" id="garageBulkSelectSep" hidden></div>
+                  <button type="button" role="menuitem" class="popup-item" data-bulk-action="select-all" id="btnGarageSelectAll" hidden>Select all shown</button>
+                  <button type="button" role="menuitem" class="popup-item" data-bulk-action="select-clear" id="btnGarageSelectClear" hidden>Clear selection</button>
+                  <button type="button" role="menuitem" class="popup-item popup-item-danger" data-bulk-action="remove-selected" id="btnGarageBulkRemove" hidden>Remove selected…</button>
+                </div>
+              </div>
+              <button type="button" class="btn btn-secondary section-row-action" id="btnGoAddVehicle">+ Add tank</button>
+            </div>
           </div>
           <div class="filter-bar" id="garageFilters" hidden>
-            <input id="garageSearch" type="search" class="input" placeholder="Find a tank or nation" aria-label="Search your tanks">
+            <input id="garageSearch" type="search" class="input" placeholder="Find a tank, nation, or style" aria-label="Search your tanks">
             <select id="garageNation" class="select select-sm" aria-label="Nation"></select>
             <select id="garageClass" class="select select-sm" aria-label="Class"></select>
             <select id="garageTier" class="select select-sm" aria-label="Tier"></select>
-            <select id="garageOwnership" class="select select-sm" aria-label="Ownership" disabled>
+            <select id="garageOwnership" class="select select-sm" aria-label="Ownership" aria-describedby="garageOwnershipHint" disabled>
               <option value="">Ownership unknown</option>
             </select>
+            <span class="sr-only" id="garageOwnershipHint">Sync your EU account to filter vehicles by garage ownership.</span>
             <select id="garageSort" class="select select-sm" aria-label="Sort your tanks">
               <option value="tier">Highest tier</option>
               <option value="name">Name</option>
               <option value="size">Largest package</option>
+              <option value="recent">Recently played</option>
             </select>
-            <label class="choice-inline"><input type="checkbox" id="garagePending"> Needs update</label>
+            <label class="filter-btn filter-check"><input type="checkbox" class="sr-only" id="garageFavorites"> Favorites</label>
+            <label class="filter-btn filter-check" id="garageRecentWrap"><input type="checkbox" class="sr-only" id="garageRecent"> Recently played</label>
+            <label class="filter-btn filter-check"><input type="checkbox" class="sr-only" id="garagePending"> Needs update</label>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnGarageClear" hidden>Clear</button>
             <button type="button" class="btn btn-secondary btn-sm" id="garageList" aria-controls="myTanksGrid" aria-pressed="false">List view</button>
           </div>
           <div class="tank-grid" id="myTanksGrid"></div>
@@ -200,6 +230,7 @@
             <p class="muted" id="wotmodInventoryState" role="status">Checking package files…</p>
             <div class="wotmod-files" id="wotmodInventoryTable" role="region" aria-labelledby="wotmodInventoryTitle" tabindex="0" hidden>
               <table>
+                <caption class="sr-only">Installed and built package files</caption>
                 <thead>
                   <tr>
                     <th scope="col">Package</th>
@@ -242,14 +273,14 @@
           <p class="muted" id="attachmentHeaderMeta"></p>
           <p class="muted">Attachments use the detail level in Settings, Quality. Uncheck an attachment to leave it at original detail.</p>
           <p class="muted" id="attachmentPackageStatus" role="status"></p>
-          <div class="veh-skins-toggles" id="attachmentPackageItems"></div>
+          <div class="veh-skins-toggles" id="attachmentPackageItems"><p class="muted">No 3D attachments loaded yet.</p></div>
         </article>
       </section>
 
       <!-- Graphics -->
       <section class="tab-panel" id="panel-shadows" role="tabpanel" aria-labelledby="tab-shadows" hidden>
         <div class="graphics-page">
-          <div class="page-head"><h2>Graphics</h2><span class="muted">These settings affect every tank.</span></div>
+          <div class="page-head"><div class="garage-kicker">Visuals &amp; performance</div><h2>Graphics</h2><span class="muted">These settings affect every tank.</span></div>
           <div class="graphics-nav" id="graphicsNav" role="tablist" aria-label="Graphics sections">
             <button type="button" role="tab" id="gtabShadows" aria-controls="gpanelShadows" aria-selected="true" tabindex="0">Shadows</button>
             <button type="button" role="tab" id="gtabReflections" aria-controls="gpanelReflections" aria-selected="false" tabindex="-1">Reflections</button>
@@ -265,6 +296,8 @@
             <button type="button" class="btn btn-secondary btn-sm" id="btnPresetMods" title="Mod packages only, without experimental options">Mods only</button>
             <button type="button" class="btn btn-secondary btn-sm" id="btnPresetStable" title="Also the Game program options, without experimental ones">Everything stable</button>
             <small class="muted">A preset only changes your draft.</small>
+            <input type="search" id="graphicsSearch" class="input graphics-search" placeholder="Filter options…" aria-label="Filter graphics options" autocomplete="off">
+            <button type="button" class="btn btn-ghost btn-sm" id="btnGraphicsSearchClear" hidden>Clear</button>
           </div>
           <section role="tabpanel" id="gpanelShadows" aria-labelledby="gtabShadows">
           <section class="card option-group" aria-labelledby="grpShadows">
@@ -586,9 +619,14 @@
                 <h2 class="card-title" id="vehHeaderTitle">Tank</h2>
                 <p class="tank-head-meta" id="vehHeaderMeta"></p>
                 <p class="muted" id="vehHeaderFacts"></p>
+                <p class="tank-head-styles" id="vehHeaderStyles" hidden></p>
               </div>
               <div class="tank-head-side">
                 <span class="pill-badge pill-neutral" id="vehHeaderBadge" role="status">Checking…</span>
+                <button type="button" class="btn btn-secondary btn-sm btn-star" id="vehFavoriteBtn" aria-pressed="false" aria-label="Add to favorites">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4 6.1 20.5l1.2-6.5L2.5 9.4l6.6-.9Z"/></svg>
+                  <span>Favorite</span>
+                </button>
                 <label class="toggle-row"><input type="checkbox" role="switch" id="vehOptEnabled"> Use in game</label>
               </div>
             </article>
@@ -605,7 +643,7 @@
                   <img id="vehCompareThumb" class="compare-thumb" alt="" hidden>
                   <span id="vehCompareText">Before and after</span>
                 </button>
-                <span class="muted" id="vehCompareHint">Compares the colour texture of the hull with the original.</span>
+                <span class="muted" id="vehCompareHint">Compares the color texture of the hull with the original.</span>
               </div>
             </section>
 
@@ -633,7 +671,7 @@
                     </select>
                   </label>
                   <label class="toggle-row" title="Also sharpen the tracks and wheels of this tank"><input type="checkbox" role="switch" id="vehOptChassis"> Tracks and wheels</label>
-                  <label class="toggle-row" title="Stamp coloured size labels on the textures to check them in the game"><input type="checkbox" role="switch" id="vehOptBadges"> Size labels</label>
+                  <label class="toggle-row" title="Stamp colored size labels on the textures to check them in the game"><input type="checkbox" role="switch" id="vehOptBadges"> Size labels</label>
                 </div>
                 <div class="veh-skins-row" id="vehSkinsRow" hidden>
                   <span class="muted">Equipped 3D style chassis</span>
@@ -651,11 +689,11 @@
                   <input type="search" id="vehTexSearch" class="input" placeholder="Search texture, part or 3D style…" aria-label="Search textures" />
                   <select id="vehTexType" class="select" aria-label="Filter by texture type">
                     <option value="all">All types</option>
-                    <option value="AM">Colour detail (AM)</option>
+                    <option value="AM">Color detail (AM)</option>
                     <option value="ANM">Surface detail (ANM)</option>
                   </select>
-                  <label class="toggle-row"><input type="checkbox" id="vehTexBuiltOnly" /> Built</label>
-                  <label class="toggle-row"><input type="checkbox" id="vehTexCachedOnly" /> Sharpened before</label>
+                  <label class="filter-btn filter-check"><input type="checkbox" class="sr-only" id="vehTexBuiltOnly" /> Built</label>
+                  <label class="filter-btn filter-check"><input type="checkbox" class="sr-only" id="vehTexCachedOnly" /> Sharpened before</label>
                   <span class="muted" id="vehTexSummary" role="status"></span>
                 </div>
                 <div class="catalog-grid" id="vehTexGrid"></div>
@@ -687,6 +725,7 @@
               <span id="catalogGarageLabel">Only my garage</span>
             </label>
             <button type="button" class="btn btn-secondary btn-sm" id="btnCatalogRescan" title="Read the game's tank list again">Rescan</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnCatalogSelectAll" hidden title="Select all unadded tanks shown below">Select all shown</button>
             <button type="button" class="btn btn-ghost btn-sm" id="btnCatalogClear" hidden>Clear filters</button>
           </div>
           <div id="addTankFilters">
@@ -699,7 +738,8 @@
             <button type="button" class="btn btn-ghost btn-sm" id="btnCatalogUnpick">Clear selection</button>
           </div>
           <div class="tank-grid" id="catalogGrid"></div>
-          <div class="show-more"><button type="button" class="btn btn-secondary" id="btnCatalogMore" hidden>Show more</button></div>
+          <nav class="catalog-pager" id="catalogPager" aria-label="Tank catalog pages" hidden></nav>
+          <div class="tank-grid catalog-added-grid" id="catalogAddedGrid" hidden></div>
         </div>
       </section>
 
@@ -749,11 +789,8 @@
             <label class="toggle-row" title="Opens replays with RenderDoc, so F10 saves a whole frame for the Frame Inspector">
               <input type="checkbox" role="switch" id="chkF10Capture" /> <strong>Save frames with F10</strong>
             </label>
-            <label class="toggle-row" id="fsrModeRow" title="Only for testing. Off when you reopen the app." hidden>
-              <input type="checkbox" role="switch" id="chkFsrReplay" /> <strong>Open replays with FSR 4.1</strong>
-            </label>
             <label class="toggle-row" id="replayModsRow" hidden>
-              <input type="checkbox" id="chkReplayMods" checked /> Load my mods
+              <input type="checkbox" role="switch" id="chkReplayMods" checked /> Load my mods
             </label>
             <button type="button" class="btn btn-secondary btn-xs" id="btnReplayOpenInspector" data-go="inspector">Frame Inspector</button>
             <button type="button" class="btn btn-secondary btn-xs" id="btnInstallRenderdoc" hidden>Download RenderDoc (97 MB)</button>
@@ -778,7 +815,7 @@
           <button type="button" class="btn btn-ghost btn-sm" id="btnClearReplayFilters" hidden>Clear filters</button>
           <span class="toolbar-end">
             <button type="button" class="btn btn-secondary btn-sm" id="btnBrowseOpenReplay">Open another replay…</button>
-            <button type="button" class="btn btn-ghost btn-sm" id="btnRefreshReplayLab">Refresh</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnRefreshReplayLab">Refresh</button>
           </span>
         </div>
         <div class="replay-meta-row">
@@ -877,7 +914,7 @@
                 <ul class="setup-list" id="setupItems"></ul>
                 <details class="setup-all" id="setupAll">
                   <summary id="setupAllSummary">Show all checks</summary>
-                  <table class="check-table"><tbody id="setupTable"></tbody></table>
+                  <table class="check-table"><caption class="sr-only">Setup checks</caption><tbody id="setupTable"></tbody></table>
                 </details>
               </section>
             </section>
@@ -888,16 +925,26 @@
               <p class="muted">Choose the default detail for tanks and camouflages.</p>
               <p class="muted" id="cfgQualityScope"></p>
 
+              <section class="card" id="hardwareRecCard" aria-labelledby="hardwareRecTitle">
+                <div class="storage-head">
+                  <h3 class="card-title" id="hardwareRecTitle">Recommended for this PC</h3>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btnApplyHardwareRec" hidden>Apply to draft</button>
+                </div>
+                <p class="muted" id="hardwareRecSummary" role="status">Checking detected hardware…</p>
+                <table class="check-table" id="hardwareRecTable" hidden><caption class="sr-only">Recommended settings for detected hardware</caption><tbody id="hardwareRecList"></tbody></table>
+                <p class="field-hint">Rule-of-thumb suggestions based on detected hardware. Draft only; nothing changes in the game until Apply.</p>
+              </section>
+
               <section class="card" aria-labelledby="cfgUpscaleModeTitle">
                 <h3 class="card-title" id="cfgUpscaleModeTitle">Upscaling mode</h3>
                 <div class="choice-row" role="radiogroup" aria-labelledby="cfgUpscaleModeTitle" id="cfgUpscaleMode">
-                  <label class="choice"><input type="radio" name="cfgUpscaleMode" value="ai"><span><strong>Full AI</strong><small>Use AI for colour and surface detail. Downloads three models.</small></span></label>
-                  <label class="choice"><input type="radio" name="cfgUpscaleMode" value="light"><span><strong>Light AI</strong><small>Use AI for colour only. Downloads one small model.</small></span></label>
+                  <label class="choice"><input type="radio" name="cfgUpscaleMode" value="ai"><span><strong>Full AI</strong><small>Use AI for color and surface detail. Downloads three models.</small></span></label>
+                  <label class="choice"><input type="radio" name="cfgUpscaleMode" value="light"><span><strong>Light AI</strong><small>Use AI for color only. Downloads one small model.</small></span></label>
                   <label class="choice"><input type="radio" name="cfgUpscaleMode" value="fast"><span><strong>Fast (No AI)</strong><small>Resize and sharpen locally. No AI downloads.</small></span></label>
                 </div>
               </section>
               <section class="card" aria-labelledby="cfgDefTankAmTitle">
-                <h3 class="card-title" id="cfgDefTankAmTitle">Colour detail</h3>
+                <h3 class="card-title" id="cfgDefTankAmTitle">Color detail</h3>
                 <div class="choice-row" role="radiogroup" aria-labelledby="cfgDefTankAmTitle" id="cfgDefTankAm">
                   <label class="choice"><input type="radio" name="cfgDefTankAm" value="2"><span><strong>Sharp (2×)</strong><small>Twice the detail. Smaller files, less video memory.</small></span></label>
                   <label class="choice"><input type="radio" name="cfgDefTankAm" value="4"><span><strong>Sharpest (4×)</strong><small>Four times the detail. The biggest files and the most video memory.</small></span></label>
@@ -951,7 +998,7 @@
                   <button type="button" class="btn btn-secondary btn-sm" id="btnMoveStorage" title="Move everything to another folder or drive">Move…</button>
                 </div>
                 <div class="storage-bar" id="storageBar" role="img" aria-label="Storage used"></div>
-                <table class="check-table storage-table"><tbody id="storageUsageList">
+                <table class="check-table storage-table"><caption class="sr-only">Storage usage by folder</caption><tbody id="storageUsageList">
                   <tr><td colspan="3" class="muted">Reading the folders…</td></tr>
                 </tbody></table>
                 <p class="muted" id="storageFree"></p>
@@ -986,10 +1033,12 @@
                     <strong>Finished upscales per tank</strong>
                     <p class="muted">Deletes the finished upscales of one tank. Files another tank also uses stay. The tank needs them again at its next build, which can take hours.</p>
                     <p class="muted" id="tankCacheSummary" role="status">Check to see how much each tank uses.</p>
-                    <table class="check-table storage-table" id="tankCacheTable" hidden><tbody id="tankCacheList"></tbody></table>
+                    <p class="muted" id="soldCacheSummary" role="status" hidden></p>
+                    <table class="check-table storage-table" id="tankCacheTable" hidden><caption class="sr-only">Finished upscales per tank</caption><tbody id="tankCacheList"></tbody></table>
                   </div>
                   <div class="action-row">
                     <button type="button" class="btn btn-secondary btn-sm" id="btnScanTankCache">Check</button>
+                    <button type="button" class="btn btn-danger-ghost btn-sm" id="btnClearSoldCache" hidden disabled>Clear not-in-garage…</button>
                   </div>
                 </div>
               </section>
@@ -998,14 +1047,9 @@
             <!-- App -->
             <section class="settings-section" id="spanel-app" role="tabpanel" aria-labelledby="stab-app" hidden>
               <h2>App</h2>
-              <section class="card">
-                <fieldset class="swatches" id="accentPalette">
-                  <legend>Accent colour</legend>
-                </fieldset>
-              </section>
-              <section class="card" aria-labelledby="appStartTitle">
+              <section class="card span-all" aria-labelledby="appStartTitle">
                 <h3 class="card-title" id="appStartTitle">Start</h3>
-                <label class="field-inline" for="cfgStartupTab"><span>Open on</span>
+                <label class="field-inline setting-line" for="cfgStartupTab"><span>Open on</span>
                   <select id="cfgStartupTab" class="select">
                     <option value="tanks">Garage</option>
                     <option value="vehicles">Tank page</option>
@@ -1022,36 +1066,19 @@
                   <label class="choice"><input type="radio" name="cfgAutomationMode" value="prepare"><span><strong>Prepare in background</strong><small>Builds eligible vehicles while the game is closed and waits for Apply.</small></span></label>
                   <label class="choice"><input type="radio" name="cfgAutomationMode" value="auto"><span><strong>Automatic install</strong><small>Opt-in. Installs eligible new vehicles only from your last applied settings when the game is closed and compatible.</small></span></label>
                 </div>
-                <label class="field-inline" for="cfgNewVehiclePolicy"><span>Newly seen vehicles</span>
+                <label class="field-inline setting-line" for="cfgNewVehiclePolicy"><span>Newly seen vehicles</span>
                   <select id="cfgNewVehiclePolicy" class="select">
                     <option value="ask">Ask each time</option>
                     <option value="enable">Enable automatically (respects exclusions)</option>
                     <option value="skip">Ignore newly seen vehicles</option>
                   </select>
                 </label>
-                <label class="toggle-row"><input type="checkbox" role="switch" id="cfgAutoNotifications" checked> Show notifications when background jobs finish or need attention</label>
+                <label class="toggle-row"><input type="checkbox" role="switch" id="cfgAutoNotifications" checked> Show popup notifications when background jobs finish or need attention</label>
                 <p class="muted" id="automationBaselineNote" role="status"></p>
               </section>
-              <section class="card" aria-labelledby="appAudioTitle" id="appAudioCard">
-                <h3 class="card-title" id="appAudioTitle">Sound &amp; music</h3>
-                <p class="muted">Subtle mechanical clicks and notification chimes default on. Scrolling, typing and hovering stay quiet.</p>
-                <label class="toggle-row"><input type="checkbox" role="switch" id="cfgAudioMuted"> Mute all interface audio</label>
-                <div class="audio-row">
-                  <label class="toggle-row"><input type="checkbox" role="switch" id="cfgAudioSfx" checked> Mechanical interaction sounds</label>
-                  <div class="audio-vol">
-                    <input type="range" id="cfgAudioSfxVol" min="0" max="100" value="35" aria-label="Interaction sound volume">
-                    <span id="cfgAudioSfxVolVal">35%</span>
-                    <button type="button" class="btn btn-secondary btn-xs" id="btnTestSfx">Test</button>
-                  </div>
-                </div>
-                <div class="audio-row">
-                  <label class="toggle-row"><input type="checkbox" role="switch" id="cfgAudioNotifs" checked> Notification chimes</label>
-                  <div class="audio-vol">
-                    <input type="range" id="cfgAudioNotifVol" min="0" max="100" value="45" aria-label="Notification chime volume">
-                    <span id="cfgAudioNotifVolVal">45%</span>
-                    <button type="button" class="btn btn-secondary btn-xs" id="btnTestNotif">Test</button>
-                  </div>
-                </div>
+              <section class="card span-all" aria-labelledby="appAudioTitle" id="appAudioCard">
+                <h3 class="card-title" id="appAudioTitle">Music</h3>
+                <label class="toggle-row"><input type="checkbox" role="switch" id="cfgAudioMuted"> Mute music</label>
                 <div class="audio-row">
                   <label class="toggle-row"><input type="checkbox" role="switch" id="cfgAudioAmbience"> Background music (optional)</label>
                   <div class="audio-vol">
@@ -1059,9 +1086,9 @@
                     <span id="cfgAudioAmbienceVolVal">20%</span>
                   </div>
                 </div>
-                <p class="muted">Background music needs your own file: put garage_ambience.mp3, .ogg, .wav or .flac in %LOCALAPPDATA%\WOT-GIM\audio, then restart the app.</p>
+                <p class="muted">To use your own music, put garage_ambience.mp3, .ogg, .wav or .flac in %LOCALAPPDATA%\WOT-GIM\audio, then restart the app. If your copy of the app came with music, your own file replaces it.</p>
               </section>
-              <section class="card" aria-labelledby="appWindowTitle">
+              <section class="card span-all" aria-labelledby="appWindowTitle">
                 <h3 class="card-title" id="appWindowTitle">App window</h3>
                 <p class="muted">These only apply when the app opens in its own window, not in a browser tab.</p>
                 <label class="toggle-row"><input type="checkbox" role="switch" id="cfgRememberWindow"> Remember the window's size and position</label>
@@ -1070,7 +1097,7 @@
               </section>
               <section class="card" aria-labelledby="appAboutTitle">
                 <h3 class="card-title" id="appAboutTitle">About</h3>
-                <table class="check-table"><tbody>
+                <table class="check-table"><caption class="sr-only">Application information</caption><tbody>
                   <tr><th scope="row">Version</th><td id="appVersion">…</td></tr>
                   <tr><th scope="row">Data folder</th><td><span id="appDataDir">…</span> <button type="button" class="btn btn-secondary btn-xs" id="btnOpenDataDir">Open folder</button></td></tr>
                 </tbody></table>
@@ -1107,9 +1134,9 @@
 
               <section class="card" aria-labelledby="modelsTitle">
                 <h3 class="card-title" id="modelsTitle">AI models</h3>
-                <p class="muted">Light AI uses only the colour model. Fast mode skips all three.</p>
-                <table class="check-table"><tbody>
-                  <tr><th scope="row">Colour</th><td><code>4x-PBRify_UpscalerSPANV4</code></td></tr>
+                <p class="muted">Light AI uses only the color model. Fast mode skips all three.</p>
+                <table class="check-table"><caption class="sr-only">AI upscaling models</caption><tbody>
+                  <tr><th scope="row">Color</th><td><code>4x-PBRify_UpscalerSPANV4</code></td></tr>
                   <tr><th scope="row">Surface</th><td><code>4x-Normal-RG0-DXT5nm</code></td></tr>
                   <tr><th scope="row">Cut-outs and masks</th><td><code>4xLSDIRCompactC3</code></td></tr>
                 </tbody></table>
@@ -1186,7 +1213,7 @@
 
                 <section class="card" id="gitCard" aria-labelledby="gitTitle" hidden>
                   <h3 class="card-title" id="gitTitle">Source version</h3>
-                  <table class="check-table"><tbody id="gitInfoGrid"></tbody></table>
+                  <table class="check-table"><caption class="sr-only">Source version details</caption><tbody id="gitInfoGrid"></tbody></table>
                 </section>
               </div>
             </section>
@@ -1196,33 +1223,34 @@
       <section id="panel-development" class="tab-panel" role="tabpanel" aria-labelledby="tab-development" hidden>
         <div class="dev-banner">
           <div>
-            <div class="garage-kicker">Developer mode &nbsp; / &nbsp; Read-only board monitor</div>
+            <div class="garage-kicker">Developer mode</div>
             <h2>Development</h2>
             <p id="monitorStatus" role="status"></p>
           </div>
           <div class="dev-banner-actions">
-            <span class="pill-badge pill-neutral">Read-only · MCP authoritative</span>
+            <span class="pill-badge pill-neutral">Read-only</span>
             <span class="muted" id="devSnapshotTime"></span>
-            <button type="button" class="btn btn-secondary btn-sm" id="btnDevRefresh">Refresh snapshot</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnDevRefresh">Refresh</button>
           </div>
         </div>
-        <p class="dev-legend muted">Recorded owners reflect board history, not live presence. Completed status is separate from technical outcome. Preview checks are never gameplay evidence.</p>
-        <div class="dev-milestones" id="devMilestones" aria-label="Milestone summary"></div>
+        <div class="dev-milestones" id="devMilestones" aria-label="Project areas"></div>
         <div class="dev-subnav" id="devSubNav" role="tablist" aria-label="Development views">
-          <button type="button" class="filter-btn active" role="tab" aria-selected="true" tabindex="0" data-dev-view="roadmap">Roadmap &amp; tasks</button>
-          <button type="button" class="filter-btn" role="tab" aria-selected="false" tabindex="-1" data-dev-view="research">Research</button>
+          <button type="button" class="filter-btn active" role="tab" aria-selected="true" tabindex="0" data-dev-view="roadmap">Board</button>
+          <button type="button" class="filter-btn" role="tab" aria-selected="false" tabindex="-1" data-dev-view="research">Experiments</button>
           <button type="button" class="filter-btn" role="tab" aria-selected="false" tabindex="-1" data-dev-view="benchmarks">Benchmarks</button>
-          <button type="button" class="filter-btn" role="tab" aria-selected="false" tabindex="-1" data-dev-view="handoffs">Activity &amp; handoffs</button>
+          <button type="button" class="filter-btn" role="tab" aria-selected="false" tabindex="-1" data-dev-view="handoffs">Recent updates</button>
         </div>
         <div class="filter-bar" id="devTaskControls">
-          <input id="devTaskSearch" type="search" class="input" placeholder="Search task ID, title, owner or milestone" aria-label="Search development tasks">
-          <select id="devTaskFilter" class="select select-sm" aria-label="Filter development tasks">
-            <option value="active">Active &amp; unfinished</option>
-            <option value="all">All tasks</option>
-            <option value="testing">Testing</option>
-            <option value="blocked">Blocked</option>
-            <option value="paused">Paused</option>
-            <option value="completed">Completed</option>
+          <input id="devTaskSearch" type="search" class="input" placeholder="Search tasks, notes, or people" aria-label="Search development tasks">
+          <select id="devTaskFilter" class="select select-sm" aria-label="Show tasks">
+            <option value="now">Right now</option>
+            <option value="working">Working &amp; blocked</option>
+            <option value="testing">Needs testing</option>
+            <option value="planned">Next up</option>
+            <option value="parked">Parked ideas</option>
+            <option value="completed">Done</option>
+            <option value="archived">Rejected &amp; old</option>
+            <option value="all">Everything</option>
           </select>
         </div>
         <div id="monitorTasks"></div>
@@ -1236,12 +1264,11 @@
         <div class="drawer-header">
           <div class="drawer-title">
             <span class="status-dot" id="sseDot"></span>
-            <span id="activityStatusText">Ready</span>
+            <span id="activityStatusText" aria-live="polite">Ready</span>
             <span class="pill-badge pill-neutral" id="activityModeBadge">Manual apply</span>
-            <span class="pill-badge pill-amber" id="activityNotifBadge" hidden>0</span>
+            <button type="button" class="pill-badge pill-amber" id="activityNotifBadge" aria-controls="drawerBody" aria-label="Open alerts and notifications" hidden>0</button>
           </div>
           <div class="drawer-controls">
-            <button type="button" class="btn btn-ghost btn-xs" id="btnClearLog" hidden>Clear</button>
             <button type="button" class="btn btn-ghost btn-xs" id="btnToggleDrawer" aria-expanded="false" aria-controls="drawerBody">Activity &amp; log</button>
           </div>
         </div>
@@ -1250,9 +1277,9 @@
 
         <div class="drawer-body" id="drawerBody">
           <div class="activity-centre" id="activityCentre">
-            <div class="activity-col">
+            <div class="activity-col" id="activityJobsCol" hidden>
               <h4>Background jobs</h4>
-              <div id="activityJobsList"><p class="muted">No background jobs recorded yet.</p></div>
+              <div id="activityJobsList"></div>
             </div>
             <div class="activity-col">
               <div class="activity-col-head">
@@ -1260,6 +1287,13 @@
                 <button type="button" class="btn btn-ghost btn-xs" id="btnMarkNotifsRead">Mark read</button>
               </div>
               <div id="activityNotifsList"><p class="muted">No notifications yet.</p></div>
+            </div>
+          </div>
+          <div class="activity-col-head log-head">
+            <h4>Log</h4>
+            <div class="log-head-actions">
+              <button type="button" class="btn btn-ghost btn-xs" id="btnCopyLog" title="Copy activity log">Copy</button>
+              <button type="button" class="btn btn-ghost btn-xs" id="btnClearLog">Clear</button>
             </div>
           </div>
           <div class="log-tail" id="logTail" role="log" aria-live="off" tabindex="0" aria-label="Log"></div>
@@ -1271,13 +1305,15 @@
   <dialog class="modal texture-comparison" id="textureComparison" aria-labelledby="comparisonTitle">
     <div class="modal-header">
       <div>
-        <button class="btn btn-sm" type="button" id="expandComparison" aria-pressed="false">Fullscreen</button>
         <h3 id="comparisonTitle"></h3>
         <p class="muted" id="comparisonDetails" aria-live="polite"></p>
       </div>
-      <form method="dialog">
-        <button class="btn btn-ghost btn-sm" aria-label="Close comparison">✕</button>
-      </form>
+      <div class="modal-header-actions">
+        <button class="btn btn-sm" type="button" id="expandComparison" aria-pressed="false">Fullscreen</button>
+        <form method="dialog">
+          <button class="btn btn-ghost btn-sm" aria-label="Close comparison">✕</button>
+        </form>
+      </div>
     </div>
     <div class="modal-body comparison-body">
       <div class="comparison-controls">
@@ -1285,14 +1321,14 @@
         <span class="muted" id="comparisonPosition"></span>
         <button class="btn btn-secondary btn-sm" id="comparisonNext" type="button" aria-keyshortcuts="]" title="Next image (])">Next</button>
         <label class="comparison-zoom">View
-          <select id="comparisonView" aria-keyshortcuts="V" title="Press V to cycle views">
+          <select class="select select-sm" id="comparisonView" aria-keyshortcuts="V" title="Press V to cycle views">
             <option value="split">Split</option>
             <option value="vanilla">Original</option>
             <option value="upscaled">Sharper</option>
           </select>
         </label>
         <label id="comparisonMipLabel">Built mip
-          <select id="comparisonMip" title="Inspect a stored level of the built texture">
+          <select class="select select-sm" id="comparisonMip" title="Inspect a stored level of the built texture">
             <option value="0">Full</option>
             <option value="1">1/2</option>
             <option value="2">1/4</option>
@@ -1301,7 +1337,7 @@
           </select>
         </label>
         <label>Zoom
-          <select id="comparisonZoom">
+          <select class="select select-sm" id="comparisonZoom">
             <option value="fit">Fit</option>
             <option value="1">100%</option>
             <option value="2">200%</option>
@@ -1333,8 +1369,8 @@
       <div class="conflict-table-wrap" id="conflictDialogList"></div>
     </div>
     <div class="modal-footer conflict-footer">
-      <button type="button" class="btn btn-secondary btn-sm" id="btnConflictReload">Use the saved ones</button>
       <button type="button" class="btn btn-ghost btn-sm" id="btnConflictKeep">Keep editing</button>
+      <button type="button" class="btn btn-secondary btn-sm" id="btnConflictReload">Use the saved ones</button>
       <button type="button" class="btn btn-secondary btn-sm" id="btnConflictOverwrite">Use mine</button>
     </div>
   </dialog>
@@ -1344,7 +1380,7 @@
       <div class="modal-header"><h3 id="confirmTitle"></h3></div>
       <div class="modal-body"><p id="confirmText"></p></div>
       <div class="modal-footer">
-        <button type="submit" value="cancel" class="btn btn-secondary btn-sm" id="btnConfirmCancel">Cancel</button>
+        <button type="submit" value="cancel" class="btn btn-secondary btn-sm" id="btnConfirmCancel" autofocus>Cancel</button>
         <button type="submit" value="ok" class="btn btn-secondary btn-sm" id="btnConfirmOk">OK</button>
       </div>
     </form>
@@ -1367,7 +1403,7 @@
     <h2 id="welcomeTitle">Welcome to WOT G.I.M.</h2>
     <p id="detectedGame"></p>
     <p>Sharper tanks in three steps: check your game, pick tanks, Apply. Nothing in the game changes until you press Apply.</p>
-    <div class="action-row"><button class="btn btn-go" data-start="guide">Start</button><button class="btn" data-start="tanks">Skip to Garage</button></div>
+    <div class="action-row"><button class="btn btn-go" data-start="guide">Start</button><button class="btn btn-secondary" data-start="tanks">Skip to Garage</button></div>
   </dialog>
   <dialog class="modal details-dialog" id="qualityDialog" aria-labelledby="qualityTitle">
     <div class="modal-header"><h3 id="qualityTitle"></h3>
@@ -1376,7 +1412,7 @@
     <div class="modal-body">
       <p>Vehicle texture quality</p>
       <div class="quality-choices" id="qualityChoices"></div>
-      <p class="muted">Default follows Settings → Quality. Custom affects only this tank’s colour textures.</p>
+      <p class="muted">Default follows Settings → Quality. Custom affects only this tank’s color textures.</p>
     </div>
   </dialog>
 
@@ -1402,9 +1438,12 @@
     </div>
     <div class="modal-footer" id="verifyRepair" hidden>
       <span id="verifyRepairNote"></span>
-      <button type="button" class="btn btn-primary" id="verifyApply">Apply to game</button>
+      <button type="button" class="btn btn-go" id="verifyApply">Apply to game</button>
     </div>
   </dialog>
+
+  <!-- Context Menu -->
+  <div class="popup-menu context-menu" id="contextMenu" role="menu" aria-label="Context menu" hidden></div>
 
   <!-- Toast Container -->
   <div class="toast-container" id="toastContainer" aria-live="assertive"></div>

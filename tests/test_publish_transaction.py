@@ -227,6 +227,79 @@ class TransactionTests(unittest.TestCase):
         journal = json.loads((self.game / "mods" / publish.TXN_DIR_NAME / publish.JOURNAL_NAME).read_text())
         self.assertEqual(journal["steps"][0]["name"], "t9.wotmod")
 
+    def test_recovery_keeps_replacement_and_backup_until_conflict_clears(self):
+        target = self.mods / "t1.wotmod"
+        make_pkg(target, payload=b"old")
+        original = target.read_bytes()
+        txn = publish.PackageTransaction(str(self.mods))
+        txn.begin()
+        txn.install(self.pkg())
+        for owner in ("com.other.mod", TANK):
+            make_pkg(target, owner, payload=b"someone else's change")
+            other = target.read_bytes()
+            with self.assertRaises(RuntimeError):
+                publish.recover(str(self.mods))
+            self.assertEqual(target.read_bytes(), other)
+            self.assertEqual((txn.backup_dir / target.name).read_bytes(), original)
+        target.rename(self.out / "kept.wotmod")
+        publish.recover(str(self.mods))
+        self.assertEqual(target.read_bytes(), original)
+        self.assertNoLeftovers()
+
+    def test_retry_after_partial_recovery_leaves_restored_original_alone(self):
+        make_pkg(self.mods / "t1.wotmod", payload=b"old")
+        before = self.snapshot()
+        txn = publish.PackageTransaction(str(self.mods))
+        txn.begin()
+        txn.install(self.pkg())
+        txn.install(self.pkg(payload=b"second"))
+        txn.install(self.pkg(name="t2.wotmod"))
+        conflict = self.mods / "t2.wotmod"
+        make_pkg(conflict, "com.other.mod")
+        with self.assertRaises(RuntimeError):
+            publish.recover(str(self.mods))
+        conflict.rename(self.out / "other.wotmod")
+        self.assertEqual(self.snapshot(), before)
+        publish.recover(str(self.mods))
+        self.assertEqual(self.snapshot(), before)
+        self.assertNoLeftovers()
+
+    def test_legacy_journal_with_backup_preserves_foreign_file(self):
+        target = self.mods / "t1.wotmod"
+        make_pkg(target, payload=b"old")
+        txn = publish.PackageTransaction(str(self.mods))
+        txn.begin()
+        txn.install(self.pkg())
+        txn.steps[0].pop("sha256", None)
+        txn._write_journal()
+        make_pkg(target, "com.other.mod")
+        with self.assertRaises(RuntimeError):
+            publish.recover(str(self.mods))
+        self.assertFalse(publish.is_ours(str(target)))
+        self.assertTrue((txn.backup_dir / target.name).exists())
+
+    def test_intermediate_backup_is_not_an_original(self):
+        before = self.snapshot()
+        txn = publish.PackageTransaction(str(self.mods))
+        txn.begin()
+        txn.install(self.pkg())
+        txn.install(self.pkg(payload=b"second"))
+        publish.recover(str(self.mods))
+        self.assertEqual(self.snapshot(), before)
+        self.assertNoLeftovers()
+
+    def test_crash_before_second_replace_accepts_first_install(self):
+        make_pkg(self.mods / "t1.wotmod", payload=b"old")
+        before = self.snapshot()
+        txn = publish.PackageTransaction(str(self.mods))
+        txn.begin()
+        txn.install(self.pkg())
+        txn.steps.append({"kind": "install", "name": "t1.wotmod", "backup": False, "sha256": "0" * 64})
+        txn._write_journal()
+        publish.recover(str(self.mods))
+        self.assertEqual(self.snapshot(), before)
+        self.assertNoLeftovers()
+
     def test_repeated_steps_on_one_name_still_roll_back_to_the_original(self):
         make_pkg(self.mods / "t1.wotmod", payload=b"old")
         before = self.snapshot()

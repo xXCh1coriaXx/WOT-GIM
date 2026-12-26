@@ -1,17 +1,20 @@
 .top-header { padding-inline: var(--gutter); min-height: 64px; column-gap: 12px; }
 .brand-badge { display: none; }
 .tab-btn { padding: 3px clamp(12px,1.55vw,34px) 0; letter-spacing: .055em; }
-.tab-btn.active { color: var(--accent-hover); }
 .tab-btn[aria-selected="true"] { box-shadow: inset 0 -12px 23px -24px var(--accent); }
 .main-content:has(#panel-tanks.active) { max-width: none; padding: 0 0 40px; }
 .main-content:has(#panel-tanks.active) > .patch-banner { margin: 12px var(--gutter); }
 .garage-scene #applyHero { max-width: 1030px; margin-top: var(--space-4); }
+.apply-hero[data-tone="ok"] { border-left: 3px solid var(--green); }
+.apply-hero[data-tone="warn"] { border-left: 3px solid var(--amber); }
+.apply-hero[data-tone="bad"] { border-left: 3px solid var(--red); }
+.apply-hero[data-tone="busy"] { border-left: 3px solid var(--accent); }
 .garage-scene {
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  padding: clamp(26px,3vw,62px) var(--gutter) 0;
-  background: #1b2024;
+  padding: clamp(16px,2vw,34px) var(--gutter) 0;
+  background: var(--bg-surface);
 }
 .garage-scene::before, .garage-scene::after {
   content: "";
@@ -20,64 +23,91 @@
   z-index: -1;
 }
 .garage-scene::before {
-  background: url("/api/game-art?kind=garage&name=backdrop") center 48% / cover;
-  animation: garage-settle 1.4s ease-out both;
-  transform-origin: 72% 45%;
+  background: var(--hangar-art) center 78% / cover;
 }
-/* One-shot, transform only: a never-ending animation would repaint behind the UI all day. */
-@keyframes garage-settle { from { transform: scale(1.045); } }
-@media (prefers-reduced-motion: reduce) { .garage-scene::before { animation: none; } }
 .garage-scene::after {
-  background: linear-gradient(90deg, #101417fa, #101417b0 28%, transparent 65%),
-    linear-gradient(0deg, var(--bg-base), transparent 58%);
+  background: linear-gradient(90deg, var(--banner-scrim), var(--banner-scrim-soft) 40%, transparent 70%),
+    linear-gradient(0deg, var(--bg-base), transparent 28%);
 }
 .garage-kicker { font: 700 13px var(--font-heading); letter-spacing: .17em; text-transform: uppercase; color: var(--accent-hover); }
 .garage-kicker::before { content:""; display:inline-block; width:24px; height:3px; margin:0 10px 3px 0; background:var(--accent); }
 #garageTitle { margin: 7px 0 4px; font: 800 clamp(44px,4vw,82px)/1 var(--font-heading); text-transform: uppercase; letter-spacing: .015em; }
 #garageSummary { color: var(--text-muted); font-size: 15px; }
-.garage-scene .tile-grid { max-width: 1030px; gap: 1px; margin: clamp(22px,2.4vw,48px) 0 0; }
+.garage-scene .tile-grid { max-width: 1030px; gap: 1px; margin: clamp(14px,1.6vw,26px) 0 0; }
 .garage-scene .tile {
-  background: linear-gradient(110deg, #2b3033f5, #1d2125e6);
-  border: 0; border-top: 1px solid #ffffff38;
+  background: linear-gradient(110deg, var(--tile-top), var(--glass));
+  border: 0; border-top: 1px solid var(--hairline-light);
   border-radius: 0; padding-block: 10px;
 }
 .garage-scene .tile:hover { background: var(--panel-top); border-color: var(--accent); }
 .garage-fleet, #packageFiles { margin-inline: var(--gutter); }
 .garage-fleet .section-row { margin: 20px 0 12px; }
+.section-row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-left: auto; }
+.bulk-menu-wrap { position: relative; }
+#btnGarageSelect[aria-pressed="true"] { border-color: var(--gold); color: var(--gold); background: var(--gold-soft); }
+.vehicle-card.is-selected { border-color: var(--gold); box-shadow: 0 0 0 1px var(--gold), 0 6px 14px var(--shade); }
+#myTanksGrid.is-selecting .vehicle-card { position: relative; }
+#myTanksGrid.is-selecting .vehicle-card::after {
+  content: "";
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-control);
+  background: var(--glass-strong);
+  pointer-events: none;
+}
+#myTanksGrid.is-selecting .vehicle-card.is-selected::after {
+  content: "✓";
+  display: grid;
+  place-items: center;
+  font: 700 13px/1 var(--font-sans);
+  color: var(--ink);
+  border-color: var(--gold);
+  background: var(--gold);
+}
 .garage-fleet h3 { font: 700 24px var(--font-heading); text-transform: uppercase; margin:0; }
 #btnGoAddVehicle { color: var(--accent-hover); border-color: var(--accent-deep); }
-#garageFilters { display:flex; flex-wrap:wrap; gap: 10px; margin-bottom:16px; }
-#garageSearch { flex: 1 1 220px; max-width: 460px; min-width: 0; }
-#garageFilters .select { min-width: 105px; width:auto; }
+#garageFilters { display:flex; flex-wrap:wrap; align-items:center; gap: 8px; margin-bottom:16px; }
+#garageSearch { flex: 1 1 170px; max-width: 360px; min-width: 140px; }
+#garageFilters .select { min-width: 92px; width:auto; }
+#garageFilters .filter-btn { padding: var(--space-1) var(--space-2); font-size: var(--text-xs); }
 #garageList { margin-left:auto; }
 #myTanksGrid:not(.compact) { grid-template-columns: repeat(auto-fill, minmax(min(100%, 286px), 1fr)); gap: 16px; }
 .vehicle-card {
-  background: #212528; border: 1px solid #46494a;
-  box-shadow: 0 3px 9px #0005, inset 0 1px #ffffff18;
+  background: var(--panel-bottom); border: 1px solid var(--border);
+  border-bottom-color: var(--surface-edge);
+  box-shadow: 0 3px 9px var(--shade-soft), inset 0 1px var(--bevel-light);
   display: flex; flex-direction: column; min-width:0;
 }
-.vehicle-card:focus-within, .vehicle-card:hover { border-color: var(--accent); }
+.vehicle-card:focus-within, .vehicle-card:hover { border-color: var(--gold); box-shadow: 0 6px 14px var(--shade), inset 0 1px 0 var(--metal-ridge-top), inset 0 0 0 1px var(--gold-soft); }
 .vehicle-card .tank-card { width:100%; flex:1; border:none; box-shadow:none; border-radius:0; }
-.vehicle-card .tank-card:not(:hover) { background: linear-gradient(165deg, #3c4143, #171a1d 83%); }
+.vehicle-card .tank-card:not(:hover) { background: linear-gradient(165deg, var(--card-top), var(--card-bottom) 83%); }
 .vehicle-card .tank-card.is-off { opacity:1; }
-.vehicle-card .is-off img { filter: grayscale(.85) brightness(.66); }
-.vehicle-card .tank-art { filter: drop-shadow(0 7px 6px #0008); }
-.vehicle-card .tank-card-name { padding-top: 102px; font-size:20px; }
-.vehicle-card .tank-card-top { background:#141719cd; padding: 1px 8px; }
+.vehicle-card .tank-card.is-off img { opacity: 0.52; }
+.vehicle-card .tank-card-name { padding-top: 84px; font-size:20px; }
+.vehicle-card .tank-card-top { background:var(--glass-strong); padding: 1px 8px; border: 1px solid var(--border); box-shadow: inset 0 1px 0 var(--metal-ridge-top); }
 .vehicle-controls, .vehicle-controls label, .vehicle-controls button, .quality-choices {
   display:flex; align-items:center; gap: 8px;
 }
-.vehicle-controls { border-top:1px solid #ffffff14; padding: 4px 12px; justify-content:space-between; }
+.vehicle-controls { background: var(--bg-surface); border-top: 1px solid var(--border); box-shadow: inset 0 1px 0 var(--metal-ridge-top); padding: 4px 12px; justify-content:space-between; }
+.vehicle-controls-actions { display:flex; align-items:center; gap: 6px; }
 .vehicle-controls label, .vehicle-controls button { cursor:pointer; font: 600 13px var(--font-sans); min-height:36px; }
 .vehicle-controls button { background:transparent; color:var(--text-muted); border:0; padding:0 2px; }
 .vehicle-controls button:hover { color:var(--accent-hover); }
 .vehicle-controls svg { width:18px; height:18px; stroke:currentColor; stroke-width:1.75; fill:none; }
+.btn-star svg { width:16px; height:16px; stroke:currentColor; stroke-width:1.75; fill:none; }
+.btn-star[aria-pressed="true"] { color:var(--gold); }
+.btn-star[aria-pressed="true"] svg { fill:var(--gold); stroke:var(--gold); }
+#garageRecentWrap:has(input:disabled) { color:var(--text-dim); cursor:not-allowed; }
 .quality-choices { flex-wrap:wrap; margin-block:12px; }
 .quality-choices [aria-pressed=true] { border-color:var(--accent); color:var(--accent); background:var(--accent-soft); }
 .compact .vehicle-card { flex-direction:row; align-items:stretch; }
 .compact .vehicle-controls { min-width:270px; }
 .compact .vehicle-card .tank-card-name { padding-top:0; }
-.apply-bar { padding-inline:var(--gutter); box-shadow: 0 -8px 20px #0004; background:linear-gradient(#292d30,#1b1e20); }
+.apply-bar { padding-inline:var(--gutter); box-shadow: 0 -8px 20px var(--shade-soft); background:linear-gradient(var(--bg-elevated), var(--header-bottom)); }
 .apply-bar .apply-main { min-width:168px; }
 .apply-bar .apply-notes:empty { display:none; }
 html { scroll-padding-block: 120px 190px; }
@@ -92,6 +122,9 @@ html { scroll-padding-block: 120px 190px; }
   .tab-btn { min-height:40px; }
   .garage-scene .tile-grid { grid-template-columns:repeat(4,minmax(0,1fr)); }
 }
+@media (max-width: 900px) {
+  #garageList { margin-left: 0; }
+}
 @media (max-width: 760px) {
   .garage-scene .tile-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .compact .vehicle-card { flex-direction:column; }
@@ -104,7 +137,6 @@ html { scroll-padding-block: 120px 190px; }
   .game-status { max-width:150px; }
   .garage-scene .tile { padding:7px 16px 7px 10px; }
   .garage-scene .tile::after { right:5px; }
-  .apply-bar { max-height:38vh; overflow:auto; }
 }
 @media (max-width: 500px) {
   .header-actions { grid-column:1/-1; }
@@ -134,9 +166,34 @@ html { scroll-padding-block: 120px 190px; }
 }
 /* Short windows (the app opens at 1280×820): keep the card switches above the apply bar. */
 @media (max-height: 880px) {
-  .garage-scene { padding-top: 16px; }
-  .garage-scene .tile-grid { margin-top: 12px; }
+  .garage-scene { padding-top: 14px; }
+  .garage-scene .tile-grid { margin-top: 10px; }
 }
-/* With the activity panel open there is no room beside the column. */
+@media (max-height: 760px) {
+  .top-header { min-height: 54px; }
+  .garage-scene { padding-top: 10px; }
+  .garage-scene .tile-grid { margin-top: 8px; }
+  #garageTitle { font-size: clamp(32px, 3.2vw, 52px); }
+}
+@media (max-height: 660px) {
+  .top-header { min-height: 48px; }
+  .garage-scene { padding-top: 8px; }
+  .garage-scene .tile-grid { margin-top: 6px; }
+  #garageTitle { font-size: clamp(28px, 2.8vw, 44px); }
+}
+@media (min-width: 1800px) {
+  .garage-scene:has(.hangar-stage:not([hidden])) { --stage: clamp(380px, 34vw, 820px); }
+  .garage-scene #applyHero,
+  .garage-scene .tile-grid,
+  .garage-scene:has(.hangar-stage:not([hidden])) > :not(.hangar-stage) {
+    max-width: min(1280px, 100% - var(--stage, 0px));
+  }
+  .garage-scene > .hangar-stage:not([hidden]) {
+    width: max(var(--stage), 100% - 1280px - var(--gutter) - var(--space-5));
+    max-width: 820px;
+  }
+}
+/* With the activity panel open there is no room beside the column, so the scene is only as tall as its content. */
+.app-shell:has(.activity-drawer:not(.collapsed)) .garage-scene { min-height: 0; }
 .app-shell:has(.activity-drawer:not(.collapsed)) .garage-scene > :not(.hangar-stage) { max-width: 1030px; }
 .app-shell:has(.activity-drawer:not(.collapsed)) .hangar-stage { display: none !important; }

@@ -1,4 +1,3 @@
-import { playNotificationChime } from "./audio.js";
 import { $, escapeHtml, state, toast } from "./state.js";
 import { apiFetch } from "./api.js";
 import { commitSavedConfig, computeConfigDiff, renderAll } from "./core.js";
@@ -109,11 +108,27 @@ export async function loadAutomation() {
   renderAutomationSettings();
 }
 
+const DISCOVERY_BUTTON_IDS = [
+  "btnDiscoveryReview",
+  "btnDiscoveryEnable",
+  "btnDiscoverySkip",
+  "btnNewVehReview",
+  "btnNewVehEnable",
+  "btnNewVehSkip",
+];
+let discoveryBusy = false;
+
 export async function acknowledgeDiscovery(choice, vehicleDirs = null) {
+  if (discoveryBusy) return;
   const acc = activeAccountRecord();
   const prompt = state.accounts?.discovery_prompt;
   const accountId = prompt?.account_id || acc?.account_id || "";
   if (!accountId) return;
+  discoveryBusy = true;
+  for (const id of DISCOVERY_BUTTON_IDS) {
+    const btn = $(id);
+    if (btn) btn.disabled = true;
+  }
   const seq = ++accountsSeq;
   try {
     const body = { account_id: accountId, choice };
@@ -149,7 +164,14 @@ export async function acknowledgeDiscovery(choice, vehicleDirs = null) {
       else switchVehicleView("catalog");
     }
   } catch (err) {
+    if (seq !== accountsSeq) return;
     toast(`Could not update discovery choice: ${err.message}`, "err");
+  } finally {
+    discoveryBusy = false;
+    for (const id of DISCOVERY_BUTTON_IDS) {
+      const btn = $(id);
+      if (btn) btn.disabled = false;
+    }
   }
 }
 
@@ -198,7 +220,7 @@ export function renderAccountsUI() {
         note.textContent = `${active.vehicle_count} vehicles tracked${synced ? ` · Snapshot ${synced}` : ""}${data.snapshot_stale && data.snapshot_stale_reason ? ` · ${data.snapshot_stale_reason}` : ""}`;
       } else if (status === "ok" && !id.reliable) {
         badge.className = "pill-badge pill-amber";
-        badge.textContent = "Account not recognised";
+        badge.textContent = "Account not recognized";
         note.textContent = "You can still add tanks by hand. Automatic upscaling starts after a Garage sync that names your account.";
       } else {
         badge.className = "pill-badge pill-neutral";
@@ -302,6 +324,21 @@ export function renderAutomationSettings() {
   }
 }
 
+// The same notice several times in a row is one row with a count.
+export function groupNotices(notices) {
+  const groups = [];
+  for (const n of notices) {
+    const last = groups[groups.length - 1];
+    if (last && last.title === n.title && last.message === n.message) {
+      last.count += 1;
+      last.read = last.read && n.read;
+    } else {
+      groups.push({ ...n, count: 1 });
+    }
+  }
+  return groups;
+}
+
 export function renderActivityCentre() {
   const auto = state.automation;
   const modePill = $("activityModeBadge");
@@ -321,8 +358,9 @@ export function renderActivityCentre() {
 
   const list = $("activityJobsList");
   if (list) {
+    $("activityJobsCol").hidden = !jobs.length;
     if (!jobs.length) {
-      list.innerHTML = '<p class="muted">No background jobs recorded yet.</p>';
+      list.innerHTML = "";
     } else {
       list.innerHTML = jobs.slice(0, 12).map((j) => {
         const cls = j.status === "done" || j.status === "ready_to_apply" ? "pill-green"
@@ -355,14 +393,13 @@ export function renderActivityCentre() {
   const notifList = $("activityNotifsList");
   if (notifList) {
     notifList.innerHTML = notifs.length
-      ? notifs.slice(0, 8).map((n) => `<div class="auto-notif-row ${n.read ? "is-read" : ""}"><strong>${escapeHtml(n.title)}</strong><span>${escapeHtml(n.message)}</span></div>`).join("")
+      ? groupNotices(notifs).slice(0, 8).map((n) => `<div class="auto-notif-row ${n.read ? "is-read" : ""}"><strong>${escapeHtml(n.title)}${n.count > 1 ? ` <span class="notif-count">×${n.count}</span>` : ""}</strong><span>${escapeHtml(n.message)}</span></div>`).join("")
       : '<p class="muted">No notifications yet.</p>';
   }
 }
 
 export function handleAutomationSSE(evName, payload) {
   if (evName === "notification" && payload?.title) {
-    playNotificationChime(payload.level || "ok");
     toast(`${payload.title}: ${payload.message || ""}`, payload.level === "err" ? "err" : payload.level === "warn" ? "warn" : "ok");
     loadAutomation();
   } else if (evName === "automation") {
@@ -377,11 +414,13 @@ export function bindAccountsAndAutomation() {
   $("btnDiscoveryEnable")?.addEventListener("click", () => acknowledgeDiscovery("enable"));
   $("btnDiscoverySkip")?.addEventListener("click", () => acknowledgeDiscovery("skip"));
 
-  $("btnNewVehReview")?.addEventListener("click", () => {
+  $("btnNewVehReview")?.addEventListener("click", async () => {
     state.catalogReturnTo = "tanks";
     state.catalogGarageOnly = true;
     state.vehicleView = "catalog";
     showPage("vehicles");
+    if (!state.catalogLoaded) await loadCatalog();
+    else switchVehicleView("catalog");
   });
   $("btnNewVehEnable")?.addEventListener("click", () => {
     const dirs = (state.accounts?.new_observations || []).map((v) => v.vehicle_dir);
@@ -421,8 +460,8 @@ export function bindAccountsAndAutomation() {
     try {
       await apiFetch("/api/automation/notifications/read", { method: "POST", body: {} });
       await loadAutomation();
-    } catch {
-      // ignore
+    } catch (err) {
+      toast(`Couldn't mark notifications as read: ${err.message}`, "err");
     }
   });
 

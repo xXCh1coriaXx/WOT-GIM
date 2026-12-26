@@ -12,6 +12,7 @@ import time
 import unittest
 import zipfile
 from contextlib import closing
+from pathlib import Path
 from unittest import mock
 
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -335,6 +336,104 @@ class CacheReportTests(unittest.TestCase):
             self.assertTrue(os.path.isfile(outside_file))
 
 
+class StorageMigrationRaceTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.old = self._paths(os.path.join(tmp.name, "old"))
+        self.new = self._paths(os.path.join(tmp.name, "new"))
+        self.src = Path(self.old["out_dir"], "tank.wotmod")
+        self.dst = Path(self.new["out_dir"], "tank.wotmod")
+        self.src.parent.mkdir(parents=True)
+        self.dst.parent.mkdir(parents=True)
+        self.src.write_bytes(b"original")
+
+    def test_cleanup_rechecks_copied_and_skipped_files(self):
+        for skipped in (False, True):
+            for path, data in ((self.src, b"replacement"), (self.src, b"modified"), (self.dst, b"modified")):
+                with self.subTest(skipped=skipped, path=path, data=data):
+                    self.src.parent.mkdir(exist_ok=True)
+                    self.src.write_bytes(b"original")
+                    self.dst.unlink(missing_ok=True)
+                    if skipped:
+                        self.dst.write_bytes(b"original")
+                    plan = storage.migrate_storage_folders(self.old, self.new)
+                    path.write_bytes(data)
+                    result = storage.finalize_storage_migration_cleanup(plan["copied_sources"])
+                    self.assertTrue(result["errors"])
+                    self.assertEqual(result["removed_count"], 0)
+                    self.assertEqual(self.src.read_bytes(), data if path == self.src else b"original")
+
+    def test_concurrent_destination_creation_preserves_both_files(self):
+        def intervene(event):
+            if not self.dst.exists():
+                self.dst.write_bytes(b"external")
+
+        with self.assertRaises(FileExistsError):
+            storage.migrate_storage_folders(self.old, self.new, progress_cb=intervene)
+        self.assertEqual(self.dst.read_bytes(), b"external")
+        self.assertEqual(self.src.read_bytes(), b"original")
+        self.assertFalse(list(self.dst.parent.glob(".mig_*")))
+
+    def test_swapping_roots_cannot_delete_both_identical_files(self):
+        cache = Path(self.old["cache_dir"], self.src.name)
+        cache.parent.mkdir()
+        cache.write_bytes(self.src.read_bytes())
+        swapped = dict(cache_dir=self.old["out_dir"], out_dir=self.old["cache_dir"])
+        with self.assertRaisesRegex(ValueError, "overlap"):
+            storage.migrate_storage_folders(self.old, swapped)
+
+    def test_change_during_verification_preserves_source(self):
+        plan = storage.migrate_storage_folders(self.old, self.new)
+        digest = storage._file_sha256
+
+        def intervene(path):
+            value = digest(path)
+            if Path(path) == self.src:
+                self.src.write_bytes(b"new content")
+            return value
+
+        with mock.patch.object(storage, "_file_sha256", side_effect=intervene):
+            result = storage.finalize_storage_migration_cleanup(plan["copied_sources"])
+        self.assertTrue(result["errors"])
+        self.assertEqual(self.src.read_bytes(), b"new content")
+
+    def _paths(self, root):
+        return dict(cache_dir=os.path.join(root, "cache"), out_dir=os.path.join(root, "out"))
+
+    def test_worker_rechecks_configuration_and_cancellation_before_commit(self):
+        from unified import worker
+        from textures.scripts import wot_discovery
+
+        old = {"paths": dict(self.old, custom_folders=True)}
+        args = mock.Mock(config="unused", paths_json=json.dumps(dict(self.new, custom_folders=True)))
+        for action, error in (("settings", RuntimeError), ("cancel", storage.BuildCancelled),
+                              ("save_failure", OSError)):
+            with self.subTest(action=action):
+                cancel = threading.Event()
+                fresh = {"paths": dict(old["paths"])}
+
+                def config_reads():
+                    yield old
+                    if action == "settings":
+                        fresh["paths"]["cache_dir"] += "-changed"
+                    if action == "cancel":
+                        cancel.set()
+                    yield fresh
+
+                with mock.patch.object(unified_core, "ensure_unified_config", side_effect=config_reads()), \
+                        mock.patch.object(wot_discovery, "save_config") as save, \
+                        mock.patch.object(unified_core, "finalize_storage_migration_cleanup") as cleanup:
+                    if action == "save_failure":
+                        save.side_effect = OSError("disk full")
+                    with self.assertRaises(error):
+                        worker._run_migrate(args, mock.Mock(), cancel)
+                    if action != "save_failure":
+                        save.assert_not_called()
+                    cleanup.assert_not_called()
+                    self.assertEqual(self.src.read_bytes(), b"original")
+
+
 class StorageMigrationTests(unittest.TestCase):
     def _paths(self, root: str) -> dict:
         return {
@@ -538,6 +637,59 @@ class StorageMigrationTests(unittest.TestCase):
 
 
 class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
+    def test_explicit_rescan_rehashes_same_stamp_installed_mod(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = _make_fake_client(os.path.join(tmp, "WoT"))
+            root = Path(tmp, "storage")
+            package = root / "MOD" / "alpha.wotmod"
+            package.parent.mkdir(parents=True)
+            installed = Path(game, "mods", "1.28.0.0", package.name)
+            cfg = Path(tmp, "config.json")
+            tank = dict(key="alpha", nation="germany", vehicle_dir="alpha", wotmod=package.name)
+            _write_json(str(cfg), dict(schema_version=1, game_dir=game, tanks=[tank],
+                                       paths={"storage_root": str(root)}))
+            with zipfile.ZipFile(package, "w") as archive:
+                archive.writestr("meta.xml", "<root/>")
+                archive.writestr("res/alpha.dds", b"sample")
+            shutil.copyfile(package, installed)
+            os.utime(installed, (1700000000, 1700000000))
+            with self._running_server(str(cfg), {"LOCALAPPDATA": tmp}) as (_, port, _token):
+                for synced in (True, False):
+                    if not synced:
+                        installed.write_bytes(package.read_bytes().replace(b"sample", b"change"))
+                        os.utime(installed, (1700000000, 1700000000))
+                    status, payload = self._req(port, "GET", "/api/status?rescan=1&diagnostics=0")
+                    self.assertEqual(status, 200)
+                    self.assertEqual(payload["tanks"][0]["synced"], synced)
+
+    def test_explicit_rescan_refreshes_same_stamp_mod_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = _make_fake_client(os.path.join(tmp, "WoT"))
+            root = Path(tmp, "storage")
+            package = root / "MOD" / "alpha.wotmod"
+            package.parent.mkdir(parents=True)
+            cfg = Path(tmp, "config.json")
+            tank = dict(key="alpha", nation="germany", vehicle_dir="alpha", wotmod=package.name)
+            _write_json(str(cfg), dict(schema_version=1, game_dir=game, tanks=[tank],
+                                       paths={"storage_root": str(root)}))
+
+            def write_package(marker):
+                with zipfile.ZipFile(package, "w") as archive:
+                    archive.writestr("meta.xml", f"<root>{marker}</root>")
+                    archive.writestr("res/alpha.dds", b"sample")
+                os.utime(package, (1700000000, 1700000000))
+                return package.stat().st_size
+
+            size = write_package("[MIP badges]")
+            with self._running_server(str(cfg), {"LOCALAPPDATA": tmp}) as (_, port, _token):
+                for marked in (True, False):
+                    if not marked:
+                        self.assertEqual(write_package("[old badges]"), size)
+                    status, payload = self._req(port, "GET", "/api/status?rescan=1&diagnostics=0")
+                    self.assertEqual(status, 200)
+                    self.assertTrue(payload["tanks"][0]["built"])
+                    self.assertEqual(payload["tanks"][0]["marked"], marked)
+
     def _req(self, port: int, method: str, path: str, body: dict | None = None, token: str = ""):
         headers = {"Accept-Encoding": "identity"}
         if token:
@@ -729,11 +881,15 @@ class WebGuiStorageAndMaintenanceApiTests(unittest.TestCase):
                 self.assertEqual(unused_data["live_bytes"], 0)
 
                 # 4. POST /api/maintenance/prune-unused-cache
+                _, before = self._req(port, "GET", "/api/storage")
+                self.assertEqual(before["usage"]["cache_dir"]["used_bytes"], 13)
                 st_prune, prune_data = self._req(port, "POST", "/api/maintenance/prune-unused-cache", {}, token=token)
                 self.assertEqual(st_prune, 200)
                 self.assertEqual(prune_data["removed_count"], 3)
                 self.assertEqual(prune_data["removed_bytes"], 13)
                 self.assertEqual(prune_data["errors"], [])
+                _, after = self._req(port, "GET", "/api/storage")
+                self.assertEqual(after["usage"]["cache_dir"]["used_bytes"], 0)
                 self.assertFalse(os.path.exists(os.path.join(cache_dir, live_camo)))
                 self.assertFalse(os.path.exists(os.path.join(cache_dir, orphan_camo)))
                 self.assertFalse(os.path.exists(os.path.join(cache_dir, "attachments")))

@@ -28,7 +28,7 @@ Sharper tank textures, deeper shadows, cleaner reflections, smoother frame times
 
 <br />
 
-<img src="docs/images/garage.jpg" alt="WOT G.I.M Garage showing 22 upscaled tanks, status tiles, and one-click Apply to game" width="100%" />
+<img src="docs/images/garage.jpg" alt="WOT G.I.M Garage showing 23 upscaled tanks, equipped style names, Favorites and Recently played filters, and Select/Bulk controls" width="100%" />
 
 </div>
 
@@ -43,8 +43,8 @@ Sharper tank textures, deeper shadows, cleaner reflections, smoother frame times
       Pick only the tanks you actually drive and upscale their hull, turret, gun, and tracks locally on your GPU or CPU — no bloated all-game texture packs.
     </td>
     <td width="50%" valign="top">
-      <strong>🎨 Camouflages &amp; 3D Attachments</strong><br />
-      Reads what is equipped in your in-game Garage so you can sharpen shared camo patterns and 3D attachments per tank with before/after previews.
+      <strong>🎨 Camouflages, Styles &amp; 3D Attachments</strong><br />
+      Reads your in-game Garage to show equipped style names, sharpen shared camo patterns and 3D attachments per tank, filter by <strong>Favorites</strong> or <strong>Recently played</strong>, and reclaim storage for vehicles no longer in your garage.
     </td>
   </tr>
   <tr>
@@ -60,7 +60,7 @@ Sharper tank textures, deeper shadows, cleaner reflections, smoother frame times
   <tr>
     <td width="50%" valign="top">
       <strong>⚡ V18 CPU &amp; Frame-Time Optimizer</strong><br />
-      Reduces stutter on hybrid CPUs and tank re-entry with P-core Main/Render/TBB pinning, <code>TbbThreads=4</code>, async Wwise sound banks, and UI spike pacing.
+      Reduces stutter on hybrid CPUs and tank re-entry with P-core Main/Render/TBB pinning, <code>TbbThreads=4</code>, async Wwise sound banks, and heavy-frame HUD pacing.
     </td>
     <td width="50%" valign="top">
       <strong>🎬 Replays, Camera Studio &amp; Inspector</strong><br />
@@ -122,14 +122,14 @@ Get your first sharpened tank in game in three steps:
    | **Light AI** | 1 small model | Original / basic | Great quality with lighter setup |
    | **Fast (No AI)** | None | Local resize + sharpen | Instant setup, no AI downloads |
 
-   *Automatic hardware mode tries **DirectML** (GPU) first and falls back to **CPU** if unavailable. See [Hardware](#hardware).*
+   *Automatic hardware mode tries **DirectML** (GPU) first and falls back to **CPU** if unavailable. **Recommended for this PC** suggests draft settings based on detected VRAM, DirectML readiness, and CPU topology. See [Hardware](#hardware).*
 
    - **Next beta:** new installations offer a skippable setup guide. Choose **Simple**, **Advanced** or **Developer** in Settings. Switching views preserves edits.
 
 3. **Add Your First Tank & Apply**
    - **Close World of Tanks.**
-   - In the **Garage**, click **+ Add tank**, search by name (accents ignored) or filter by nation flag, tier, and class, then click **Add**.
-   - Use **Upscale** on a tank card to stage a change. The gear lets you choose a custom texture scale or return to **Default**.
+   - In the **Garage**, click **+ Add tank**, search by name (accents ignored) or filter by nation flag, ascending tier (`I–XI`), and class, then click **Add** — or click cards to multi-select (**Select all shown**) across paginated results and add them with the sticky bar. Already-added tanks stay pinned at the bottom.
+   - Use **Upscale** on a tank card to stage a change, star **Favorites**, filter by **Recently played**, or right-click any card to open, rebuild, select, or remove it. **Select** mode (`Esc` exits) and the **Bulk** menu manage multiple tanks at once. The gear lets you choose a custom texture scale or return to **Default**.
    - Choose **Review changes** in the bottom bar to check pending work across all pages, then click **Apply to game**. The first build can take a while.
    - Launch World of Tanks and set **Texture Quality** to **Maximum**.
 
@@ -139,12 +139,22 @@ Get your first sharpened tank in game in three steps:
 <table>
   <tr>
     <td width="50%" align="center">
-      <img src="docs/images/graphics.jpg" alt="Graphics tab showing the Moving shadows options, presets and a feature preview" width="100%" /><br />
-      <sub><strong>Graphics</strong> — Grouped switches, tier badges &amp; one-click presets</sub>
+      <img src="docs/images/graphics.jpg" alt="Graphics tab showing presets, option search, measured cost chips, Moving shadows options, and a live comparison preview" width="100%" /><br />
+      <sub><strong>Graphics</strong> — Grouped switches, measured cost chips &amp; one-click presets</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/images/replays.jpg" alt="Replays tab grouped by day with tank art, map backgrounds and battle details" width="100%" /><br />
+      <img src="docs/images/replays.jpg" alt="Replays tab grouped by day with tank art, map backgrounds, Camera Studio toggle, and battle details" width="100%" /><br />
       <sub><strong>Replays &amp; Camera Studio</strong> — Filter by wins, mastery &amp; your tanks</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/images/add-tank.jpg" alt="Add Tank catalog with nation flags, ascending tier pills I to XI, class filters, and multi-select checkboxes" width="100%" /><br />
+      <sub><strong>Add Tank</strong> — Ascending tiers (I–XI), multi-select &amp; paginated catalog</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/images/settings.jpg" alt="Settings Quality tab showing Recommended for this PC hardware suggestions and upscaling mode choices" width="100%" /><br />
+      <sub><strong>Settings → Quality</strong> — Hardware recommendations &amp; upscaling modes</sub>
     </td>
   </tr>
 </table>
@@ -153,7 +163,7 @@ Get your first sharpened tank in game in three steps:
 
 ## Graphics & Performance Options
 
-Every option on the **Graphics** tab is clearly tagged **Mod package** (`.wotmod` only) or **Game program** (patches `WorldOfTanks.exe` or adds a native proxy DLL). Active switches display **In game**, or **Ready to apply** while pending.
+Every option on the **Graphics** tab is clearly tagged **Mod package** (`.wotmod` only) or **Game program** (patches `WorldOfTanks.exe` or adds a native proxy DLL). Active switches display **In game**, or **Ready to apply** while pending. Measured VRAM/GPU cost chips cite their source hardware and frame scope (unmeasured options say **Cost not measured**), and modified options include a per-option **Reset** button.
 
 **Next beta:** presets on the Graphics page change your draft in one click: **Game default** (everything off), **Mods only** (`.wotmod` packages only) and **Everything stable** (also the Game program options). No preset turns on an experimental option. In beta 1, **Standard (.wotmod only)** turns the Game program options off.
 
@@ -175,7 +185,7 @@ Every option on the **Graphics** tab is clearly tagged **Mod package** (`.wotmod
 | <!--opt:extend_shadow_detail-->**Sharper distant shadows** | Keeps shadows crisp further away. | Requires *Longer shadow distance*. |
 | <!--opt:sniper_shadow_focus-->**Adaptive sniper shadows** | Shifts shadow focus smoothly as you aim; cleans up dead-tank shadows while zoomed. | Requires *High-resolution shadows*. |
 | <!--opt:screen_space_reflections-->**Better reflections** | **Next beta** (SSR v3.5): three parts you can switch separately: ice & glossy surfaces, water with shoreline recovery, and (off by default) a new water surface with finer waves, real foam detail, and clearer shallows. | Requires *High-resolution shadows*. |
-| <!--opt:cpu_opt-->**CPU & frame-time optimizer** | `win64\version.dll` (V18): P-core pinning, `TbbThreads=4`, async Wwise sound banks, `O(N)` GFx playlist rebuild, Py2.7 caching, and UI spike pacing. | On by default for new profiles; off in Safe Mode (`-safe`). |
+| <!--opt:cpu_opt-->**CPU & frame-time optimizer** | `win64\version.dll` (V18): P-core pinning, `TbbThreads=4`, async Wwise sound banks, `O(N)` GFx playlist rebuild, Py2.7 caching, and heavy-frame HUD pacing (crosshair exempt). | On by default for new profiles; off in Safe Mode (`-safe`). |
 
 ### Experimental Options (Off by Default)
 
@@ -247,7 +257,7 @@ Make sure in-game **Texture Quality** is set to **Maximum** (WOT G.I.M warns you
 <details>
 <summary><strong>How can I prove upscaling is actually loaded in game?</strong></summary>
 
-Open the tank page → **Advanced** → turn on **Size labels**, click **Apply to game**, inspect the coloured mip labels in-game (e.g. `4Kx2K MIP0`), then switch **Size labels** back off and apply.
+Open the tank page → **Advanced** → turn on **Size labels**, click **Apply to game**, inspect the colored mip labels in-game (e.g. `4Kx2K MIP0`), then switch **Size labels** back off and apply.
 
 </details>
 

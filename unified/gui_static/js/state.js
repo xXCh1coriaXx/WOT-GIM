@@ -17,7 +17,7 @@ export const state = {
   vehicleFacts: null,
   catalog: [],
   catalogLoaded: false,
-  catalogShown: PAGE_SIZE,
+  catalogPage: 1,
   catalogFilters: { nations: new Set(), tiers: new Set(), classes: new Set() },
   catalogGarageOnly: true,
   afterApplyRender: null, // the setup guide refreshes its hint here
@@ -59,6 +59,10 @@ export const state = {
   replayShown: 60,
   replayFilters: { tank: "", wins: false, ace: false, mine: false, sort: "newest" },
   replayOpening: "",
+  favoriteVehicles: new Set(),
+  recentPlayed: null,
+  recentPlayedLoading: false,
+  recentPlayedError: "",
   setup: null,
   setupError: "",
   setupNote: "",
@@ -86,12 +90,26 @@ export function formatBytes(bytes) {
 }
 
 export function toast(message, kind = "ok") {
+  const container = $("toastContainer");
+  if (!container) return;
+  const text = String(message ?? "");
+  const key = `${kind}:${text}`;
+  const existing = [...container.children].find((node) => node.dataset?.toastKey === key);
+  if (existing) {
+    const count = (Number(existing.dataset.toastCount) || 1) + 1;
+    existing.dataset.toastCount = String(count);
+    existing.textContent = `${text} (×${count})`;
+    clearTimeout(existing._toastTimer);
+    existing._toastTimer = setTimeout(() => existing.remove(), 4000);
+    return;
+  }
   const el = document.createElement("div");
   el.className = `toast ${kind}`;
-  el.textContent = message;
-  const container = $("toastContainer");
-  if (container) container.appendChild(el);
-  setTimeout(() => el.remove(), 4000);
+  el.dataset.toastKey = key;
+  el.dataset.toastCount = "1";
+  el.textContent = text;
+  container.appendChild(el);
+  el._toastTimer = setTimeout(() => el.remove(), 4000);
 }
 
 export function debounce(fn, delayMs = 150) {

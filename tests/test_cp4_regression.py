@@ -19,11 +19,30 @@ class TestCheckpoint4Regression(unittest.TestCase):
                 def sound(kind):
                     return srv.request("GET", f"/api/game-audio?kind={kind}")[:2]
 
-                self.assertEqual(sound("click"), (204, b""))
+                self.assertEqual(sound("ambience"), (204, b""))
+                self.assertEqual(sound("click")[0], 404)
                 self.assertEqual(sound("unknown")[0], 404)
                 (root / "audio").mkdir()
-                (root / "audio" / "click.wav").write_bytes(b"RIFF")
-                self.assertEqual(sound("click"), (200, b"RIFF"))
+                (root / "audio" / "garage_ambience.wav").write_bytes(b"RIFF")
+                self.assertEqual(sound("ambience"), (200, b"RIFF"))
+
+    def test_music_that_came_with_the_app_gives_way_to_the_players_own_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = root / "app"
+            (app / "audio").mkdir(parents=True)
+            (app / "audio" / "garage_ambience.mp3").write_bytes(b"bundled")
+            cfg_path = root / "config.json"
+            cfg_path.write_text(json.dumps({"schema_version": 1, "game_dir": "", "tanks": []}), encoding="utf-8")
+            env = {"LOCALAPPDATA": str(root), "WOT_GIM_APP_ROOT": str(app)}
+            with RustHostServer(cfg_path, data_dir=root, game_dir=root, extra_env=env) as srv:
+                def music():
+                    return srv.request("GET", "/api/game-audio?kind=ambience")[:2]
+
+                self.assertEqual(music(), (200, b"bundled"))
+                (root / "audio").mkdir()
+                (root / "audio" / "garage_ambience.wav").write_bytes(b"own")
+                self.assertEqual(music(), (200, b"own"))
 
     def test_audio_ui_state_validation_and_persistence_without_touching_config(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -39,16 +58,29 @@ class TestCheckpoint4Regression(unittest.TestCase):
                 "WOT_GAME_DIR": str(game),
                 "WOT_GIM_GUI_STATE_PATH": str(gui_path),
             }
+            gui_path.write_text(
+                json.dumps({"audio": {"sfx": True, "notifications": True, "sfx_volume": 0.25, "notification_volume": 0.6}}),
+                encoding="utf-8",
+            )
             with RustHostServer(cfg_path, data_dir=root, game_dir=game, extra_env=env) as srv:
-                self.assertEqual(srv.request("POST", "/api/ui-state", {"audio": {"sfx_volume": 2.5}}, auth=True)[0], 400)
+                self.assertEqual(srv.request("POST", "/api/ui-state", {"audio": {"ambience_volume": 2.5}}, auth=True)[0], 400)
                 self.assertEqual(srv.request("POST", "/api/ui-state", {"audio": {"ambience": "yes"}}, auth=True)[0], 400)
                 payload = {
                     "audio": {
-                        "muted": False, "sfx": True, "notifications": True, "ambience": True,
-                        "sfx_volume": 0.25, "notification_volume": 0.6, "ambience_volume": 0.15,
+                        "muted": False,
+                        "ambience": True,
+                        "ambience_volume": 0.15,
                     }
                 }
-                self.assertEqual(srv.request("POST", "/api/ui-state", payload, auth=True)[0], 200)
+                self.assertEqual(
+                    srv.request(
+                        "POST",
+                        "/api/ui-state",
+                        {"audio": {**payload["audio"], "sfx": True, "sfx_volume": 2.5, "notification_volume": 0.6}},
+                        auth=True,
+                    )[0],
+                    200,
+                )
                 self.assertEqual(srv.request("GET", "/api/ui-state")[1]["audio"], payload["audio"])
                 # Partial audio update must preserve omitted keys
                 self.assertEqual(srv.request("POST", "/api/ui-state", {"audio": {"muted": True}}, auth=True)[0], 200)

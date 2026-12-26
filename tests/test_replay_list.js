@@ -116,38 +116,33 @@ test("the row's spoken name has tank, map, result and time", () => {
   assert.match(api.replayRowLabel(replay({}), facts), /^E 50 Ausf\. M, Ruinberg, /);
 });
 
-test("replay modes: F10 capture, the FSR test and the mods choice", () => {
+test("latestPlayedByVehicle returns the newest replay timestamp per lower-cased vehicle_dir", () => {
+  const list = [
+    replay({ vehicle_dir: "G73_E50_Ausf_M", date_time: "01.12.2026 10:00:00" }),
+    replay({ vehicle_dir: "g73_e50_ausf_m", date_time: "20.12.2026 18:30:00" }),
+    replay({ vehicle_dir: "F147_AMX29_Belier", date_time: "", mtime: 1700000000 }),
+    replay({ vehicle_dir: "", date_time: "22.12.2026 12:00:00" }),
+  ];
+  const map = api.latestPlayedByVehicle(list);
+  assert.equal(map.size, 2);
+  assert.equal(map.get("g73_e50_ausf_m"), new Date(2026, 11, 20, 18, 30, 0).getTime());
+  assert.equal(map.get("f147_amx29_belier"), 1700000000 * 1000);
+});
+
+test("replay modes: F10 capture and the mods choice", () => {
   const view = (opts) => plain(api.replayModeView(opts));
-  const ready = { installed: true, available: true, reason: "" };
-  // Without the lab only F10 shows; without RenderDoc it can't be turned on.
-  assert.equal(view({ fsr: undefined }).fsrHidden, true);
-  assert.equal(view({ fsr: { installed: false } }).note, "");
-  const noRd = view({ fsr: undefined, renderdoc: false, f10: true });
+  // Without RenderDoc, F10 capture can't be turned on.
+  assert.equal(view({}).note, "");
+  const noRd = view({ renderdoc: false, f10: true });
   assert.deepEqual([noRd.f10Disabled, noRd.f10On, noRd.modsHidden], [true, false, true]);
   assert.match(noRd.note, /needs RenderDoc/);
   // F10 on: the mods choice appears, and its note follows it.
-  const f10 = view({ fsr: ready, renderdoc: true, f10: true });
-  assert.deepEqual([f10.f10On, f10.fsrOn, f10.modsHidden], [true, false, false]);
+  const f10 = view({ renderdoc: true, f10: true });
+  assert.deepEqual([f10.f10On, f10.modsHidden], [true, false]);
   assert.match(f10.note, /with your mods. Pause, click inside the game and press F10/);
   assert.match(view({ renderdoc: true, f10: true, mods: false }).note, /without mods/);
-  // Without the lab's capture build FSR can't save frames, so F10 wins if both come in on.
-  assert.equal(view({ fsr: ready, renderdoc: true, f10: true, fsrOn: true }).fsrOn, false);
-  assert.match(view({ fsr: { ...ready, capture: false, capture_reason: "No capture build." }, renderdoc: true }).note,
-    /One at a time: FSR replays can't save F10 frames. No capture build./);
-  // With it both stay on, and the note says to press F10 in the FSR replay.
-  const both = view({ fsr: { ...ready, capture: true }, renderdoc: true, f10: true, fsrOn: true });
-  assert.deepEqual([both.f10On, both.fsrOn, both.modsHidden], [true, true, false]);
-  assert.match(both.note, /play it with FSR 4.1 with your mods.*Pause, click inside the game and press F10/);
-  assert.match(view({ fsr: { ...ready, capture: true }, renderdoc: true }).note, /Turn both on/);
-  const fsr = view({ fsr: ready, fsrOn: true, mods: false });
-  assert.deepEqual([fsr.fsrOn, fsr.modsHidden, fsr.mods], [true, false, false]);
-  assert.match(fsr.note, /FSR 4.1 without mods/);
-  assert.match(view({ fsr: ready }).note, /One at a time/);
-  const failed = view({ fsr: { installed: true, available: false, reason: "fsr41c2.exe isn't the verified version." }, fsrOn: true });
-  assert.deepEqual([failed.fsrHidden, failed.fsrDisabled, failed.fsrOn, failed.note],
-    [false, true, false, "fsr41c2.exe isn't the verified version."]);
-  assert.equal(view({ fsr: ready, fsrOn: true, gameRunning: true }).note, "Close World of Tanks first.");
-  assert.equal(view({ fsr: ready, fsrOn: true, jobRunning: true }).note, "Wait for the current task to finish.");
+  assert.equal(view({ renderdoc: true, f10: true, gameRunning: true }).note, "Close World of Tanks first.");
+  assert.equal(view({ renderdoc: true, f10: true, jobRunning: true }).note, "Wait for the current task to finish.");
 });
 
 test("renderReplayList renders rows as a real ES module when class icons and version mismatches are present", async () => {

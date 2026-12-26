@@ -4,12 +4,17 @@ import { showPage } from "./shell.js";
 
   // Frame Inspector page: the saved F10 frames. Frames are saved from the Replays page (js/replays.js).
   export const inspector = { data: { captures: [] }, message: "" };
+  let inspectorSeq = 0;
 
   export async function loadInspector() {
+    const seq = ++inspectorSeq;
     try {
-      inspector.data = await apiFetch("/api/inspector");
+      const data = await apiFetch("/api/inspector");
+      if (seq !== inspectorSeq) return;
+      inspector.data = data;
       inspector.message = "";
     } catch (err) {
+      if (seq !== inspectorSeq) return;
       inspector.message = `Frame Inspector: ${err.message}`;
     }
     renderInspector();
@@ -24,7 +29,7 @@ import { showPage } from "./shell.js";
     list.innerHTML = items.length ? items.map((item) => `<li>
       <img class="insp-thumb" src="/api/inspector/picture?name=${encodeURIComponent(item.name)}" alt="" loading="lazy">
       <strong>${new Date(item.saved * 1000).toLocaleString()}</strong>
-      <span class="muted">${escapeHtml([item.replay, item.fsr ? "FSR 4.1" : "", item.mods === false ? "without mods" : "", formatBytes(item.bytes)].filter(Boolean).join(" · "))}</span>
+      <span class="muted">${escapeHtml([item.replay, item.mods === false ? "without mods" : "", formatBytes(item.bytes)].filter(Boolean).join(" · "))}</span>
       <div class="insp-frame-actions">
         <button type="button" class="btn btn-secondary btn-sm" data-frame="${escapeHtml(item.name)}">Show in folder</button>
       </div>
@@ -35,6 +40,7 @@ import { showPage } from "./shell.js";
   }
 
   export function clearInspector() {
+    inspectorSeq++;
     inspector.data = { captures: [] };
     inspector.message = "";
     renderInspFrames([]);
@@ -49,10 +55,14 @@ import { showPage } from "./shell.js";
   }
 
   async function showInspectorFrame(name) {
+    const seq = ++inspectorSeq;
     try {
-      inspector.data = await apiFetch("/api/inspector", { method: "POST", body: { action: "show", name } });
+      const data = await apiFetch("/api/inspector", { method: "POST", body: { action: "show", name } });
+      if (seq !== inspectorSeq) return;
+      inspector.data = data;
       inspector.message = "";
     } catch (err) {
+      if (seq !== inspectorSeq) return;
       inspector.message = err.message;
     }
     renderInspector();

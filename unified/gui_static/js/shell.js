@@ -2,10 +2,10 @@ import { syncAmbience } from "./audio.js";
 import { reviewControls } from "./modules.js";
 import { $, debounce, escapeHtml, state, toast } from "./state.js";
 import { apiFetch } from "./api.js";
-import { computeConfigDiff, discardUnsavedEdits, flushPendingLog, flushUnsavedEdits, loadCamoCatalog, renderPendingPage, triggerAction } from "./core.js";
+import { computeConfigDiff, discardUnsavedEdits, flushPendingLog, flushUnsavedEdits, loadCamoCatalog, refreshStatus, renderPendingPage, triggerAction } from "./core.js";
 import { computeApplyState, pendingSetupSteps } from "./apply.js";
 import { tankInfo } from "./tanks.js";
-import { renderActivityQueue, updateBuildingBadges } from "./draft.js";
+import { renderActivityQueue, setJobRunning, updateBuildingBadges } from "./draft.js";
 import { renderMyTanks } from "./dashboard.js";
 import { renderAttachmentPackage, renderCamoCatalog, switchVehicleView } from "./vehicles.js";
 import { loadReplayLab, pauseF10Polling } from "./replays.js";
@@ -45,28 +45,62 @@ export function pushHistoryState() {
   window.history.pushState(next, "");
 }
 
+let garageScrollY = 0;
+let uiStateTabTimer = null;
+let pendingUiStateTab = null;
+let cachedTabBtns = null;
+let cachedTabPanels = null;
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("pagehide", () => {
+    if (!pendingUiStateTab) return;
+    clearTimeout(uiStateTabTimer);
+    uiStateTabTimer = null;
+    const tab = pendingUiStateTab;
+    pendingUiStateTab = null;
+    if (navigator?.sendBeacon) {
+      navigator.sendBeacon("/api/ui-state", new Blob([JSON.stringify({ tab })], { type: "application/json" }));
+    } else {
+      apiFetch("/api/ui-state", { method: "POST", body: JSON.stringify({ tab }) }).catch(() => {});
+    }
+  });
+}
+
 export function showPage(page, { restoring = false, focusBack = false, fromHistory = false, skipApplyRender = false } = {}) {
   if (page === "inspector" && !state.developerMode) page = "replays";
   if (page === "development" && !state.developerMode) page = "tanks";
   if (!Object.hasOwn(PAGE_TAB, page)) page = "tanks";
+  const prevPage = state.page;
+  if (prevPage === "tanks") {
+    garageScrollY = (page === "vehicles" || page === "camos" || page === "attachments") ? (window.scrollY || 0) : 0;
+  } else if (page !== "tanks" && page !== "vehicles" && page !== "camos" && page !== "attachments") {
+    garageScrollY = 0;
+  }
   const top = PAGE_TAB[page];
-  document.querySelectorAll("[data-tab]").forEach((btn) => {
+  if (!cachedTabBtns || !cachedTabBtns.length) cachedTabBtns = [...document.querySelectorAll("[data-tab]")];
+  if (!cachedTabPanels || !cachedTabPanels.length) cachedTabPanels = [...document.querySelectorAll(".tab-panel")];
+  for (const btn of cachedTabBtns) {
     const active = btn.dataset.tab === top;
     btn.classList.toggle("active", active);
     btn.setAttribute("aria-selected", String(active));
     btn.tabIndex = active ? 0 : -1;
-  });
-  document.querySelectorAll(".tab-panel").forEach((panel) => {
+  }
+  for (const panel of cachedTabPanels) {
     const active = panel.id === `panel-${page}`;
     panel.classList.toggle("active", active);
     panel.hidden = !active;
-  });
+  }
   state.page = page;
   if (page !== "replays" && typeof pauseF10Polling === "function") pauseF10Polling();
   syncAmbience();
   const renderedPending = renderPendingPage(page);
   if (page === "tanks" && !renderedPending && !restoring && !skipApplyRender && state.config && typeof renderMyTanks === "function") {
-    renderMyTanks();
+    const mutatedSubpage = prevPage === "vehicles" || prevPage === "camos" || prevPage === "attachments";
+    renderMyTanks({ force: mutatedSubpage });
+  }
+  if (page === "tanks" && (prevPage === "vehicles" || prevPage === "camos" || prevPage === "attachments") && garageScrollY > 0) {
+    const y = garageScrollY;
+    requestAnimationFrame(() => window.scrollTo({ top: y, behavior: "instant" }));
   }
   if (page === "vehicles") switchVehicleView(state.vehicleView, { fromHistory: true });
   if (page === "camos") {
@@ -83,10 +117,17 @@ export function showPage(page, { restoring = false, focusBack = false, fromHisto
   if (!skipApplyRender) renderApplyArea();
   if (focusBack) document.querySelector(`#panel-${page} [data-back-to]`)?.focus();
   if (!restoring && !fromHistory) pushHistoryState();
-  // Remember the page so the next launch (or a reload) reopens it.
+  // Remember the page so the next launch (or a reload) reopens it (debounced to avoid spamming POSTs on rapid tab flips).
   if (!restoring && page !== "development") {
     state.userSwitchedTab = true;
-    apiFetch("/api/ui-state", { method: "POST", body: JSON.stringify({ tab: page }) }).catch(() => {});
+    pendingUiStateTab = page;
+    clearTimeout(uiStateTabTimer);
+    uiStateTabTimer = setTimeout(() => {
+      const tab = pendingUiStateTab;
+      pendingUiStateTab = null;
+      uiStateTabTimer = null;
+      if (tab) apiFetch("/api/ui-state", { method: "POST", body: JSON.stringify({ tab }) }).catch(() => {});
+    }, 120);
   }
 }
 
@@ -245,9 +286,20 @@ export function renderGameStatus() {
 }
 
 let gamePollTimer = null;
+let gamePollRequest = null;
 
 export async function pollGameRunning() {
   if (document.visibilityState === "hidden") return;
+  if (gamePollRequest) return gamePollRequest;
+  gamePollRequest = checkGameRunning();
+  try {
+    await gamePollRequest;
+  } finally {
+    gamePollRequest = null;
+  }
+}
+
+async function checkGameRunning() {
   try {
     const { running } = await apiFetch("/api/game-running");
     if (Boolean(running) !== state.gameRunning) {
@@ -423,6 +475,7 @@ function currentApplyState() {
     gameRunning: state.gameRunning, lastOutcome: state.lastOutcome, setup: state.setup, setupNote: state.setupNote,
     setupRunning: state.setupRunning, firstStart: state.firstStart,
     saving: state.savingAll, tankNames, shadows: state.draft?.shadows,
+    graphicsSchema: state.graphicsSchema,
   });
   if (diff.hasChanges && !model.groups.length) model.groups.push({ label: "Your edits", items: diff.items });
   if (model.groups.length && !model.buttons.some(b => b.id === "details")) {
@@ -465,7 +518,8 @@ function applyAreaHtml(model, { compact }) {
     ? model.buttons.filter((b) => PAGE_NAV_ACTIONS[b.id] !== state.page)
     : model.buttons;
   const primary = buttons.find((b) => b.role === "primary");
-  const rest = buttons.filter((b) => b !== primary);
+  const stop = buttons.find((b) => b.id === "cancel");
+  const rest = buttons.filter((b) => b !== primary && b !== stop);
   const button = (b, cls) =>
     `<button type="button" class="btn ${cls}" data-apply-action="${b.id}"${b.disabled ? " disabled" : ""}>${escapeHtml(b.id === "details" ? "Review changes" : b.label)}</button>`;
   const notes = [...model.notes];
@@ -485,6 +539,7 @@ function applyAreaHtml(model, { compact }) {
     </div>
     <div class="apply-actions">
       ${primary ? button(primary, "btn-go apply-main") : ""}
+      ${stop ? button(stop, "btn-stop apply-main") : ""}
       <div class="apply-links">${rest.map((b) => button(b, "btn-ghost btn-sm")).join("")}</div>
     </div>`;
 }
@@ -494,7 +549,8 @@ function renderApplyInto(el, model, options) {
     model.kind === "working" ? "" : model.text, state.status?.preferences?.texture_quality, hasActiveTextures()]);
   if (el._applySignature === signature) {
     // Only the progress changed: update in place so a focused button keeps its focus.
-    el.querySelector(".apply-text").textContent = model.text;
+    const textEl = el.querySelector(".apply-text");
+    if (textEl) textEl.textContent = model.text;
     const fill = el.querySelector(".progress-fill");
     if (fill && model.progress) {
       fill.style.width = `${model.progress.percent ?? 100}%`;
@@ -643,11 +699,10 @@ async function saveForLater() {
 
 export function setDrawerOpen(open) {
   state.drawerCollapsed = !open;
-  if (open) flushPendingLog();
   $("activityDrawer").classList.toggle("collapsed", !open);
-  $("btnToggleDrawer").textContent = open ? "Hide activity & log" : "Activity & log";
+  if (open) flushPendingLog(); // after it is visible, so the log can scroll to its end
+  $("btnToggleDrawer").textContent = open ? "Hide" : "Activity & log";
   $("btnToggleDrawer").setAttribute("aria-expanded", String(open));
-  $("btnClearLog").hidden = !open;
   $("logTail").setAttribute("aria-live", open ? "polite" : "off");
   renderActivityQueue();
 }
@@ -675,7 +730,20 @@ const APPLY_ACTIONS = {
     showSettingsSection("advanced");
     exportDiagnostics();
   },
-  cancel: () => apiFetch("/api/actions/cancel", { method: "POST" }).catch((err) => toast(`Could not cancel: ${err.message}`, "err")),
+  cancel: () => apiFetch("/api/actions/cancel", { method: "POST" }).catch((err) => {
+    const msg = String(err?.message || "");
+    if (/no active job/i.test(msg) || err?.status === 409) {
+      state.jobs = [];
+      state.applying = false;
+      setJobRunning(false);
+      renderActivityQueue();
+      renderApplyArea();
+      refreshStatus().catch(() => {});
+      toast("No active job — refreshed status.", "ok");
+      return;
+    }
+    toast(`Could not cancel: ${msg || "unknown error"}`, "err");
+  }),
   chooseFolder: () => {
     showPage("settings");
     showSettingsSection("game");
@@ -768,7 +836,7 @@ export async function runSetupSteps() {
       }
       const outcome = await finished;
       if (!outcome || outcome.ok === false) {
-        return stop("failed", outcome?.cancelled ? "Setup was cancelled."
+        return stop("failed", outcome?.cancelled ? "Setup was canceled."
           : `${next.title} didn't finish. The log has the details.`);
       }
     }

@@ -478,11 +478,13 @@ function logLine(line, level) {
 }
 
 function appendLogNodes(tail, nodes) {
+  // Follow new lines only while the log is at its end, so reading older lines is not interrupted.
+  const following = tail.scrollHeight - tail.scrollTop - tail.clientHeight < 24;
   tail.appendChild(nodes);
   while (tail.childElementCount > MAX_LOG_LINES) {
     tail.firstElementChild.remove();
   }
-  tail.scrollTop = tail.scrollHeight;
+  if (following) tail.scrollTop = tail.scrollHeight;
 }
 
 let progressTimer = null;
@@ -528,7 +530,6 @@ export function connectSSE() {
     if (lastActionInfo?.action) return lastActionInfo;
     if ((jobs || []).some((j) => j.target?.startsWith("setup:"))) return { action: "setup" };
     if ((jobs || []).some((j) => j.label === "Removing everything")) return { action: "stock" };
-    if ((jobs || []).some((j) => /^FSR 4\.1 replay/.test(j.label || ""))) return { action: "fsr" };
     return null;
   }
 
@@ -547,10 +548,15 @@ export function connectSSE() {
 
   let receivedState = false;
   es.addEventListener("state", (ev) => {
-    const snapshot = JSON.parse(ev.data);
+    let snapshot;
+    try {
+      snapshot = JSON.parse(ev.data);
+    } catch {
+      return;
+    }
     state.eventRevision = -1;
     acceptEvent(snapshot);
-    state.jobs = snapshot.jobs || [];
+    state.jobs = sanitizeJobs(snapshot.jobs, Boolean(snapshot.running));
     const watched = state.jobRunning;
     setJobRunning(snapshot.running);
     // The server remembers how the last run ended, so a failure survives a page reload.
@@ -597,7 +603,11 @@ export function connectSSE() {
     try {
       const d = JSON.parse(ev.data);
       if (!acceptEvent(d)) return;
+      const finished = (jobs) => jobs.filter((j) => j.status === "done").length;
+      const finishedBefore = finished(state.jobs);
       state.jobs = Array.isArray(d.jobs) ? d.jobs : [];
+      // One finished step of a longer run: read the new tank status now, job_done comes only at the very end.
+      if (finished(state.jobs) > finishedBefore) scheduleRefreshStatus();
       const running = state.jobs.some((j) => j.status === "running" || j.status === "queued");
       renderActivityQueue();
       updateBuildingBadges();
@@ -618,7 +628,12 @@ export function connectSSE() {
 
   es.addEventListener("job_done", (ev) => {
     scheduleRefreshStatus();
-    const job = JSON.parse(ev.data);
+    let job;
+    try {
+      job = JSON.parse(ev.data);
+    } catch {
+      return;
+    }
     if (!job.ok || (job.target !== "storage:migrate" && !job.target?.startsWith("setup:"))) return;
     loadSetup();
     const request = ++configRefresh;
@@ -716,13 +731,21 @@ export function setReloading(on, detail = "") {
   }
 }
 
+function sanitizeJobs(jobs, running) {
+  const list = Array.isArray(jobs) ? jobs : [];
+  if (running) return list;
+  return list.map((j) => (j && (j.status === "running" || j.status === "queued") ? { ...j, status: "cancelled" } : j));
+}
+
 export async function refreshStatus({ rescan = false } = {}) {
   try {
     state.status = await apiFetch(`/api/status?diagnostics=0${rescan ? "&rescan=1" : ""}`);
     if (state.status.job_revision < state.eventRevision) {
       state.status.job_running = state.jobRunning;
     } else if (Array.isArray(state.status.jobs)) {
-      state.jobs = state.status.jobs;
+      const running = Boolean(state.status.job_running);
+      state.jobs = sanitizeJobs(state.status.jobs, running);
+      if (!running && state.jobRunning) setJobRunning(false);
     }
     renderAll();
     pollGameRunning();
@@ -742,7 +765,6 @@ function actionInfoFor(url, body) {
       ...(body?.mark != null ? { mark: Boolean(body.mark) } : {}),
     };
   }
-  if (url === "/api/replay-lab/fsr") return { action: "fsr" };
   if (url === "/api/actions/verify") return { action: "verify" };
   return null;
 }

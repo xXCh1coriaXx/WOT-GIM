@@ -1,4 +1,4 @@
-import { DEFAULT_GRAPHICS_SCHEMA, graphicsOptionKeys, programOptionKeys } from "./graphics_schema.js";
+import { DEFAULT_GRAPHICS_SCHEMA, graphicsOptionKeys, programOptionKeys, shadowInt } from "./graphics_schema.js";
 
 // The one place that decides what the apply area says. It is a pure function of its inputs, so the hero on
 // the Garage page and the compact bar on every other page both render the same answer (see shell.js).
@@ -21,14 +21,118 @@ export function joinNames(names, max = 3) {
 const SHADOW_NATIVE_KEYS = ["exe_shadow_patch", "extend_shadow_detail", "universal_atlas"];
 const SHADOW_NATIVE_EDIT_KEYS = DEFAULT_GRAPHICS_SCHEMA.options.filter((o) => o.group === "native_shadow").map((o) => o.key);
 
-export function describeNativeChange(status, diff, shadows) {
+const KNOWN_ENABLE_PENDING = "Apply to game to use this";
+const KNOWN_REMOVE_PENDING = "Goes away at the next apply";
+
+function formatOptionValue(opt, value) {
+  const num = shadowInt(opt, value);
+  return opt.key === "atlas_scale" ? `${num}×` : `${num}`;
+}
+
+function pendingOptionLabels(status, diff, shadows, schema = DEFAULT_GRAPHICS_SCHEMA, group = null) {
+  const options = schema?.options?.length ? schema.options : DEFAULT_GRAPHICS_SCHEMA.options;
+  const shadowPatch = diff?.payload?.patch?.shadows || {};
+  const features = status?.shadow_features || {};
+  const enabling = [];
+  const disabling = [];
+  const updating = [];
+
+  for (const opt of options) {
+    if (group && opt.group !== group) continue;
+    const hasDraft = Object.hasOwn(shadowPatch, opt.key);
+    const feat = features[opt.key];
+    const isActionablePending = feat?.state === "pending"
+      && (feat.detail === KNOWN_ENABLE_PENDING || feat.detail === KNOWN_REMOVE_PENDING);
+    if (!hasDraft && !isActionablePending) continue;
+
+    if (opt.type === "int") {
+      if (hasDraft) updating.push(`${opt.label} ${formatOptionValue(opt, shadows?.[opt.key])}`);
+      continue;
+    }
+
+    // Toggling an actionable saved-pending option in draft reverts it toward what is already installed.
+    if (hasDraft && isActionablePending) continue;
+
+    const want = shadows
+      ? Boolean(shadows[opt.key])
+      : feat?.detail === KNOWN_ENABLE_PENDING;
+    if (want) enabling.push(opt.label);
+    else disabling.push(opt.label);
+  }
+
+  return { enabling, disabling, updating, all: [...enabling, ...updating, ...disabling] };
+}
+
+function joinWithCpu(shadowNames) {
+  if (shadowNames.length < 3) return joinNames([...shadowNames, "CPU optimizer"], 3);
+  return `${shadowNames.slice(0, 2).join(", ")}, CPU optimizer and ${shadowNames.length - 2} more`;
+}
+
+function expandDiffItems(diff, shadows, schema = DEFAULT_GRAPHICS_SCHEMA) {
+  const items = diff?.items || [];
+  if (!items.includes("Graphics options")) return items;
+  const shadowPatch = diff?.payload?.patch?.shadows || {};
+  const options = schema?.options?.length ? schema.options : DEFAULT_GRAPHICS_SCHEMA.options;
+  const expanded = [];
+  for (const opt of options) {
+    if (!Object.hasOwn(shadowPatch, opt.key)) continue;
+    expanded.push(opt.type === "int" ? `${opt.label} ${formatOptionValue(opt, shadows?.[opt.key])}` : opt.label);
+  }
+  if (!expanded.length) return items;
+  return items.flatMap((item) => (item === "Graphics options" ? expanded : [item]));
+}
+
+function capFirst(text) {
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : "";
+}
+
+function describeShadowOptions(shadowOpts, { installing = false, removing = false } = {}) {
+  const pos = [...shadowOpts.enabling, ...shadowOpts.updating];
+  const neg = shadowOpts.disabling;
+  if (!pos.length && !neg.length) return null;
+  const parts = [];
+  const detailParts = [];
+  if (pos.length) {
+    const names = joinNames(pos, 3);
+    parts.push(`${installing ? "installs" : "updates"} ${names}`);
+    detailParts.push(`${installing ? "Install" : "Update"} ${names}`);
+  }
+  if (neg.length) {
+    const names = joinNames(neg, 3);
+    parts.push(`${removing && !pos.length ? "removes" : "turns off"} ${names}`);
+    detailParts.push(`${removing && !pos.length ? "Remove" : "Turn off"} ${names}`);
+  }
+  return {
+    label: joinNames([...pos, ...neg], 3),
+    verb: parts.join(" and "),
+    detail: detailParts.join(" and "),
+    onlyRemoving: !pos.length && neg.length > 0 && removing,
+  };
+}
+
+export function describeNativeChange(status, diff, shadows, schema = DEFAULT_GRAPHICS_SCHEMA) {
   const neutral = { label: "Game program changes", action: "apply", verb: "applies game program changes", detail: "Game program changes" };
+  const shadowOpts = pendingOptionLabels(status, diff, shadows, schema, "native_shadow");
+  const shadowDesc = describeShadowOptions(shadowOpts);
   const ns = status?.native_shadow;
   const reliable = Boolean(
     ns && ns.exe_state && !["MISSING", "UNKNOWN", "MISMATCH"].includes(ns.exe_state)
     && ns.proxy_state != null && ns.cpu_opt_state != null && shadows
   );
-  if (!reliable) return neutral;
+  if (!reliable) {
+    if (!shadowDesc) return neutral;
+    const cpuOpts = pendingOptionLabels(status, diff, shadows, schema, "native_cpu");
+    if (cpuOpts.all.length) {
+      const cpuPart = cpuOpts.disabling.length && !cpuOpts.enabling.length ? "turns off CPU optimizer" : "updates CPU optimizer";
+      return {
+        label: joinWithCpu(shadowOpts.all),
+        action: "apply",
+        verb: `${shadowDesc.verb} and ${cpuPart}`,
+        detail: `${shadowDesc.detail} and ${capFirst(cpuPart)}`,
+      };
+    }
+    return { label: shadowDesc.label, action: "apply", verb: shadowDesc.verb, detail: shadowDesc.detail };
+  }
 
   const exePatched = ["PATCHED", "SHADOWS_ONLY", "CASTER_ONLY", "VISUALS_ONLY"].includes(ns.exe_state);
   const proxyInstalled = ns.proxy_state === "current" || ns.proxy_state === "outdated";
@@ -61,12 +165,35 @@ export function describeNativeChange(status, diff, shadows) {
     return { label: "CPU optimizer", action: "apply", verb: "updates the CPU optimizer", detail: "Update CPU optimizer" };
   }
   if (shadowChanging && !cpuChanging) {
+    const specific = describeShadowOptions(shadowOpts, { installing: shadowInstalling, removing: shadowRemoving });
+    if (specific) {
+      if (specific.onlyRemoving) return { label: specific.label, action: "remove", detail: specific.label };
+      return { label: specific.label, action: "apply", verb: specific.verb, detail: specific.detail };
+    }
     if (shadowRemoving) return { label: "Shadow program patch", action: "remove", detail: "Shadow program patch" };
     if (shadowInstalling) return { label: "Shadow program patch", action: "apply", verb: "installs the shadow program patch", detail: "Install shadow program patch" };
     return { label: "Shadow program patch", action: "apply", verb: "updates the shadow program patch", detail: "Update shadow program patch" };
   }
-  if (shadowRemoving && cpuRemoving) {
-    return { label: "Game program changes", action: "remove", detail: "Shadow program patch and CPU optimizer" };
+  if (shadowChanging && cpuChanging) {
+    const specific = describeShadowOptions(shadowOpts, { installing: shadowInstalling, removing: shadowRemoving });
+    if (shadowRemoving && cpuRemoving) {
+      const shadowLabel = specific ? specific.label : "Shadow program patch";
+      return { label: `${shadowLabel} and CPU optimizer`, action: "remove", detail: `${shadowLabel} and CPU optimizer` };
+    }
+    if (specific) {
+      const cpuVerb = cpuRemoving
+        ? "removes CPU optimizer"
+        : cpuInstalling ? "installs the CPU optimizer" : "updates the CPU optimizer";
+      const cpuDetail = cpuRemoving
+        ? "Remove CPU optimizer"
+        : cpuInstalling ? "Install CPU optimizer" : "Update CPU optimizer";
+      return {
+        label: joinWithCpu(shadowOpts.all),
+        action: "apply",
+        verb: `${specific.verb} and ${cpuVerb}`,
+        detail: `${specific.detail} and ${cpuDetail}`,
+      };
+    }
   }
   return neutral;
 }
@@ -89,8 +216,13 @@ export function applyUnits(plan, tankNames = {}, context = null) {
   for (const key of plan.tanks_build || []) tankActions.set(key, "build");
   for (const key of plan.tanks_sync || []) if (!tankActions.has(key)) tankActions.set(key, "sync");
   for (const key of plan.tanks_remove || []) tankActions.set(key, "remove");
-  if (plan.core_build) add("core", "Graphics pack", "build");
-  else if (plan.core_sync) add("core", "Graphics pack", "sync");
+  const schema = context?.schema || DEFAULT_GRAPHICS_SCHEMA;
+  const vfsOpts = (plan.core_build || plan.core_sync)
+    ? pendingOptionLabels(context?.status, context?.diff, context?.shadows, schema, "vfs")
+    : null;
+  const coreLabel = vfsOpts?.all.length ? `Graphics pack (${joinNames(vfsOpts.all, 3)})` : "Graphics pack";
+  if (plan.core_build) add("core", coreLabel, "build");
+  else if (plan.core_sync) add("core", coreLabel, "sync");
   if (plan.data_cache_refresh) add("data_cache", "Vehicle data cache", "refresh");
   for (const [key, action] of tankActions) add(`tank:${key}`, name(key), action);
   if (plan.camos_build) add("camos", "Camouflages", "build");
@@ -98,9 +230,10 @@ export function applyUnits(plan, tankNames = {}, context = null) {
   else if (plan.camos_remove) add("camos", "Camouflages", "remove");
   if (plan.attachments_action && !plan.attachments_error) add("attachments", "3D attachments", plan.attachments_action);
   if (plan.replay_studio_action && !plan.replay_studio_error) add("studio", "Camera Studio", plan.replay_studio_action);
-  if ((plan.superseded_remove || []).length) add("old", "Old packages", "remove");
+  const oldCount = (plan.superseded_remove || []).length;
+  if (oldCount) add("old", oldCount === 1 ? "1 old package" : `${oldCount} old packages`, "remove");
   if (plan.native_apply) {
-    const native = describeNativeChange(context?.status, context?.diff, context?.shadows);
+    const native = describeNativeChange(context?.status, context?.diff, context?.shadows, schema);
     add("patch", native.label, native.action, { verb: native.verb, detail: native.detail });
   }
   return units;
@@ -208,7 +341,7 @@ export function nextStepFor(code) {
 }
 
 // Targets that write to the game: an apply or rebuild has a "deploy" step once its plan arrives. Checks, setup,
-// storage moves, a prepared build and the FSR replay (which runs the game itself) have none.
+// storage moves and a prepared build have none.
 const GAME_WRITING_JOBS = /^(apply|auto_delta|deploy|stock)$/;
 
 export function isRealFailure(outcome) {
@@ -290,7 +423,8 @@ export function computeApplyState(input) {
     };
   }
 
-  const units = applyUnits(plan, tankNames, { status, diff, shadows: input.shadows });
+  const schema = input.graphicsSchema || DEFAULT_GRAPHICS_SCHEMA;
+  const units = applyUnits(plan, tankNames, { status, diff, shadows: input.shadows, schema });
   out.units = units;
   out.notes = applyBlockers(plan, true, input.shadows);
   out.groups = applyDetailGroups(units, plan, diff, tankNames, input.shadows);
@@ -325,10 +459,12 @@ export function computeApplyState(input) {
     }
   }
   if (planReady && !units.length && diff.hasChanges) {
-    const n = diff.items.length;
+    const saveItems = expandDiffItems(diff, input.shadows, schema);
+    const n = saveItems.length || diff.items.length;
     return {
       ...out, kind: "save-only", tone: "warn", title: n === 1 ? "1 setting changed" : `${n} settings changed`,
-      text: "Nothing to change in the game.", count: n,
+      text: saveItems.length ? `${joinNames(saveItems, 3)}. Nothing to change in the game.` : "Nothing to change in the game.",
+      count: n,
       buttons: [button("save", input.saving ? "Saving…" : "Save", "primary", Boolean(input.saving)), button("discard", "Discard", "link")],
     };
   }
@@ -408,7 +544,7 @@ export function computeApplyState(input) {
       if (u.action === "apply") verbs.push(u.verb || "applies game program changes");
     }
     if (named("refresh").length) verbs.push("refreshes the game's vehicle data cache");
-    let text = verbs.length ? `${verbs.join(", ")}.`.replace(/^./, (c) => c.toUpperCase()) : "Saves your settings.";
+    let text = verbs.length ? `${verbs.map(capFirst).join(" · ")}.` : "Saves your settings.";
     if (verbs.length && diff.hasChanges) text += " Saves your settings too.";
     if (!planReady) text = planError || "Working out what will change…";
     const title = count === 1 ? "1 change ready" : `${count} changes ready`;

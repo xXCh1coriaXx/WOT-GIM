@@ -114,6 +114,14 @@ def migrate_storage_folders(
         changed.append((key, old_abs, new_abs))
 
     changed_keys = [k for k, _, _ in changed]
+    # A destination inside another source may itself be scheduled for deletion.
+    for key, old_dir, _ in changed:
+        source = os.path.normcase(os.path.realpath(old_dir))
+        for other, (_, target) in new_norms.items():
+            if other == key or os.path.splitdrive(source)[0] != os.path.splitdrive(target)[0]:
+                continue
+            if os.path.commonpath((source, target)) in (source, target):
+                raise ValueError(f"Destination for {other} cannot overlap the source for {key}")
     if not move_files or not changed:
         return {
             "moved": False,
@@ -193,7 +201,11 @@ def migrate_storage_folders(
             shutil.copy2(src_file, tmp_dst)
             if cancel_event is not None and cancel_event.is_set():
                 raise BuildCancelled()
-            os.replace(tmp_dst, dst_file)
+            # A different writer can create the target after planning.
+            if os.name == "nt":
+                os.rename(tmp_dst, dst_file)
+            else:
+                os.link(tmp_dst, dst_file)
         finally:
             if os.path.exists(tmp_dst):
                 try:
@@ -221,6 +233,13 @@ def migrate_storage_folders(
     }
 
 
+def _migration_version(path: str) -> tuple[int, ...]:
+    info = os.stat(path, follow_symlinks=False)
+    if not stat.S_ISREG(info.st_mode) or _is_link_or_junction(path):
+        raise OSError(f"Unsafe storage migration path: {path}")
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
 def finalize_storage_migration_cleanup(copied_sources: Sequence[dict[str, Any]]) -> dict[str, Any]:
     """Delete verified source files after migration, skipping symlink/junction source roots."""
     removed_count = 0
@@ -238,17 +257,29 @@ def finalize_storage_migration_cleanup(copied_sources: Sequence[dict[str, Any]])
             continue
         for src_file, dst_file, expected_size in group.get("files") or ():
             try:
-                if not os.path.isfile(dst_file) or os.path.getsize(dst_file) != expected_size:
+                dst = _migration_version(dst_file)
+                if dst[2] != expected_size:
                     errors.append(f"Destination verification failed before cleanup: {dst_file}")
                     continue
-                if os.path.isfile(src_file) and not os.path.islink(src_file):
-                    try:
-                        os.unlink(src_file)
-                    except PermissionError:  # Windows keeps read-only files, during cleanup
-                        os.chmod(src_file, stat.S_IWRITE)
-                        os.unlink(src_file)
-                    removed_count += 1
-                    removed_bytes += expected_size
+                src = _migration_version(src_file)
+                if (
+                    src[2] != expected_size
+                    or src[:2] == dst[:2]
+                    or _file_sha256(dst_file) != _file_sha256(src_file)
+                    or dst != _migration_version(dst_file)
+                    or src != _migration_version(src_file)
+                ):
+                    errors.append(f"Storage files changed or aliased, keeping source: {src_file}")
+                    continue
+                try:
+                    os.unlink(src_file)
+                except PermissionError:  # Windows read-only files
+                    if os.name != "nt" or dst != _migration_version(dst_file) or src != _migration_version(src_file):
+                        raise
+                    os.chmod(src_file, stat.S_IWRITE)
+                    os.unlink(src_file)
+                removed_count += 1
+                removed_bytes += expected_size
             except OSError as err:
                 errors.append(f"Could not remove {src_file}: {err}")
 

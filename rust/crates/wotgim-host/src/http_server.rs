@@ -31,7 +31,8 @@ use wotgim_core::config::{
     ATTACHMENT_WOTMOD, CAMOS_WOTMOD, DEFAULT_AM_MODEL,
 };
 use wotgim_core::dds::{
-    archive_dds_dims, cached_archive_png, decode_png_to_rgba, is_normal_preview_entry,
+    archive_dds_dims, cached_archive_png, decode_png_to_rgba, fitted_archive_dds_png,
+    fitted_png_file, is_normal_preview_entry, FittedPng,
     render_archive_dds_png_with_texconv, render_rgba_preview_png,
 };
 use wotgim_core::error::AppError;
@@ -50,7 +51,7 @@ use wotgim_core::replays::{
 };
 use wotgim_core::status::{
     bootstrap_payload_result, clean_stale_version_packages, equipped_styles, get_unified_status,
-    git_info_fast, invalidate_garage_cache, invalidate_storage_usage_cache,
+    git_info_fast, invalidate_garage_cache, invalidate_status_files, invalidate_storage_usage_cache,
     is_client_patch_compatible, load_garage_snapshot_with_status, match_garage_snapshot,
     native_compute_info, renderdoc_ready, replay_studio_status, setup_assessment,
     stale_version_packages, storage_payload,
@@ -158,7 +159,6 @@ pub struct ServerState {
     pub compute_cache: Mutex<Option<Value>>,
     pub compute_probe_lock: Mutex<()>,
     pub setup_runtime_cache: Mutex<Option<(String, Instant, bool)>>,
-    pub fsr_status_cache: Mutex<Option<(String, Instant, Value)>>,
     pub active_conns: Arc<AtomicUsize>,
 }
 
@@ -223,7 +223,6 @@ impl LoopbackServer {
             compute_cache: Mutex::new(None),
             compute_probe_lock: Mutex::new(()),
             setup_runtime_cache: Mutex::new(None),
-            fsr_status_cache: Mutex::new(None),
             active_conns: Arc::new(AtomicUsize::new(0)),
         });
 
@@ -538,6 +537,27 @@ fn send_bytes(
     try_gzip: bool,
     close: bool,
 ) -> bool {
+    send_bytes_with(stream, code, content_type, data, cache_control, etag, "", try_gzip, close)
+}
+
+/// A reduced comparison image; the header carries the size of the texture it stands for.
+fn send_fitted(stream: &mut TcpStream, image: &FittedPng, close: bool) -> bool {
+    let size = format!("X-Full-Size: {}x{}\r\n", image.full.0, image.full.1);
+    send_bytes_with(stream, 200, "image/png", &image.png, Some("private, max-age=300"), None, &size, false, close)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn send_bytes_with(
+    stream: &mut TcpStream,
+    code: u16,
+    content_type: &str,
+    data: &[u8],
+    cache_control: Option<&str>,
+    etag: Option<&str>,
+    extra_headers: &str,
+    try_gzip: bool,
+    close: bool,
+) -> bool {
     let base_mime = content_type.split(';').next().unwrap_or("").trim();
     let compressible = matches!(
         base_mime,
@@ -565,6 +585,7 @@ fn send_bytes(
         status_reason(code),
         payload.len()
     );
+    hdr.push_str(extra_headers);
     if compressed.is_some() {
         hdr.push_str("Content-Encoding: gzip\r\n");
     }
@@ -1199,6 +1220,7 @@ fn handle_get(
             if q("rescan") == "1" {
                 clear_all_pkg_caches();
                 invalidate_garage_cache();
+                invalidate_status_files();
             }
             let include_diag = q("diagnostics") != "0";
             let mut st = get_unified_status(game_dir, &paths.out_dir, &cfg, &state.app_root, include_diag);
@@ -1247,11 +1269,24 @@ fn handle_get(
                     reply.insert(key.into(), value.clone());
                 }
             }
-            if let Some(palette) = st.get("palette").and_then(Value::as_str) {
-                reply.insert("palette".into(), Value::String(palette.into()));
+            if let Some(audio) = st.get("audio").and_then(Value::as_object) {
+                let mut filtered = Map::new();
+                for k in ["muted", "ambience", "ambience_volume"] {
+                    if let Some(v) = audio.get(k) {
+                        filtered.insert(k.into(), v.clone());
+                    }
+                }
+                reply.insert("audio".into(), Value::Object(filtered));
             }
-            if let Some(audio) = st.get("audio").filter(|v| v.is_object()) {
-                reply.insert("audio".into(), audio.clone());
+            if let Some(favs) = st.get("favorite_vehicles").and_then(Value::as_array) {
+                let clean: Vec<Value> = favs
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|s| !s.is_empty() && s.len() <= 96)
+                    .take(500)
+                    .map(|s| Value::String(s.to_string()))
+                    .collect();
+                reply.insert("favorite_vehicles".into(), Value::Array(clean));
             }
             if let Some(sec) = st
                 .get("settings_section")
@@ -1498,14 +1533,12 @@ fn handle_get(
             let kind = q("kind");
             let stems: &[&str] = match kind {
                 "ambience" => &["garage_ambience.flac", "garage_ambience.mp3", "garage_ambience.ogg", "garage_ambience.wav"],
-                "click" => &["click.wav", "click.ogg", "click.mp3"],
-                "toggle" => &["toggle.wav", "toggle.ogg", "toggle.mp3"],
-                "notify" => &["notify.wav", "notify.ogg", "notify.mp3"],
                 _ => return send_json(stream, 404, &json!({"error": "Unknown audio kind"}), false, close),
             };
             let mut candidates: Vec<PathBuf> = Vec::new();
             let local_audio = wotgim_core::paths::local_appdata_wotgim().join("audio");
-            for dir in [state.data_root.join("audio"), local_audio] {
+            // The player's own files win over music that came with the installer.
+            for dir in [state.data_root.join("audio"), local_audio, state.app_root.join("audio")] {
                 for stem in stems {
                     candidates.push(dir.join(stem));
                 }
@@ -1553,12 +1586,6 @@ fn handle_get(
             } else {
                 Path::new(game_dir).join("replays").to_string_lossy().to_string()
             };
-            let rescan = q("rescan") == "1";
-            let fsr_replay = if let Some(Value::String(root)) = engineering(state, &json!({"op":"workspace"})) {
-                probe_fsr_replay_status_cached(state, game_dir, &root, rescan)
-            } else {
-                json!({"installed":false,"available":false})
-            };
             send_json(
                 stream,
                 200,
@@ -1570,7 +1597,6 @@ fn handle_get(
                     "total": listed.total,
                     "client_version": if info.valid { info.version } else { String::new() },
                     "wot_running": is_wot_running(),
-                    "fsr_replay": fsr_replay,
                 }),
                 gzip,
                 close,
@@ -2040,16 +2066,23 @@ fn handle_texture_image(
         },
     };
     let texconv = state.app_root.join("tools").join("texconv.exe");
-    match render_archive_dds_png_with_texconv(
-        mip,
-        &archive_path,
-        &target_entry,
-        thumb,
-        is_normal,
-        &palette,
-        Some(&texconv),
-    ) {
-        Ok(png) => send_bytes(stream, 200, "image/png", &png, Some("private, max-age=300"), None, false, close),
+    let shown = if q("fit") == "1" {
+        fitted_archive_dds_png(mip, &archive_path, &target_entry, is_normal, &palette, Some(&texconv))
+            .map(|image| send_fitted(stream, &image, close))
+    } else {
+        render_archive_dds_png_with_texconv(
+            mip,
+            &archive_path,
+            &target_entry,
+            thumb,
+            is_normal,
+            &palette,
+            Some(&texconv),
+        )
+        .map(|png| send_bytes(stream, 200, "image/png", &png, Some("private, max-age=300"), None, false, close))
+    };
+    match shown {
+        Ok(open) => open,
         Err(err) if err.contains("not found") || err.contains("No such file") => {
             send_json(stream, 404, &json!({"error": err}), false, close)
         }
@@ -2103,6 +2136,12 @@ fn handle_preview(
         }
     }
 
+    if q("fit") == "1" {
+        return match fitted_png_file(&full, &palette) {
+            Ok(image) => send_fitted(stream, &image, close),
+            Err(err) => send_json(stream, 500, &json!({"error": format!("Couldn't show this preview: {err}")}), false, close),
+        };
+    }
     let Ok(raw) = fs::read(&full) else {
         return send_json(stream, 404, &json!({"error": "Preview file not found"}), false, close);
     };
@@ -2154,12 +2193,11 @@ fn handle_mutating(
             } else {
                 if let Some(ui) = cfg["ui"].as_object_mut() {
                     ui.remove("developer_mode");
-                    for key in ["capture", "replayF10", "replayFsr", "replay_f10", "f10_capture", "fsr_replay"] {
+                    for key in ["capture", "replayF10", "replay_f10", "f10_capture"] {
                         ui.remove(key);
                     }
                 }
                 wotgim_core::paths::clear_developer_gui_state();
-                *state.fsr_status_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
             }
             if let Err(e) = save_config_atomic(&state.config_path, &cfg) {
                 return send_json(stream, 400, &json!({"error":e}), false, close);
@@ -2215,7 +2253,6 @@ fn handle_mutating(
             drop_stale_compute_probe(state, &disk, &saved);
             if saved["ui"]["developer_mode"] != true && payload["patch"]["ui"].get("developer_mode").is_some() {
                 wotgim_core::paths::clear_developer_gui_state();
-                *state.fsr_status_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
             }
             send_json(
                 stream,
@@ -2309,8 +2346,9 @@ fn handle_mutating(
             let Some(obj) = payload.as_object() else {
                 return send_json(stream, 400, &json!({"error": "Invalid ui-state data"}), false, close);
             };
-            if !obj.contains_key("tab") && !obj.contains_key("dirty") && !obj.contains_key("settings_section") && !obj.contains_key("palette")
-                && !obj.contains_key("interface_mode") && !obj.contains_key("welcome_done") && !obj.contains_key("audio") {
+            if !obj.contains_key("tab") && !obj.contains_key("dirty") && !obj.contains_key("settings_section")
+                && !obj.contains_key("interface_mode") && !obj.contains_key("welcome_done") && !obj.contains_key("audio")
+                && !obj.contains_key("favorite_vehicles") {
                 return send_json(stream, 400, &json!({"error": "Invalid ui-state data"}), false, close);
             }
             let mut changes = Map::new();
@@ -2329,12 +2367,6 @@ fn handle_mutating(
             if obj.get("welcome_done") == Some(&Value::Bool(true)) {
                 changes.insert("welcome_done".into(), Value::Bool(true));
             }
-            if let Some(palette) = obj.get("palette") {
-                if !matches!(palette.as_str(), Some("gunmetal" | "olive" | "brass" | "steel")) {
-                    return send_json(stream, 400, &json!({"error": "Invalid palette"}), false, close);
-                }
-                changes.insert("palette".into(), palette.clone());
-            }
             if let Some(audio) = obj.get("audio") {
                 let Some(ao) = audio.as_object() else {
                     return send_json(stream, 400, &json!({"error": "Invalid audio preferences"}), false, close);
@@ -2345,7 +2377,8 @@ fn handle_mutating(
                     .and_then(|v| v.as_object())
                     .cloned()
                     .unwrap_or_default();
-                for k in ["muted", "sfx", "notifications", "ambience"] {
+                norm.retain(|k, _| matches!(k.as_str(), "muted" | "ambience" | "ambience_volume"));
+                for k in ["muted", "ambience"] {
                     if let Some(v) = ao.get(k) {
                         let Some(b) = v.as_bool() else {
                             return send_json(stream, 400, &json!({"error": format!("Invalid audio.{k}")}), false, close);
@@ -2353,7 +2386,7 @@ fn handle_mutating(
                         norm.insert(k.into(), Value::Bool(b));
                     }
                 }
-                for k in ["sfx_volume", "notification_volume", "ambience_volume"] {
+                for k in ["ambience_volume"] {
                     if let Some(v) = ao.get(k) {
                         let Some(f) = v.as_f64().filter(|x| x.is_finite() && (0.0..=1.0).contains(x)) else {
                             return send_json(stream, 400, &json!({"error": format!("Invalid audio.{k}")}), false, close);
@@ -2362,6 +2395,32 @@ fn handle_mutating(
                     }
                 }
                 changes.insert("audio".into(), Value::Object(norm));
+            }
+            if let Some(favs) = obj.get("favorite_vehicles") {
+                let Some(arr) = favs.as_array() else {
+                    return send_json(stream, 400, &json!({"error": "Invalid favorite_vehicles"}), false, close);
+                };
+                if arr.len() > 500 {
+                    return send_json(stream, 400, &json!({"error": "Too many favorite vehicles (max 500)"}), false, close);
+                }
+                let mut seen = std::collections::HashSet::new();
+                let mut clean: Vec<Value> = Vec::with_capacity(arr.len());
+                for item in arr {
+                    let Some(raw) = item.as_str() else {
+                        return send_json(stream, 400, &json!({"error": "Invalid favorite vehicle entry"}), false, close);
+                    };
+                    let trimmed = raw.trim();
+                    if trimmed.is_empty()
+                        || trimmed.len() > 96
+                        || !trimmed.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':' | '-'))
+                    {
+                        return send_json(stream, 400, &json!({"error": "Invalid favorite vehicle entry"}), false, close);
+                    }
+                    if seen.insert(trimmed.to_ascii_lowercase()) {
+                        clean.push(Value::String(trimmed.to_string()));
+                    }
+                }
+                changes.insert("favorite_vehicles".into(), Value::Array(clean));
             }
             if let Some(sec) = obj.get("settings_section") {
                 let Some(ss) = sec.as_str().filter(|s| valid_ui_tab(s)) else {
@@ -2809,48 +2868,6 @@ fn handle_mutating(
             }
         }
 
-        ("POST", "/api/replay-lab/fsr") => {
-            let replay_path = payload.get("replay_path").and_then(|v| v.as_str()).unwrap_or("").trim();
-            if replay_path.is_empty() {
-                return send_json(stream, 400, &json!({"error": "replay_path is required"}), false, close);
-            }
-            let mods = match payload.get("mods") {
-                None => true,
-                Some(v) => match v.as_bool() {
-                    Some(b) => b,
-                    None => return send_json(stream, 400, &json!({"error": "mods and capture must be true or false"}), false, close),
-                },
-            };
-            let capture = match payload.get("capture") {
-                None => false,
-                Some(v) => match v.as_bool() {
-                    Some(b) => b,
-                    None => return send_json(stream, 400, &json!({"error": "mods and capture must be true or false"}), false, close),
-                },
-            };
-            if engineering(state, &json!({"op":"status"})).is_none() {
-                return send_json(stream, 404, &json!({"error":"Unavailable"}), false, close);
-            }
-            let args = vec![
-                "fsr-replay".to_string(),
-                "--replay-path".to_string(),
-                replay_path.to_string(),
-                if mods { "--mods" } else { "--no-mods" }.to_string(),
-                if capture { "--capture" } else { "--no-capture" }.to_string(),
-            ];
-            if state.job_mgr.start_worker_job(
-                "FSR 4.1 replay".to_string(),
-                Some("fsr_replay".to_string()),
-                state.config_path.clone(),
-                args,
-            ) {
-                *state.fsr_status_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                send_json(stream, 202, &json!({"ok": true, "started": "fsr_replay"}), false, close)
-            } else {
-                send_json(stream, 409, &json!({"error": "Another job is already running"}), false, close)
-            }
-        }
-
         ("POST", "/api/maintenance/clean-stale-versions") => {
             let cfg = match load_canonical_config(&state.config_path) {
                 Ok(c) => c,
@@ -2881,7 +2898,9 @@ fn handle_mutating(
             if state.job_mgr.is_running() {
                 return send_json(stream, 409, &json!({"error": "Another job is already running"}), false, close);
             }
-            match run_worker_sync(&state.app_root, &state.config_path, &["prune-cache"]) {
+            let result = run_worker_sync(&state.app_root, &state.config_path, &["prune-cache"]);
+            invalidate_storage_usage_cache();
+            match result {
                 Ok(res) => send_json(stream, 200, &res["data"], gzip, close),
                 Err(err) => send_error(stream, &err, close),
             }
@@ -3023,42 +3042,6 @@ fn capture_folder_for_state(state: &ServerState) -> PathBuf {
     base.join("frame_captures")
 }
 
-fn probe_fsr_replay_status_cached(state: &ServerState, game_dir: &str, root: &str, rescan: bool) -> Value {
-    const FSR_STATUS_TTL: Duration = Duration::from_secs(60);
-    let key = format!("{}|{}", root, normcase(game_dir));
-    if !rescan {
-        let g = state.fsr_status_cache.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((ref ck, at, ref val)) = *g {
-            if ck == &key && at.elapsed() < FSR_STATUS_TTL {
-                return val.clone();
-            }
-        }
-    }
-    let val = probe_fsr_replay_status(&state.app_root, &state.config_path, game_dir, Path::new(root));
-    *state.fsr_status_cache.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, Instant::now(), val.clone()));
-    val
-}
-
-fn fsr_lab_missing(root: &Path) -> Option<String> {
-    let found = root.join("fsr41-lab").is_dir() && root.join("FSR41-Replay-C1").is_dir();
-    (!found).then(|| {
-        format!(
-            "FSR 4.1 replays need the fsr41-lab and FSR41-Replay-C1 folders, which aren't in {}. Set WOT_GIM_WORKSPACE_ROOT if they're elsewhere.",
-            root.display()
-        )
-    })
-}
-
-fn probe_fsr_replay_status(app_root: &Path, config_path: &Path, game_dir: &str, root: &Path) -> Value {
-    if let Some(reason) = fsr_lab_missing(root) {
-        return json!({"installed": false, "available": false, "reason": reason});
-    }
-    match run_worker_sync(app_root, config_path, &["fsr-status", "--game-dir", game_dir]) {
-        Ok(res) => res.get("data").cloned().unwrap_or_else(|| json!({"available": false, "reason": "FSR replay lab unavailable"})),
-        Err(_) => json!({"available": false, "reason": "FSR replay lab unavailable"}),
-    }
-}
-
 fn inspector_status_native(state: &ServerState) -> Value {
     let cfg = load_canonical_config(&state.config_path).unwrap_or_else(|_| json!({}));
     let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
@@ -3104,7 +3087,6 @@ fn inspector_status_native(state: &ServerState) -> Value {
                     "saved": saved,
                     "replay": about.get("replay").and_then(|v| v.as_str()).unwrap_or(""),
                     "mods": about.get("mods").cloned().unwrap_or(Value::Null),
-                    "fsr": about.get("fsr").and_then(|v| v.as_bool()).unwrap_or(false),
                 }),
             ));
         }
@@ -3312,16 +3294,6 @@ mod tests {
         assert!(!unrequested);
         assert!(!game_closed_override(true, env!("CARGO_MANIFEST_DIR")));
         assert!(!game_closed_override(true, ""));
-    }
-
-    #[test]
-    fn fsr_lab_is_reported_missing_with_its_folder() {
-        let root = std::env::temp_dir().join(format!("wotgim-fsr-{}", std::process::id()));
-        fs::create_dir_all(root.join("fsr41-lab")).unwrap();
-        assert!(fsr_lab_missing(&root).unwrap().contains(&root.display().to_string()));
-        fs::create_dir_all(root.join("FSR41-Replay-C1")).unwrap();
-        assert_eq!(fsr_lab_missing(&root), None);
-        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -3564,16 +3536,7 @@ mod tests {
             assert!(diag["compute"].get(key).is_some(), "missing compute.{key}");
         }
 
-        // 10. POST /api/replay-lab/fsr returns 400 when replay_path is empty
-        let fsr_resp = http_roundtrip(
-            port,
-            &format!(
-                "POST /api/replay-lab/fsr HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nX-Session-Token: {token}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
-            ),
-        );
-        assert!(fsr_resp.starts_with("HTTP/1.1 400"), "expected 400 for empty replay_path, got: {fsr_resp}");
-
-        // 11. Maintenance clean-stale-versions returns 200 with removed list
+        // 10. Maintenance clean-stale-versions returns 200 with removed list
         let stale_resp = http_roundtrip(
             port,
             &format!(

@@ -1,5 +1,4 @@
-import { apiFetch } from "./api.js";
-import { $, state, toast } from "./state.js";
+import { state } from "./state.js";
 import { getGraphicsSchema, shadowInt } from "./graphics_schema.js";
 import { tankInfo } from "./tanks.js";
 import { defaultScalesFor } from "./core.js";
@@ -69,28 +68,4 @@ export function reviewControls() {
     }
   }
   return changes;
-}
-
-const palettes = { gunmetal: "Gunmetal", olive: "Olive Drab", brass: "Desert Brass", steel: "Steel Blue" };
-export function bindPalette(initial) {
-  const field = $("accentPalette");
-  field.insertAdjacentHTML("beforeend", Object.entries(palettes).map(([id, label]) =>
-    `<label class="swatch"><input type="radio" name="accent" value="${id}"><span class="swatch-chip swatch-${id}" aria-hidden="true"></span>${label}</label>`).join(""));
-  const select = id => {
-    const known = Object.hasOwn(palettes, id) ? id : "gunmetal";
-    field.querySelector(`input[value="${known}"]`).checked = true;
-    document.documentElement.dataset.palette = known;
-  };
-  select(initial);
-  field.addEventListener("change", async ({ target }) => {
-    select(target.value);
-    field.disabled = true;
-    try {
-      await apiFetch("/api/ui-state", { method: "POST", body: { palette: target.value } });
-    } catch {
-      toast("Palette changed for this session only.", "warn");
-    } finally {
-      field.disabled = false;
-    }
-  });
 }
