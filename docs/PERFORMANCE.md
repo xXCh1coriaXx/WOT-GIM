@@ -1,6 +1,22 @@
 # Performance results
 
-Except for the tank texture builds, these are GPU times of single passes, replayed offline from saved frames. **They are not FPS**, and none of these changes has a confirmed FPS gain in game. Lower is better.
+## Whole game, stock against optimized
+
+Replays on an RTX 2070 laptop with an i7-10750H, two stock and two optimized runs each, screen on, game 2.4.2.2. Not yet measured in a live battle. "Optimized" is the CPU optimizer plus `LosslessGpuOpt`, without other options.
+
+| Test | Map | CPU time | GPU time | 1% low | 0.1% low |
+|---|---|---:|---:|---:|---:|
+| 1280x768 window | Great Wall | -14.4% | not used | +24.1% | +40.1% |
+| 1280x768 window | Steppes | -13.3% | not used | +27.7% | +28.7% |
+| 1080p | Great Wall | GPU-limited | -6.6% | +16.1% | +23.8% |
+| 1080p | Steppes | GPU-limited | -6.0% | +20.8% | +25.2% |
+| 1080p, fast mouse | Great Wall | GPU-limited | -7.1% | +19.7% | +24.2% |
+| 1080p, fast mouse | Steppes | GPU-limited | -6.5% | +11.1% | +17.9% |
+
+- Keep the screen on. With it off, the stock game was slower and the CPU saving read 26% instead of 14%.
+- The 0.1% low is about 20 frames, and moved by up to 20% between equal runs.
+
+The rest, except for the tank texture builds, is GPU time of single passes, replayed offline from saved frames. **Those are not FPS.** Lower is better.
 
 ## Shader passes at 2560×1440
 
@@ -51,6 +67,9 @@ Full AI on an RTX 2070 (laptop, 8 GB), game closed, empty cache. Seconds for a w
 | Idea | Result |
 |---|---|
 | Fewer readbacks and checks in the proxy | No FPS change in eight replays on an RTX 2070 (136.5 and 136.5 FPS on Great Wall) |
+| Skipping interface panels whose inputs did not change | 0.4% less CPU time, no better lows |
+| Skipping repeated Direct3D state calls | They cost only 0.02 ms per frame |
+| 3 worker threads instead of 4 on 6 cores | 9% less total processor time, but Steppes frames took 2% longer to prepare |
 
 ## Adding a result
 
