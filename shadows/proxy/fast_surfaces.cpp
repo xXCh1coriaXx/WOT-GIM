@@ -4,6 +4,7 @@
 #include "fast_surfaces_dxbc.h"
 #include "shader_override.h"
 #include "shader_patches.h"
+#include "tank_shadow_dxbc.h"
 
 namespace fast_surfaces {
 
@@ -24,6 +25,7 @@ const Replacement kReplacements[] = {
     {0x36416086050dcb9eull, "leaf colour", PROXY_SHADER(kFastLeafColours), true},  // wg_spt_leaves #23
     {0xc7d8ea58909c1c85ull, "facing leaf colour", PROXY_SHADER(kFastFacingLeafColours), true},  // wg_spt_facingleaves #14
     {0x72a3ef887b52a50full, "smoke", PROXY_SHADER(kFastSmoke), true},  // resolve_oit #4
+    {0x16ebe4a5150ca9b5ull, "tank shadow", PROXY_SHADER(kFastTankShadow), true},  // dynamic_shadows #7 of the mod package
 };
 
 // NVIDIA only, like the last ones above.

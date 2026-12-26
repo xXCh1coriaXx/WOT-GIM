@@ -35,6 +35,8 @@ Some work is only done on NVIDIA, so its file has no partner in `main/`. It lets
 - `fast_smoke.hlsl`, `fast_leaf_colours.hlsl`: the game's smoke layer without its empty pixels, and its tree leaves without a repeated texture read (`fast_surfaces.cpp`).
 - `shading_upscale.hlsl`: brings the half-size corner and contact shadows to full size with gathers in place of single reads (`shading_upscale.cpp`).
 
+The soft vehicle shadows (`kFastTankShadow`) use the mod package's own source, `shadows/shadow_resolve.hlsl`, with the steps marked `MAD` merged.
+
 `shader_patches.h` (outside these folders, written by `patch_game_shaders.py`) holds changes to the game's own compiled shaders, for NVIDIA as well: the lighting and the ground tiles skip reads that cannot change a pixel.
 
 To use one on another brand, time it there first and change the vendor check in its `.cpp`.

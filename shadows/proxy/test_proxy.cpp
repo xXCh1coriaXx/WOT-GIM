@@ -3204,6 +3204,154 @@ int CheckSceneryShadow(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folde
     return 0;
 }
 
+// The vehicle shadow filter on random ground, light and casters. Writes the pictures to result.bin.
+int CheckTankShadow(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder) {
+    constexpr UINT kW = 256, kH = 144, kFrames = 240, kMap = 512, kAtlasH = 3 * kMap;
+    const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    ID3D11Device* device = nullptr;
+    ID3D11DeviceContext* ctx = nullptr;
+    CHECK_HR(pCreateDevice(TestAdapter(), kDriver, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device, nullptr, &ctx),
+             "D3D11CreateDevice failed");
+    uint32_t state = 7;
+    auto random = [&](uint32_t n) {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        return state % n;
+    };
+    auto chance = [&](float from, float to) { return from + (to - from) * static_cast<float>(random(1u << 20)) / (1u << 20); };
+    uint8_t* code[2] = {};
+    size_t size[2] = {};
+    const wchar_t* names[2] = {L"vs", L"ps"};
+    wchar_t path[MAX_PATH];
+    for (int i = 0; i < 2; ++i) {
+        std::swprintf(path, MAX_PATH, L"%ls\\%ls.dxbc", folder, names[i]);
+        CHECK(ReadFileBytes(path, &code[i], &size[i]), "Failed to read a tank shadow shader");
+    }
+    ID3D11VertexShader* vs = nullptr;
+    ID3D11PixelShader* ps = nullptr;
+    CHECK_HR(device->CreateVertexShader(code[0], size[0], nullptr, &vs), "VS rejected");
+    CHECK_HR(device->CreatePixelShader(code[1], size[1], nullptr, &ps), "PS rejected");
+    ID3D11Texture2D *depth = nullptr, *atlas = nullptr, *target = nullptr, *read = nullptr;
+    ID3D11ShaderResourceView* views[2] = {};
+    ID3D11RenderTargetView* rtv = nullptr;
+    D3D11_TEXTURE2D_DESC desc{kW, kH, 1, 1, DXGI_FORMAT_R32_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0};
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &depth), "Texture failed");
+    desc.Width = kMap;
+    desc.Height = kAtlasH;
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &atlas), "Texture failed");
+    desc = {kW, kH, 1, 1, DXGI_FORMAT_R8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &target), "Texture failed");
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &read), "Texture failed");
+    CHECK_HR(device->CreateShaderResourceView(depth, nullptr, &views[0]), "SRV failed");
+    CHECK_HR(device->CreateShaderResourceView(atlas, nullptr, &views[1]), "SRV failed");
+    CHECK_HR(device->CreateRenderTargetView(target, nullptr, &rtv), "RTV failed");
+    D3D11_SAMPLER_DESC sd{};
+    sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sd.MaxLOD = D3D11_FLOAT32_MAX;
+    ID3D11SamplerState* samplers[2] = {};
+    CHECK_HR(device->CreateSamplerState(&sd, &samplers[0]), "Sampler failed");
+    sd.Filter = D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;
+    sd.ComparisonFunc = D3D11_COMPARISON_LESS_EQUAL;
+    CHECK_HR(device->CreateSamplerState(&sd, &samplers[1]), "Sampler failed");
+    static float g[92][4], perFrame[9][4], perView[71][4], span[4];
+    ID3D11Buffer *cbs[3] = {}, *spanCb = nullptr;
+    const UINT bytes[3] = {sizeof(g), sizeof(perFrame), sizeof(perView)};
+    D3D11_BUFFER_DESC bd{sizeof(span), D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
+    CHECK_HR(device->CreateBuffer(&bd, nullptr, &spanCb), "Constants failed");
+    for (int i = 0; i < 3; ++i) {
+        bd.ByteWidth = bytes[i];
+        CHECK_HR(device->CreateBuffer(&bd, nullptr, &cbs[i]), "Constants failed");
+    }
+    std::swprintf(path, MAX_PATH, L"%ls\\result.bin", folder);
+    FILE* result = _wfopen(path, L"wb");
+    CHECK(result, "Failed to write result.bin");
+    static float casters[kAtlasH * kMap], distance[kH * kW];
+    const float reach[3] = {40.0f, 15.0f, 5.0f};  // half sizes of the far, middle and near map in metres
+    const UINT map[3] = {9, 16, 23}, box[3] = {13, 20, 27};
+    for (UINT frame = 0; frame < kFrames; ++frame) {
+        // The light's axes and position, seen from the world.
+        const float turn = chance(0.0f, 6.28f), tilt = chance(0.1f, 1.2f), c = std::cos(turn), s = std::sin(turn), h = std::cos(tilt), v = std::sin(tilt);
+        const float axes[3][3] = {{c, s * h, s * v}, {0, -v, h}, {-s, c * h, c * v}};  // world x, y (up), z in the light's space
+        const float origin[3] = {chance(-300, 300), chance(-50, 50), chance(-300, 300)};
+        for (int i = 0; i < 3; ++i) {
+            std::memcpy(g[1 + i], axes[i], sizeof(axes[i]));
+            g[4][i] = -(origin[0] * axes[0][i] + origin[1] * axes[1][i] + origin[2] * axes[2][i]);
+            perView[65][i] = origin[i];
+        }
+        const float height = chance(2.0f, 60.0f);
+        perView[65][1] += height;  // the camera looks down
+        perView[70][0] = 1000.0f;
+        perFrame[8][0] = perFrame[8][1] = 1.0f;
+        for (int i = 0; i < 3; ++i) g[7][i] = chance(-3, 3);
+        g[7][3] = chance(100.0f, 900.0f);
+        for (int m = 0; m < 3; ++m) {
+            const float spin = chance(0.0f, 6.28f), size2 = reach[m] * chance(0.7f, 1.3f), scale = 0.49f / (1.45f * size2);
+            for (int i = 0; i < 3; ++i) g[box[m]][i] = i < 2 ? chance(-0.2f, 0.2f) * size2 : 0.0f;
+            const float around[4] = {std::cos(spin), std::sin(spin), -std::sin(spin), std::cos(spin)}, half[3] = {size2, size2 * chance(0.6f, 1.0f), 100.0f};
+            std::memcpy(g[box[m] + 1], around, sizeof(around));
+            std::memcpy(g[box[m] + 2], half, sizeof(half));
+            for (int row = 0; row < 4; ++row) {
+                const float* const from = g[1 + row];
+                const float x = from[0] - (row == 3 ? g[box[m]][0] : 0), y = from[1] - (row == 3 ? g[box[m]][1] : 0);
+                g[map[m] + row][0] = x * scale + (row == 3 ? 0.5f : 0);
+                g[map[m] + row][1] = (y * scale + (row == 3 ? 0.5f + static_cast<float>(m) : 0)) / 3.0f;
+                g[map[m] + row][2] = from[2] / 400.0f + (row == 3 ? 0.5f : 0);
+            }
+            const float bounds[4] = {0.0f, static_cast<float>(m) / 3.0f, 1.0f, static_cast<float>(m + 1) / 3.0f};
+            std::memcpy(g[49 + m], bounds, sizeof(bounds));
+        }
+        for (float& z : casters) z = 1.0f;
+        for (UINT n = 100 + random(500); n > 0; --n) {
+            const UINT x = random(kMap), y = random(kAtlasH), w = 1 + random(random(2) ? 6 : 70), rows = 1 + random(random(2) ? 6 : 70);
+            const float z = 0.5f + chance(-0.1f, 0.02f), slope = chance(-0.0001f, 0.0001f);
+            for (UINT j = y; j < std::min(y + rows, kAtlasH); ++j) {
+                for (UINT i = x; i < std::min(x + w, kMap); ++i) casters[j * kMap + i] = z + slope * static_cast<float>(i - x);
+            }
+        }
+        const float bump = chance(0.0f, 0.05f), fx = chance(0.01f, 0.4f), fy = chance(0.01f, 0.4f);
+        for (UINT y = 0; y < kH; ++y) {
+            for (UINT x = 0; x < kW; ++x) {
+                const float step = 0.02f * static_cast<float>((x / 32 * 7 + y / 24 * 13 + frame) % 3);
+                distance[y * kW + x] = height * (1 - step - bump * std::sin(fx * static_cast<float>(x)) * std::cos(fy * static_cast<float>(y))) / (40 * 1000.0f);  // the ray goes 40 down
+            }
+        }
+        span[0] = chance(2.0f, 130.0f) * 40 / height;
+        span[1] = span[0] * kH / kW;
+        ctx->PSSetShaderResources(0, 2, views);
+        ctx->UpdateSubresource(depth, 0, nullptr, distance, kW * 4, 0);
+        ctx->UpdateSubresource(atlas, 0, nullptr, casters, kMap * 4, 0);
+        ctx->UpdateSubresource(spanCb, 0, nullptr, span, 0, 0);
+        ctx->UpdateSubresource(cbs[0], 0, nullptr, g, 0, 0);
+        ctx->UpdateSubresource(cbs[1], 0, nullptr, perFrame, 0, 0);
+        ctx->UpdateSubresource(cbs[2], 0, nullptr, perView, 0, 0);
+        const FLOAT grey[4] = {128.0f / 255, 0, 0, 0};
+        const D3D11_VIEWPORT vp{0, 0, kW, kH, 0, 1};
+        ctx->ClearRenderTargetView(rtv, grey);
+        ctx->OMSetRenderTargets(1, &rtv, nullptr);
+        ctx->RSSetViewports(1, &vp);
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx->VSSetShader(vs, nullptr, 0);
+        ctx->VSSetConstantBuffers(0, 1, &spanCb);
+        ctx->PSSetShader(ps, nullptr, 0);
+        ctx->PSSetConstantBuffers(0, 3, cbs);
+        ctx->PSSetSamplers(0, 2, samplers);
+        ctx->Draw(3, 0);
+        ctx->CopyResource(read, target);
+        D3D11_MAPPED_SUBRESOURCE pixels;
+        CHECK_HR(ctx->Map(read, 0, D3D11_MAP_READ, 0, &pixels), "Map failed");
+        for (UINT y = 0; y < kH; ++y) std::fwrite(static_cast<const uint8_t*>(pixels.pData) + y * pixels.RowPitch, 1, kW, result);
+        ctx->Unmap(read, 0);
+    }
+    std::fclose(result);
+    SafeRelease(ctx);
+    SafeRelease(device);
+    return 0;
+}
+
 // Copies that can be left out (repeated_uploads.h, unread_copy.cpp). Random writes to a small staging texture must reach
 // its copy, and whoever reads the interface's copy of the screen must see this frame's screen.
 int CheckCopies(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder) {
@@ -3902,7 +4050,7 @@ int main(int argc, char** argv) {
     int checkOwnTankSss = -1;
     int checkFoliageCull = -1;
     int checkEmptyPasses = -1;
-    bool checkSkyLight = false, waterStock = false, checkWaterSkip = false, checkCopies = false, checkScenery = false;
+    bool checkTankShadow = false, checkSkyLight = false, waterStock = false, checkWaterSkip = false, checkCopies = false, checkScenery = false;
     bool checkFastSurfaces = false, checkTankProbe = false, checkShadingUpscale = false;
     int checkPatches = 0;
     wchar_t emptyPassPathBuf[MAX_PATH]{};
@@ -3978,6 +4126,10 @@ int main(int argc, char** argv) {
             const int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, emptyPassPathBuf, MAX_PATH);
             CHECK(n > 0, "Invalid --check-scenery-shadow folder");
             checkScenery = true;
+        } else if (std::strcmp(argv[i], "--check-tank-shadow") == 0 && i + 1 < argc) {
+            const int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, emptyPassPathBuf, MAX_PATH);
+            CHECK(n > 0, "Invalid --check-tank-shadow folder");
+            checkTankShadow = true;
         } else if (std::strcmp(argv[i], "--check-sky-light") == 0 && i + 1 < argc) {
             const int n = MultiByteToWideChar(CP_ACP, 0, argv[++i], -1, emptyPassPathBuf, MAX_PATH);
             CHECK(n > 0, "Invalid --check-sky-light folder");
@@ -4093,6 +4245,7 @@ int main(int argc, char** argv) {
 
     if (checkFastSurfaces) return CheckFastSurfaces(pCreateDevice, emptyPassPathBuf);
     if (checkCopies) return CheckCopies(pCreateDevice, emptyPassPathBuf);
+    if (checkTankShadow) return CheckTankShadow(pCreateDevice, emptyPassPathBuf);
     if (checkScenery) return CheckSceneryShadow(pCreateDevice, emptyPassPathBuf);
     if (checkSkyLight) return CheckSkyLight(pCreateDevice, emptyPassPathBuf);
     if (checkWaterSkip) return CheckWaterSkip(pCreateDevice, emptyPassPathBuf, !waterStock);

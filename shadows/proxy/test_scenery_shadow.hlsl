@@ -1,4 +1,4 @@
-// Shaders for test_proxy.exe --check-scenery-shadow.
+// Shaders for test_proxy.exe --check-scenery-shadow and --check-tank-shadow.
 cbuffer View : register(b0) { float2 span; }   // metres seen
 cbuffer Tile : register(b1) { float low, high, share; uint seed; float4 place; }  // place: corner and size in clip space
 

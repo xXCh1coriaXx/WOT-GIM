@@ -19,6 +19,7 @@ from zipfile import ZipFile
 
 # This checkout's own packages, not ones installed from another folder.
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from shadows.asm_kernel import D3DCOMPILE_IEEE_STRICTNESS, D3DCOMPILE_OPTIMIZATION_LEVEL3, _blob_bytes, _resolve_defines  # noqa: E402
 from shadows.build import write_atomic  # noqa: E402
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
@@ -203,12 +204,11 @@ def run_cmd(cmd: list[str], *, env: dict[str, str] | None = None, cwd: Path | No
         raise RuntimeError(f"Command failed (exit {result.returncode}): {' '.join(cmd)}{suffix}")
 
 
-def compile_hlsl(source: bytes, entry: str, profile: str, path: Path) -> bytes:
+def compile_hlsl(source: bytes, entry: str, profile: str, path: Path, strict: bool = False) -> bytes:
     """DXBC for one entry point, from the system's d3dcompiler_47.dll (optimisation level 3)."""
-    from shadows.asm_kernel import _blob_bytes  # noqa: PLC0415
 
     code, errors = ctypes.c_void_p(), ctypes.c_void_p()
-    flags = 1 << 15  # D3DCOMPILE_OPTIMIZATION_LEVEL3
+    flags = D3DCOMPILE_OPTIMIZATION_LEVEL3 | (D3DCOMPILE_IEEE_STRICTNESS if strict else 0)
     result = ctypes.WinDLL("d3dcompiler_47.dll").D3DCompile(
         source, ctypes.c_size_t(len(source)), str(path).encode("utf-8"), None, ctypes.c_void_p(1),
         entry.encode(), profile.encode(), flags, 0, ctypes.byref(code), ctypes.byref(errors))
@@ -217,6 +217,8 @@ def compile_hlsl(source: bytes, entry: str, profile: str, path: Path) -> bytes:
         raise RuntimeError(f"Could not compile {path.name} {entry}: {messages}")
     return _blob_bytes(code)
 
+
+TANK_SHADOW_STAGE = 7  # of dynamic_shadows
 
 # Header group -> (symbol, source, entry point, profile, preprocessor definitions).
 SHADERS = {
@@ -286,6 +288,10 @@ SHADERS = {
         ("kFastFacingLeafColours", "../nvidia/fast_leaf_colours.hlsl", "main", "ps_4_0", ("FACING",)),
         ("kFastSmoke", "../nvidia/fast_smoke.hlsl", "main", "ps_5_0", ()),
     ),
+    "tank_shadow": (  # the mod package's vehicle shadow filter with merged maths. NVIDIA only: see fast_surfaces.cpp
+        ("kFastTankShadow", "../../../shadow_resolve.hlsl", "main", "ps_5_0",
+         ("MAD(a, b, c) mad(a, b, c)", *(f"{name} {value}" for name, value in _resolve_defines(TANK_SHADOW_STAGE).items()))),
+    ),
     "foliage_cull": (
         ("kFoliageGsPrepass", "foliage_cull.hlsl", "gs_prepass", "gs_5_0", ()),
         ("kFoliageGsShade", "foliage_cull.hlsl", "gs_shade", "gs_5_0", ()),
@@ -338,7 +344,7 @@ def write_shaders(export_dir: Path | None = None) -> None:
                 versions.append((name, path, vendor_lines))
                 table.append(f'    {{{VENDORS[brand]:#x}, "{brand.upper()}", Id::{symbol}, {{Id::{name}, {name}, sizeof({name})}}}},')
             for name, path, target in versions:
-                code = compile_hlsl(prefix + path.read_bytes(), entry, profile, path)
+                code = compile_hlsl(prefix + path.read_bytes(), entry, profile, path, strict=group == "tank_shadow")
                 if export_dir is not None:
                     write_atomic(export_dir / f"{name}.dxbc", code)
                     continue
@@ -1110,6 +1116,39 @@ def run_patches_test(out_dll: Path, out_test: Path, client: Path) -> None:
     print(f"[PASS] {len(patches)} patched shaders write the same bits as the game's")
 
 
+def run_tank_shadow_test(out_dll: Path, out_test: Path, client: Path) -> None:
+    """NVIDIA cards draw the vehicle shadows with merged maths: the picture must stay the mod package's."""
+    from shadows.asm_kernel import patch_dynamic_dxbc  # noqa: PLC0415
+    from shadows.effect import extract_stages  # noqa: PLC0415
+
+    print("--- Running tank shadow test ---")
+    with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg, ZipFile(BytesIO(pkg.read("shaders/shadow/dynamic_shadows.10.dx11.fxo"))) as fxo:
+        code = patch_dynamic_dxbc(extract_stages(fxo.read("effect"))[TANK_SHADOW_STAGE], TANK_SHADOW_STAGE)
+    path, pictures = PROXY_DIR / "test_scenery_shadow.hlsl", []
+    for enabled in (0, 1):
+        with TemporaryDirectory(prefix="eu_shadow_proxy_tanks_") as tmp_dir:
+            tmp = Path(tmp_dir)
+            shutil.copy2(out_dll, tmp / "d3d11.dll")
+            shutil.copy2(out_test, tmp / "test_proxy.exe")
+            (tmp / "ps.dxbc").write_bytes(code)
+            (tmp / "vs.dxbc").write_bytes(compile_hlsl(path.read_bytes(), "vs_main", "vs_5_0", path))
+            (tmp / "eu_shadow_proxy.ini").write_text(
+                f"[ShadowProxy]\nEnabled=1\nLosslessGpuOpt={enabled}\nSniperShadowFocus=0\nLogLevel=2\n", encoding="ascii")
+            run_cmd([str(tmp / "test_proxy.exe"), "--check-tank-shadow", str(tmp), *vendor_option("nvidia")],
+                    env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+            if (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii").count("Fast tank shadow shader in use") != enabled:
+                raise RuntimeError(f"LosslessGpuOpt={enabled}, but the tank shadow shader does not follow it: is its hash in fast_surfaces.cpp still right?")
+            pictures.append((tmp / "result.bin").read_bytes())
+    stock, ours = pictures
+    counts = [stock.count(value) for value in (0, 255, 128)]  # lit, dark, and left out
+    if min(counts) < len(stock) // 50 or sum(counts) > len(stock) * 0.97:
+        raise RuntimeError(f"The tank shadow test needs light, shadow, edges and pixels outside: {counts} of {len(stock)}")
+    print(f"Lit, dark, outside: {counts} of {len(stock)}")
+    if wrong := sum(a != b for a, b in zip(stock, ours, strict=True)):
+        raise RuntimeError(f"Tank shadows differ in {wrong} of {len(stock)} pixels")
+    print("[PASS] tank shadows: the merged maths draw the same picture")
+
+
 def run_tank_probe_test(out_dll: Path, out_test: Path, client: Path) -> None:
     """The NVIDIA compute probe must give the same grid as the drawn one."""
     print("--- Running tank probe test ---")
@@ -1385,7 +1424,7 @@ def run_hardware_tests(out_dll: Path, out_test: Path, client: Path, wanted: str)
         vendor, name = card.stdout.strip().split(" ", 1)
         print(f"--- Picture tests on {name} ---")
         errors = []
-        for test in (run_empty_pass_test, run_fast_surfaces_test, run_patches_test, run_tank_probe_test, run_water_skip_test, run_sky_light_test, run_shading_upscale_test, run_copies_test, run_scenery_shadow_test, lambda *a: run_vendor_picture_tests(*a, int(vendor))):
+        for test in (run_empty_pass_test, run_fast_surfaces_test, run_patches_test, run_tank_probe_test, run_water_skip_test, run_sky_light_test, run_shading_upscale_test, run_copies_test, run_scenery_shadow_test, run_tank_shadow_test, lambda *a: run_vendor_picture_tests(*a, int(vendor))):
             try:
                 test(out_dll, out_test, client)
             except RuntimeError as err:
@@ -1415,6 +1454,7 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
     run_shading_upscale_test(out_dll, out_test, client)
     run_copies_test(out_dll, out_test, client)
     run_scenery_shadow_test(out_dll, out_test, client)
+    run_tank_shadow_test(out_dll, out_test, client)
     run_foliage_cull_test(out_dll, out_test, client)
     run_scenery_detail_test(out_test, client)
     stage7_dxbc = extract_patched_stage7_dxbc(client)

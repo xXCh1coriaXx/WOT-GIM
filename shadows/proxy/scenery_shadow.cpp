@@ -35,7 +35,7 @@ constexpr UINT kGroup = 8;          // cells per side, as in scenery_shadow_high
 constexpr UINT kDrawn = 256;        // texels per texel of m_drawn: the smallest tile, as in the shader
 constexpr UINT kCountEvery = 32;    // draws
 constexpr UINT kCountStep = 16;     // pixels, as in the shader
-constexpr float kDarkOn = 0.22f, kDarkOff = 0.18f;  // on an RTX 2070 the shortcut breaks even near 17% dark pixels
+constexpr float kDarkOn = 0.26f, kDarkOff = 0.22f;  // on an RTX 2070 the shortcut breaks even near 23% dark pixels
 
 // The game's compute state, put back at the end of a scope.
 class SavedCompute {
