@@ -24,7 +24,7 @@ The rest, except for the tank texture builds, is GPU time of single passes, repl
 |---|---|---:|---:|---|
 | TAA V8, smaller groups ([#27](https://github.com/xXCh1coriaXx/WOT-GIM/pull/27)) | RTX 2070 (laptop) | 0.705 ms | 0.591 ms | Same |
 | TAA V8, smaller groups (#27) | RX 9070 XT | 0.181 ms | 0.180 ms | Same |
-| TAA V8, NVIDIA shader ([#29](https://github.com/xXCh1coriaXx/WOT-GIM/pull/29), [#30](https://github.com/xXCh1coriaXx/WOT-GIM/pull/30)) | RTX 2070 (laptop) | 0.61 ms | 0.57 ms | Same |
+| TAA V8, NVIDIA shader ([#29](https://github.com/xXCh1coriaXx/WOT-GIM/pull/29), [#30](https://github.com/xXCh1coriaXx/WOT-GIM/pull/30)) | RTX 2070 (laptop) | 0.62 ms | 0.60 ms | Same |
 | TAA V8, NVIDIA shader, not used on AMD | RX 9070 XT | 0.181 ms | 0.181 ms | Same |
 | Crisp own-tank shadows ([#32](https://github.com/xXCh1coriaXx/WOT-GIM/pull/32)) | RTX 2070 (laptop) | 0.137 ms | 0.077 ms | Same |
 | Crisp own-tank shadows (#32) | RX 9070 XT | 0.0444 ms | 0.0237 ms | Same |
@@ -33,7 +33,7 @@ The rest, except for the tank texture builds, is GPU time of single passes, repl
 
 - Each row is one saved frame, so other scenes can differ. Compare before and after within a row only: clocks were not locked, and the runs were made at different times.
 - The own-tank rows use a painted test tank over a ninth of the screen. The gain depends on how much of the screen the tank covers.
-- The NVIDIA shader needs one 80-byte copy per frame, which is not in its time. Other cards keep the shader from before #29.
+- The NVIDIA shader needs one 80-byte copy per frame. Its RTX 2070 time includes the copy (middle of three runs, about 0.026 ms saved); its RX 9070 XT time does not. Other cards keep the shader from before #29.
 
 ## Ground, wall and leaf shaders
 
