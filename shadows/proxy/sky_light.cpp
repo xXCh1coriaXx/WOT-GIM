@@ -16,18 +16,25 @@ using namespace pass_checks;
 namespace {
 
 constexpr UINT kSlot = 6;
+constexpr UINT kMaskSlot = 3;
 constexpr UINT kSlices = 8;
 
 }  // namespace
 
 void Pass::RegisterShader(ID3D11Device* device, uint64_t hash, const void* code, SIZE_T size, ID3D11PixelShader* shader) {
     if (hash != kGameHash || size != kGameSize || m_game || shader_override::CardVendor(device) != shader_override::kNvidia) return;
-    uint32_t* const words = new (std::nothrow) uint32_t[kGameSize / sizeof(uint32_t)];
+    uint32_t* const words = new (std::nothrow) uint32_t[kOurSize / sizeof(uint32_t)];
     if (!words) return;
-    memcpy(words, code, size);
-    for (const PatchWord& w : kPatch) words[w.index] = w.value;
+    uint32_t* to = words;
+    const uint32_t* added = kNewWords;
+    for (const Piece& p : kPieces) {
+        const bool isNew = p.from == kNew;
+        memcpy(to, isNew ? added : static_cast<const uint32_t*>(code) + p.from, p.count * sizeof(uint32_t));
+        if (isNew) added += p.count;
+        to += p.count;
+    }
     ID3D11PixelShader* ours = nullptr;
-    device->CreatePixelShader(words, size, nullptr, &ours);
+    device->CreatePixelShader(words, kOurSize, nullptr, &ours);
     delete[] words;
     if (!ours) return;
     if (InterlockedCompareExchangePointer(reinterpret_cast<void* volatile*>(&m_ours), ours, nullptr)) {
@@ -69,8 +76,13 @@ bool Pass::Adopt(ID3D11DeviceContext* ctx, ID3D11Resource* volume) {
 }
 
 void Pass::Swap(ID3D11DeviceContext* ctx) {
+    ID3D11ShaderResourceView* masks[2] = {};
+    ctx->PSGetShaderResources(kMaskSlot, 2, masks);
+    const bool same = masks[0] == masks[1];  // our shader reads only the first
+    SafeRelease(masks[0]);
+    SafeRelease(masks[1]);
     ID3D11ShaderResourceView* view = nullptr;
-    ctx->PSGetShaderResources(kSlot, 1, &view);
+    if (same) ctx->PSGetShaderResources(kSlot, 1, &view);
     if (!view) return;
     ID3D11Resource* const volume = ResourceOf(view);
     if (volume != m_volume) Adopt(ctx, volume);

@@ -2604,6 +2604,7 @@ int CheckSkyLight(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder) {
             }
         }
         for (float& v : c[0][14]) v = rng() % 3 ? 1.0f : 0.0f;               // the settings
+        if (n % 5 == 4) c[1][28][0] = -c[1][28][0];                           // glitter everywhere
         const uint32_t integers[4] = {rng() % 3, rng() % 3, rng() % 2, 0};
         std::memcpy(c[1][0], integers, sizeof(integers));
         c[1][8][0] = c[1][8][1] = 1, c[1][8][2] = c[1][8][3] = 1.0f / kSize;  // no dynamic resolution
@@ -2628,6 +2629,7 @@ int CheckSkyLight(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder) {
         ctx->PSSetShader(ps, nullptr, 0);
         ctx->PSSetConstantBuffers(0, 3, cbs);
         ctx->PSSetShaderResources(0, kTextures, views);
+        if (n % 6) ctx->PSSetShaderResources(4, 1, &views[3]);  // one mask for both, as in the game; else ours must stay out
         ID3D11SamplerState* const point = samplers[0];
         ID3D11SamplerState* const linear = samplers[1];
         ID3D11SamplerState* const slots[10] = {point, point, point, linear, linear, linear, linear, linear, linear, point};

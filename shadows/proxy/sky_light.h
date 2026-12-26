@@ -9,7 +9,8 @@
 
 // The game's lighting pass reads the light of the sky from a volume of eight slices: seven reads per pixel, each exactly at
 // the middle of a slice, where the filter between slices does nothing but cost time. This class keeps the slices in a
-// layered texture as well, and draws with the game's own shader changed to read that one. The values are the same.
+// layered texture as well, and draws with the game's own shader changed to read that one. The changed shader also leaves out
+// reads and maths that cannot change a pixel (sky_light_patch.h). The values are the same.
 // NVIDIA only: untimed on other brands.
 namespace sky_light {
 
