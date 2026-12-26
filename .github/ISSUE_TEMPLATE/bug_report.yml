@@ -8,7 +8,7 @@ body:
     id: app
     attributes:
       label: WOT G.I.M version
-      placeholder: 2.0.0-beta.1
+      placeholder: 2.0.0-beta.2
     validations:
       required: true
   - type: input

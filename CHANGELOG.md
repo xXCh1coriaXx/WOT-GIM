@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## 2.0.0-beta.2
+
+### Release note
+
+- **For:** World of Tanks EU **v.2.4.2.2 #1018**. Game version 2.4.3 is not supported yet.
+- **Updating from beta 1:** close the game and WOT G.I.M (including the tray icon), run the new installer, keep your data folder, then click **Apply to game**.
+- **Highlights:** reflections and water (SSR v3.5), TAA V8, a faster and clearer app with bulk tank actions and a guided setup, less processor work per frame, and safer Restore and uninstall.
+- **Off by default:** Better reflections (including the new water surface), TAA V8, Faster bushes, and everything else marked *experimental*. Turn them on under **Graphics**.
+- **Unsigned:** Windows SmartScreen or an antivirus program may warn about the installer and the native DLLs.
+
+### Changes
 
 - **UI unification, performance & bulk workflows (`GUI-038`, `GUI-039`):**
   - **Unified styling & menus (`GUI-038`):** unified full-bleed animated banners, shared card/radio styling, rapid 90 ms opacity transitions, and right-click context menus (`js/context_menu.js`) with native input passthrough. Cut UI startup latency by ~50% and tab-switch latency by ~28% via deferred boot, Garage memoization, and `content-visibility` (also fixed welcome dialog positioning, memoization refs, hover clipping, and `pagehide` flush).

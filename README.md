@@ -9,7 +9,7 @@
 Sharper tank textures, deeper shadows, cleaner reflections, smoother frame times, and a full replay Camera Studio — built locally from your own game files with one-click rollback.
 
 <p>
-  <a href="https://github.com/xXCh1coriaXx/WOT-GIM/releases"><img alt="Version" src="https://img.shields.io/badge/version-2.0.0--beta.1-fa8337?style=flat-square&labelColor=1d1e20" /></a>
+  <a href="https://github.com/xXCh1coriaXx/WOT-GIM/releases"><img alt="Version" src="https://img.shields.io/badge/version-2.0.0--beta.2-fa8337?style=flat-square&labelColor=1d1e20" /></a>
   <img alt="World of Tanks EU 2.4.2.2 #1018" src="https://img.shields.io/badge/WoT_EU-2.4.2.2_%231018-e9e2bf?style=flat-square&labelColor=1d1e20" />
   <img alt="Windows 10 / 11 64-bit" src="https://img.shields.io/badge/platform-Windows_10%2F11_64--bit-5294e2?style=flat-square&labelColor=1d1e20" />
   <a href="https://github.com/xXCh1coriaXx/WOT-GIM/actions/workflows/check.yml"><img alt="CI status" src="https://img.shields.io/github/actions/workflow/status/xXCh1coriaXx/WOT-GIM/check.yml?branch=main&style=flat-square&label=CI&labelColor=1d1e20" /></a>
@@ -54,7 +54,7 @@ Sharper tank textures, deeper shadows, cleaner reflections, smoother frame times
     </td>
     <td width="50%" valign="top">
       <strong>🌊 Reflections, Water &amp; Terrain</strong><br />
-      Cleaner, faster screen-space reflections (<strong>SSR v3.5</strong> for water and glossy ice, <em>next beta</em>), multi-tank water wakes, and smoother RU-client terrain blending.
+      Cleaner, faster screen-space reflections (<strong>SSR v3.5</strong> for water and glossy ice), multi-tank water wakes, and smoother RU-client terrain blending.
     </td>
   </tr>
   <tr>
@@ -73,9 +73,9 @@ Sharper tank textures, deeper shadows, cleaner reflections, smoother frame times
 > See the [Changelog](CHANGELOG.md) for the full release history and recent changes.
 
 > [!NOTE]
-> **This page describes the next beta, which isn't out yet.** The newest installer on the [Releases page](https://github.com/xXCh1coriaXx/WOT-GIM/releases) is **2.0.0-beta.1**. Anything marked **Next beta** is not in it:
-> SSR v3.5 with the new water surface (beta 1 has SSR v2.7), TAA V8 (beta 1 has the earlier **Fast anti-aliasing**), the three Graphics presets, the guided setup, and the Simple, Advanced and Developer views.
-> Support for game version 2.4.3 is being prepared and is not ready.
+> **This page describes 2.0.0-beta.2.** Coming from beta 1? Run the new installer, keep your data folder, then click **Apply to game**.
+> New since beta 1: SSR v3.5 with an optional new water surface, TAA V8 (was **Fast anti-aliasing**), three Graphics presets, a guided setup, and the Simple, Advanced and Developer views.
+> Game version 2.4.3 is not supported yet.
 
 ---
 
@@ -89,7 +89,7 @@ Click any image to inspect at full resolution. Interactive split sliders for tex
 
 <sub>Zoomed <code>640×640</code> crop of the <strong>E 50 Ausf. M</strong> hull engine deck (original 2K DDS vs. locally upscaled 8K DDS).</sub>
 
-### Reflections & Water (Stock vs. SSR v3.5, Next Beta)
+### Reflections & Water (Stock vs. SSR v3.5)
 
 <img src="docs/images/compare-ssr-v35.jpg" alt="Side-by-side comparison on Cliff: stock water vs WOT G.I.M SSR v3.5 with the new water surface, showing finer waves and sharper foam" width="100%" />
 
@@ -124,7 +124,7 @@ Get your first sharpened tank in game in three steps:
 
    *Automatic hardware mode tries **DirectML** (GPU) first and falls back to **CPU** if unavailable. **Recommended for this PC** suggests draft settings based on detected VRAM, DirectML readiness, and CPU topology. See [Hardware](#hardware).*
 
-   - **Next beta:** new installations offer a skippable setup guide. Choose **Simple**, **Advanced** or **Developer** in Settings. Switching views preserves edits.
+   - New installations offer a skippable setup guide. Choose **Simple**, **Advanced** or **Developer** in Settings. Switching views preserves edits.
 
 3. **Add Your First Tank & Apply**
    - **Close World of Tanks.**
@@ -165,7 +165,7 @@ Get your first sharpened tank in game in three steps:
 
 Every option on the **Graphics** tab is clearly tagged **Mod package** (`.wotmod` only) or **Game program** (patches `WorldOfTanks.exe` or adds a native proxy DLL). Active switches display **In game**, or **Ready to apply** while pending. Measured VRAM/GPU cost chips cite their source hardware and frame scope (unmeasured options say **Cost not measured**), and modified options include a per-option **Reset** button.
 
-**Next beta:** presets on the Graphics page change your draft in one click: **Game default** (everything off), **Mods only** (`.wotmod` packages only) and **Everything stable** (also the Game program options). No preset turns on an experimental option. In beta 1, **Standard (.wotmod only)** turns the Game program options off.
+Presets on the Graphics page change your draft in one click: **Game default** (everything off), **Mods only** (`.wotmod` packages only) and **Everything stable** (also the Game program options). No preset turns on an experimental option.
 
 ### Standard Enhancements (`.wotmod` Mod Packages)
 
@@ -184,7 +184,7 @@ Every option on the **Graphics** tab is clearly tagged **Mod package** (`.wotmod
 | <!--opt:exe_shadow_patch-->**Longer shadow distance** | Tank and dynamic shadows reach **600 m** with stable cascade fit. | Small FPS cost at long distances. |
 | <!--opt:extend_shadow_detail-->**Sharper distant shadows** | Keeps shadows crisp further away. | Requires *Longer shadow distance*. |
 | <!--opt:sniper_shadow_focus-->**Adaptive sniper shadows** | Shifts shadow focus smoothly as you aim; cleans up dead-tank shadows while zoomed. | Requires *High-resolution shadows*. |
-| <!--opt:screen_space_reflections-->**Better reflections** | **Next beta** (SSR v3.5): three parts you can switch separately: ice & glossy surfaces, water with shoreline recovery, and (off by default) a new water surface with finer waves, real foam detail, and clearer shallows. | Requires *High-resolution shadows*. |
+| <!--opt:screen_space_reflections-->**Better reflections** | SSR v3.5, in three parts you can switch separately: ice & glossy surfaces, water with shoreline recovery, and (off by default) a new water surface with finer waves, real foam detail, and clearer shallows. | Requires *High-resolution shadows*. |
 | <!--opt:cpu_opt-->**CPU & frame-time optimizer** | `win64\version.dll` (V18): P-core pinning, `TbbThreads=4`, async Wwise sound banks, `O(N)` GFx playlist rebuild, Py2.7 caching, and heavy-frame HUD pacing (crosshair exempt). | On by default for new profiles; off in Safe Mode (`-safe`). |
 
 ### Experimental Options (Off by Default)
@@ -194,8 +194,8 @@ Every option on the **Graphics** tab is clearly tagged **Mod package** (`.wotmod
 | <!--opt:sharp_scenery_shadows-->**Extended scenery detail** | Game program | Detailed building/landscape shadows out to ~320 m (+~340 MB VRAM). Needs *High-resolution shadows* & Maximum Shadow Quality. |
 | <!--opt:own_tank_sss-->**Crisp own-tank shadows** | Game program | Fine contact shadows on your turret, gun, hatches, and 3D attachments. Needs *High-resolution shadows*. |
 | <!--opt:particle_optimization-->**Particle optimization V3** | Mod package | Smoke and fire skip hidden pixels sooner. Remove standalone `WOT-GIM-particles` mods if flagged **Duplicate mod**. |
-| <!--opt:fast_taa-->**TAA V8** | Game program | **Next beta.** Replaces stock TAA with a single faster pass and 0–10 sharpening (stock TAA stays available when off or on fallback). Needs *High-resolution shadows*. |
-| <!--opt:foliage_cull-->**Faster bushes** | Game program | Skips occluded bush/grass leaves to lower GPU cost in dense foliage. Needs *High-resolution shadows*. **Known issue:** in a saved battle frame it skipped no leaves. The next beta has a fix: a replay looks the same with it on and off, and the saving in battle is not measured yet. |
+| <!--opt:fast_taa-->**TAA V8** | Game program | Replaces stock TAA with a single faster pass and 0–10 sharpening (stock TAA stays available when off or on fallback). Needs *High-resolution shadows*. |
+| <!--opt:foliage_cull-->**Faster bushes** | Game program | Skips occluded bush/grass leaves to lower GPU cost in dense foliage. Needs *High-resolution shadows*. A replay looks the same with it on and off. The saving in battle is not measured yet. |
 
 ### Essential Controls
 
@@ -212,10 +212,10 @@ Every option on the **Graphics** tab is clearly tagged **Mod package** (`.wotmod
 
 | Part | What the App Does |
 |---|---|
-| **Graphics card** (next beta) | **Settings → Advanced → Graphics card** is **Automatic (fastest card)**: the dedicated card with the most video memory, not the integrated chip. A card you picked yourself is kept. |
+| **Graphics card** | **Settings → Advanced → Graphics card** is **Automatic (fastest card)**: the dedicated card with the most video memory, not the integrated chip. A card you picked yourself is kept. |
 | **Video memory** | **Settings → Quality** has a texture budget for **16 GB or more** and one for **8 to 12 GB**, and marks the one that fits your card. |
-| **Processor** | **Use only the efficient CPU cores** keeps texture work off the fast cores on Intel CPUs that have both kinds. In the next beta, other CPUs run that work at a lower priority instead. |
-| **NVIDIA and AMD cards** (next beta) | One download for every card. **TAA V8** picks its own faster shader on NVIDIA. AMD and Intel cards use the main shaders. The picture is the same. |
+| **Processor** | **Use only the efficient CPU cores** keeps texture work off the fast cores on Intel CPUs that have both kinds. Other CPUs run that work at a lower priority instead. |
+| **NVIDIA and AMD cards** | One download for every card. **TAA V8** picks its own faster shader on NVIDIA. AMD and Intel cards use the main shaders. The picture is the same. |
 
 ---
 
@@ -227,7 +227,7 @@ Every option on the **Graphics** tab is clearly tagged **Mod package** (`.wotmod
 - **After a World of Tanks update:** Close WoT, open **WOT G.I.M**, and click **Apply to game**. A banner under the header tells you if the game version changed; unsupported **Game program** and client-specific shader/water options pause automatically while tank textures, ground blending, and Camera Studio keep working.
 - **Crash-safe installs:** All changes apply transactionally — if your PC loses power or Apply is cancelled mid-run, the next **Apply to game** or **Remove everything** restores the previous files first.
 - **Clean uninstall:** Close WoT and quit **WOT G.I.M** (including the system tray icon), then uninstall from **Windows Settings → Apps**. The uninstaller restores the game folder to stock and leaves your data folder (settings, saved frames, and texture cache) intact.
-- **Camera Studio & Frame Inspector:** Toggle **Camera Studio** on **Replays**, apply, then press **F3** (free cam) / **F4** (film window) in any replay. For graphics debugging in the next beta, first enable **Settings → Advanced → Developer mode** (off by default, saved immediately). **Replays → Save frames with F10** offers a separate RenderDoc download if needed. Enable capture after setup, then select a battle and choose **Play replay**. **F10** saves one frame and **F11** saves eight. Open **Frame Inspector** under **Replays**. Turning Developer mode off clears capture choices and keeps saved frames. **Diagnostics** always offers support reports. Its optional logging switch uses the usual Apply workflow.
+- **Camera Studio & Frame Inspector:** Toggle **Camera Studio** on **Replays**, apply, then press **F3** (free cam) / **F4** (film window) in any replay. For graphics debugging, first enable **Settings → Advanced → Developer mode** (off by default, saved immediately). **Replays → Save frames with F10** offers a separate RenderDoc download if needed. Enable capture after setup, then select a battle and choose **Play replay**. **F10** saves one frame and **F11** saves eight. Open **Frame Inspector** under **Replays**. Turning Developer mode off clears capture choices and keeps saved frames. **Diagnostics** always offers support reports. Its optional logging switch uses the usual Apply workflow.
 
 ---
 
