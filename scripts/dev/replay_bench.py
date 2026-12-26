@@ -16,7 +16,8 @@ the EXE is the stock one, and no proxy or mod package is installed.
   gpu_ms   graphics card load times frame time. The load comes from the NVIDIA driver and covers the whole card. Other
            cards use the Windows "GPU Engine" counter, which was seen to freeze during runs on an NVIDIA laptop
 Take cpu_ms from a small window (--pref windowMode=0), where the graphics card is not the limit, and gpu_ms from full
-resolution. Clocks are not locked, so gpu_mhz is reported: compare gpu_ms only between runs with similar clocks.
+resolution. --mouse frees the replay camera and swings it hard, the same way in every run; compare it only with other --mouse
+runs. Clocks are not locked, so gpu_mhz is reported: compare gpu_ms only between runs with similar clocks.
 """
 import argparse
 import csv
@@ -27,6 +28,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import threading
 import time
 from ctypes import wintypes
 from datetime import datetime
@@ -135,6 +137,44 @@ def bring_to_front(pid):
         user32.ShowWindow(wintypes.HWND(hwnd), 6)
         user32.ShowWindow(wintypes.HWND(hwnd), 9)
         user32.SetForegroundWindow(wintypes.HWND(hwnd))
+
+
+class MouseInput(ctypes.Structure):
+    _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("data", wintypes.DWORD), ("flags", wintypes.DWORD),
+                ("time", wintypes.DWORD), ("extra", ctypes.c_size_t)]
+
+
+class Input(ctypes.Structure):
+    _fields_ = [("type", wintypes.DWORD), ("mouse", MouseInput)]
+
+
+class FastMouse(threading.Thread):
+    """Moves the mouse 1000 times a second while the game is in front: full sweeps left and right, slower up and down."""
+
+    MOVE, LEFT_DOWN, LEFT_UP = 0x1, 0x2, 0x4
+
+    def __init__(self, pid):
+        super().__init__(daemon=True)
+        self.pid, self.stopped, self.sent = pid, threading.Event(), 0
+
+    def send(self, flags, dx=0, dy=0):
+        event = Input(0, MouseInput(dx, dy, 0, flags, 0, 0))
+        if foreground_pid() == self.pid:
+            self.sent += ctypes.windll.user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(event))
+
+    def run(self):
+        rect = wintypes.RECT()
+        user32 = ctypes.windll.user32
+        if foreground_pid() == self.pid and user32.GetWindowRect(user32.GetForegroundWindow(), ctypes.byref(rect)):
+            user32.SetCursorPos((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+            self.send(self.LEFT_DOWN)  # a click frees the camera of a replay
+            time.sleep(0.05)
+            self.send(self.LEFT_UP)
+        begin, step = time.perf_counter(), 0
+        while not self.stopped.is_set():
+            step += 1
+            self.send(self.MOVE, 12 if step % 1000 < 500 else -12, 2 if step % 3000 < 1500 else -2)
+            time.sleep(max(0, begin + step / 1000 - time.perf_counter()))
 
 
 def gpu_state():
@@ -277,7 +317,7 @@ def play(args, run_dir):
     launch_time = datetime.now()
     proc = subprocess.Popen([str(args.game / "win64/WorldOfTanks.exe"), str(args.replay)], cwd=args.game,
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    handle, gpu, samples, start = None, None, [], None
+    handle, gpu, samples, start, mouse = None, None, [], None, None
     try:
         handle, gpu = kernel32.OpenProcess(0x1000, False, proc.pid), GpuBusy(proc.pid)
         launched = time.monotonic()
@@ -295,13 +335,19 @@ def play(args, run_dir):
                 if foreground_pid() != proc.pid:
                     bring_to_front(proc.pid)
             seconds = (qpc() - start) / qpc_hz()
+            if args.mouse and mouse is None and seconds > args.start - 5:
+                mouse = FastMouse(proc.pid)
+                mouse.start()
             if seconds < args.start - 1.5:
                 continue
             samples.append(dict(t=seconds, cpu=process_cpu_seconds(handle), gpu=gpu.read(),
                                 state=gpu_state(), front=foreground_pid() == proc.pid))
             if seconds > args.end + 1:
-                return dict(start_qpc=start, hz=qpc_hz(), samples=samples)
+                return dict(start_qpc=start, hz=qpc_hz(), samples=samples, mouse_events=mouse.sent if mouse else 0)
     finally:
+        if mouse:
+            mouse.stopped.set()
+            mouse.join()
         if gpu:
             gpu.close()
         if handle:
@@ -407,6 +453,7 @@ def main():
     p.add_argument("--mod", action="append", default=[], type=Path, help="package to install")
     p.add_argument("--exe", type=Path, help="EXE to use instead of the stock one")
     p.add_argument("--pref", action="append", default=[], metavar="KEY=VALUE", help="preferences.xml value")
+    p.add_argument("--mouse", action="store_true", help="swing the free camera with a very fast mouse")
     p.add_argument("--start", type=float, default=40, help="seconds after the battle loaded")
     p.add_argument("--end", type=float, default=140)
     p.add_argument("--load-timeout", type=float, default=150)

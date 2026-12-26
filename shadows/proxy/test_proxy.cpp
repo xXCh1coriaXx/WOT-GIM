@@ -1773,7 +1773,7 @@ int CheckFastSurfaces(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder
             for (float& f : c[82]) f = static_cast<float>(1 + random(4));
         } else if (!ground) {
             auto& c = constants[0];
-            c[30][0] = unit() * 0.6f;  // alpha test
+            c[30][0] = random(2) ? unit() * 0.6f : 85.0f / 255;  // alpha test, often an exact tie
         } else {
             auto& c = constants[1];
             c[9][0] = static_cast<float>(8 << random(4));
