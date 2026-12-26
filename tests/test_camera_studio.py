@@ -2668,17 +2668,21 @@ class StudioTests(unittest.TestCase):
         replay_path = "content/EffectPrefabs/wotgim_replay/regular/shot/simple_shot.prefab"
         stock = desc(item(stock_path), item("content/EffectPrefabs/groundwave.prefab"))
         exists = mock.Mock(side_effect=lambda path: path == replay_path)
-        select = self.mod._replay_gun_prefab(lambda effect: effect, exists)
+        tags = frozenset(["pixie"])
+        # Same shape as the game's resolveGunPrefabEffects: (effects, excludeTags), or (None, None).
+        select = self.mod._replay_gun_prefab(lambda effect: (effect, tags if effect else None), exists)
         self.env["state"]["playing"] = False
-        self.assertIs(select(stock), stock)
+        self.assertIs(select(stock)[0], stock)
         exists.assert_not_called()
         self.env["state"]["playing"] = True
-        replay_effect = select(stock)
+        self.assertEqual(select(None), (None, None))
+        replay_effect, excluded = select(stock)
+        self.assertIs(excluded, tags)
         self.assertEqual(replay_effect.explosion.prefab, replay_path)
         self.assertIs(replay_effect.groundwave, stock.groundwave)
         self.assertEqual(stock.explosion.prefab, stock_path)
         self.env["state"]["playing"] = False
-        self.assertIs(select(stock), stock)
+        self.assertIs(select(stock)[0], stock)
 
 
 class MotionTests(unittest.TestCase):

@@ -178,16 +178,16 @@ def _replay_variant(path):
 
 def _replay_gun_prefab(resolve, is_file):
     def wrapped(gun_effects):
-        effect = resolve(gun_effects)
+        effect, exclude_tags = resolve(gun_effects)  # the game's resolver returns a pair
         if effect is None or not _is_replay_playing():
-            return effect
+            return effect, exclude_tags
         overrides = {}
         for field in ('explosion', 'groundwave'):
             item = getattr(effect, field, None)
             variant = _replay_variant(getattr(item, 'prefab', '') or '')
             if variant and is_file(variant):
                 overrides[field] = item._replace(prefab=variant)
-        return effect._replace(**overrides) if overrides else effect
+        return (effect._replace(**overrides) if overrides else effect), exclude_tags
     return wrapped
 
 
