@@ -93,11 +93,11 @@ test("first start: missing tools come before the first tank", () => {
 
 test("the setup prompt lists everything it installs, with sizes, including steps that wait", () => {
   const setup = { items: [
-    { state: "action", title: "AI upscaling", action: "directml", installs: "runs the AI.", download_mb: 54 },
-    { state: "action", title: "AI models", action: "models", blocked: "Install DirectML first.", installs: "the files.", download_mb: 145 },
+    { state: "action", title: "AI upscaling", action: "directml", detail: "Runs the AI (54 MB download).", download_mb: 54 },
+    { state: "action", title: "AI models", action: "models", blocked: "Install DirectML first.", detail: "The files (145 MB download).", download_mb: 145 },
     { state: "optional", title: "RenderDoc", action: "renderdoc", download_mb: 97 }] };
   for (const s of [run({ status: okStatus([]), setup }), run({ plan: { ...emptyPlan(), core_build: true }, setup })]) {
-    assert.deepEqual([...s.installs], ["AI upscaling (54 MB): runs the AI.", "AI models (145 MB): the files."]);
+    assert.deepEqual([...s.installs], ["AI upscaling: Runs the AI (54 MB download).", "AI models: The files (145 MB download)."]);
     assert.match(s.text, /about 199 MB in total/);
   }
   assert.match(run({ status: okStatus([]), setup }).text, /^2 things to install first\./);

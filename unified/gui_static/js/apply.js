@@ -345,9 +345,9 @@ export function setupInstallList(setup) {
   const items = (setup?.items || []).filter((i) => i.state === "action" && i.action && i.action !== "set-game-dir");
   const total = items.reduce((sum, i) => sum + (i.download_mb || 0), 0);
   return {
-    items,
+    items, total_mb: total,
     total: total ? `Downloads about ${total} MB in total, into the WOT G.I.M folder. Nothing in the game changes until you apply.` : "",
-    lines: items.map((i) => `${i.title}${i.download_mb ? ` (${i.download_mb} MB)` : ""}${i.installs ? `: ${i.installs}` : ""}`),
+    lines: items.map((i) => `${i.title}${i.detail ? `: ${i.detail}` : ""}`),
   };
 }
 

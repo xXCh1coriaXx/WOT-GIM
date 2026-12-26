@@ -4,7 +4,7 @@ import { getGraphicsSchema } from "./graphics_schema.js";
 import { setDeveloperMode } from "./developer.js";
 import { showPage } from "./shell.js";
 import { showSettingsSection } from "./settings.js";
-import { pendingSetupSteps } from "./apply.js";
+import { joinNames, pendingSetupSteps, setupInstallList } from "./apply.js";
 
 const shadowPreview = ["shadows/SteppesClose-Stock", "shadows/SteppesClose-New", "WoT G.I.M", "compareShadows"];
 const previews = {
@@ -141,9 +141,9 @@ export function bindWorkspaces(ui) {
   const steps = [
     ["Your game", () => { showPage("settings"); showSettingsSection("game"); },
       () => {
-        const missing = pendingSetupSteps(state.setup).map((item) => item.title);
-        return missing.length
-          ? `Check the game folder, then press Install what's missing: ${missing.join(", ")}.`
+        const { items, total_mb: mb } = setupInstallList(state.setup);
+        return items.length
+          ? `Check the game folder, then press Install what's missing: ${joinNames(items.map((i) => i.title), 3)}${mb ? ` (about ${mb} MB)` : ""}.`
           : "Check the game folder below.";
       }],
     ["Pick tanks", () => $("btnGoAddVehicle").click(), () => (state.garage?.available

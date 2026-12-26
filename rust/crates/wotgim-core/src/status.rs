@@ -2343,10 +2343,9 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path, runtime_
             "id": "tools",
             "title": "Upscaler tools",
             "state": "action",
-            "detail": "Download texconv from Microsoft.",
+            "detail": "Microsoft texconv, which converts the game's texture files (1 MB download).",
             "action": "tools",
             "action_label": "Download tools",
-            "installs": "Microsoft texconv, which converts the game's texture files.",
             "download_mb": 1
         }));
     }
@@ -2359,9 +2358,8 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path, runtime_
         items.push(if runtime_ok {
             json!({"id":"directml","title":"AI upscaling","state":"ok","detail":"DirectML is installed."})
         } else {
-            json!({"id":"directml","title":"AI upscaling","state":"action","detail":"Install graphics card and CPU support.",
+            json!({"id":"directml","title":"AI upscaling","state":"action","detail":"Microsoft DirectML and ONNX Runtime, which run the AI on your graphics card (54 MB download).",
                    "action":"directml","action_label":"Install DirectML",
-                   "installs":"Microsoft DirectML and ONNX Runtime, which run the AI on your graphics card.",
                    "download_mb":54})
         });
     }
@@ -2384,10 +2382,9 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path, runtime_
             "id": "models",
             "title": "AI models",
             "state": "action",
-            "detail": "Download the models for this quality setting.",
+            "detail": format!("The trained files that sharpen the textures ({models_mb} MB download)."),
             "action": "models",
             "action_label": "Download models",
-            "installs": "the trained files that sharpen the textures.",
             "download_mb": models_mb,
             "blocked": blocked
         }));
