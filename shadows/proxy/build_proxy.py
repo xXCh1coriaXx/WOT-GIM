@@ -279,6 +279,10 @@ def byte_rows(code: bytes) -> list[str]:
     return ["    " + ", ".join(f"0x{b:02x}" for b in code[i:i + 16]) + "," for i in range(0, len(code), 16)]
 
 
+# Only V5.5.2 draws with these, and the TAA picture test runs V8.
+NOT_DRAWN = {"kFastTaaResolve", "kFastTaaOutput"}
+
+
 def vendor_shaders() -> list[tuple[str, str, Path]]:
     """(brand, name of the main shader it replaces, file) for everything in shaders/nvidia and shaders/amd."""
     groups = {row[0]: group for group, rows in SHADERS.items() for row in rows}
@@ -288,6 +292,8 @@ def vendor_shaders() -> list[tuple[str, str, Path]]:
             raise RuntimeError(f"{brand}/{path.name} is not named after a main shader in SHADERS")
         if groups[symbol] not in PICTURE_TESTS:
             raise RuntimeError(f"{brand}/{path.name}: add a picture test for {groups[symbol]} to PICTURE_TESTS first")
+        if symbol in NOT_DRAWN:
+            raise RuntimeError(f"{brand}/{path.name}: the picture test never draws {symbol}")
     return found
 
 
@@ -689,6 +695,8 @@ PICTURE_TESTS = {
 def run_vendor_picture_tests(out_dll: Path, out_test: Path, client: Path, vendor: int | None = None) -> None:
     """Every NVIDIA and AMD version (or those for one vendor ID) must run on its brand and draw what the main shader draws."""
     versions = [v for v in vendor_shaders() if vendor in (None, VENDORS[v[0]])]
+    if not versions:
+        print("No NVIDIA or AMD versions to compare on this card")
     for group, test in PICTURE_TESTS.items():
         symbols = {row[0] for row in SHADERS[group]}
         brands = {brand for brand, symbol, _ in versions if symbol in symbols}
@@ -996,13 +1004,15 @@ def run_query_poll_test(out_dll: Path, out_test: Path) -> None:
                 env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
 
 
-def run_hardware_tests(out_dll: Path, out_test: Path, client: Path) -> None:
-    """The picture tests again on this PC's graphics card, whose driver may round differently from the software renderer."""
-    os.environ["EU_SHADOW_PROXY_TEST_HARDWARE"] = "1"
+def run_hardware_tests(out_dll: Path, out_test: Path, client: Path, wanted: str) -> None:
+    """The picture tests again on a graphics card of this PC ("1" = the default one, or part of its name), whose driver may round differently from the software renderer."""
+    os.environ["EU_SHADOW_PROXY_TEST_HARDWARE"] = wanted
     try:
-        card = subprocess.run([str(out_test), "--print-card"], capture_output=True, text=True, check=True, cwd=out_test.parent,
-                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.strip()
-        vendor, name = card.split(" ", 1)
+        card = subprocess.run([str(out_test), "--print-card"], capture_output=True, text=True, cwd=out_test.parent,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if card.returncode:
+            raise RuntimeError(card.stderr.strip() or "No graphics card to test on")
+        vendor, name = card.stdout.strip().split(" ", 1)
         print(f"--- Picture tests on {name} ---")
         errors = []
         for test in (run_empty_pass_test, run_fast_surfaces_test, lambda *a: run_vendor_picture_tests(*a, int(vendor))):
@@ -1293,7 +1303,8 @@ def main() -> None:
     parser.add_argument("--overwrite-ini", action="store_true", help="overwrite existing win64\\eu_shadow_proxy.ini")
     parser.add_argument("--uninstall", action="store_true", help="remove proxy files from <client>\\win64")
     parser.add_argument("--skip-tests", action="store_true", help="skip automated WARP tests")
-    parser.add_argument("--hardware", action="store_true", help="also compare the test pictures on this PC's graphics card")
+    parser.add_argument("--hardware", nargs="?", const="1", metavar="CARD",
+                        help="also compare the test pictures on this PC's graphics card, or on the one with CARD in its name")
     parser.add_argument("--shaders-only", type=Path, metavar="FOLDER", help="Export DXBC without building the DLL")
     args = parser.parse_args()
     if args.shaders_only and (args.install or args.uninstall or args.overwrite_ini):
@@ -1316,7 +1327,7 @@ def main() -> None:
         if not args.skip_tests:
             run_warp_tests(out_dll, out_test, client)
         if args.hardware:
-            run_hardware_tests(out_dll, out_test, client)
+            run_hardware_tests(out_dll, out_test, client, args.hardware)
 
         if args.install:
             install_proxy(client, out_dll, out_ini, overwrite_ini=args.overwrite_ini)

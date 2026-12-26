@@ -51,7 +51,12 @@ HRESULT Create(ID3D11Device* device, Method method, const Code& main, Shader** o
         }
         ProxyLog(0, "Shader override %s rejected (0x%08lx), using built-in", blob.name, hr);
     }
-    return (device->*method)(code.data, code.size, nullptr, output);
+    HRESULT hr = (device->*method)(code.data, code.size, nullptr, output);
+    if (FAILED(hr) && code.id != main.id) {
+        ProxyLog(0, "Shader %s rejected (0x%08lx), using the main version", blob.name, hr);
+        hr = (device->*method)(main.data, main.size, nullptr, output);
+    }
+    return hr;
 }
 
 }  // namespace shader_override

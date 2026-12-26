@@ -393,11 +393,10 @@ void Pass::DispatchResolve(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* v
     ctx->CSSetShader(m_constantsCs, nullptr, 0);
     ctx->Dispatch(1, 1, 1);
     ctx->CSSetUnorderedAccessViews(0, kUavs, next, keep);  // unbinds the constants, so that they can be read
+    ctx->CSSetShaderResources(9, 1, &m_constantsSrv);  // on NVIDIA too, where the main shader runs if its own is rejected
     if (m_constantsCb) {
         ctx->CopyResource(m_constantsCb, m_constantsBuffer);
         ctx->CSSetConstantBuffers(1, 1, &m_constantsCb);  // the game's b1 is not used here
-    } else {
-        ctx->CSSetShaderResources(9, 1, &m_constantsSrv);
     }
     ctx->CSSetShader(m_resolveCs, nullptr, 0);
     ctx->Dispatch((m_historyWidth + 7) / 8, (m_historyHeight + 7) / 8, 1);
