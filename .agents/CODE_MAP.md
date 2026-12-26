@@ -9,7 +9,7 @@ core/planner.py: particle_override_conflicts:81,core_archive_matches:142,+13
 core/publish.py: Package:43,meta_owner:49,+12
 core/recipe.py: client_matches_manifest:59,effective_core_shadows:70,+1
 core/schema.py: shadow_int:50,repair_shadows:63,+1
-core/storage.py: migrate_storage_folders:71,finalize_storage_migration_cleanup:224
+core/storage.py: migrate_storage_folders:71,finalize_storage_migration_cleanup:243
 core_recipe.py: texture_rules:33,engine_settings:72,+1
 diagnostics.py: sanitizer:27,sanitize_config:51,+1
 game_data_cache.py: installed_override:17,is_stale:57,+3
@@ -39,16 +39,16 @@ replay_lab/studio_art.py: dds:25,font:40,+1
 running_instances.py: running_process_names:85,is_process_running:104,+4
 setup_assistant.py: directml_version:55,webview2_version:77,+5
 types.py: ShadowsConfig:6,Config:30,+2
-unified_core.py: main:109
+unified_core.py: main:110
 uninstall_restore.py: read_applied_clients:11,drop_undo_files:22,+1
 verify_unified.py: get_git_info:94,get_unified_status:631,+2
-worker.py: build_parser:1032,main:1108
+worker.py: build_parser:1056,main:1132
 
 ## textures/scripts/
 app_paths.py: is_installed:46,resolve_data_root:51,+8
 attachment_textures.py: checked_dds:64,upscaled_top:93,+4
 build_mod.py: build_streaming_wotmod:107,atomic_copy:292,+4
-cache_integrity.py: is_staging_temp:20,check_png:26,+2
+cache_integrity.py: is_staging_temp:21,check_png:27,+2
 cache_report.py: live_tank_keys:71,tank_cache_ownership:86,+7
 camo_packer.py: camo_cache_model:65,get_camo_rgba:75,+1
 dds_pipeline.py: BuildCancelled:36,TextureProgress:48,+6
@@ -96,12 +96,13 @@ app.js: -
 comparison.js: loadTextureImage:5,loadFittedImage:22,+19
 js/accounts.js: activeAccountRecord:14,automationPrefs:19,+12
 js/api.js: getSession:3,apiFetch:23,+2
-js/apply.js: countGraphicsOptions:8,joinNames:12,+17
+js/apply.js: countGraphicsOptions:8,joinNames:12,+23
 js/audio.js: clamp01:25,normalizeAudioPrefs:30,+9
 js/close.js: askClose:8,quitApp:23,+1
-js/core.js: cloneConfig:27,arraysEqual:31,+29
+js/context_menu.js: copyText:11,shouldAllowNativeMenu:37,+6
+js/core.js: cloneConfig:27,arraysEqual:31,+30
 js/dashboard.js: -
-js/developer.js: taskArea:40,parseTaskTitle:54,+15
+js/developer.js: taskArea:41,parseTaskTitle:55,+15
 js/draft.js: -
 js/events.js: -
 js/graphics_schema.js: getGraphicsSchema:360,programOptionKeys:364,+2
@@ -112,7 +113,7 @@ js/replays.js: -
 js/settings.js: setRadio:26,radioValue:30,+44
 js/settings_model.js: nextSettingsSection:9,setupNeedsAttention:23,+13
 js/shadows.js: -
-js/shell.js: historyPayload:24,replaceHistoryState:34,+35
+js/shell.js: historyPayload:24,replaceHistoryState:34,+36
 js/state.js: escapeHtml:75,formatBytes:83,+2
 js/tanks.js: romanTier:18,nationLabel:23,+11
 js/vehicles.js: -
@@ -132,7 +133,7 @@ wotgim-core/src/paths.rs: StoragePaths:16,DirUsage:25,+28
 wotgim-core/src/pkg_index.rs: VehicleCatalogEntry:22,TankTextureInfo:33,+24
 wotgim-core/src/replays.rs: BattleResult:22,ReplayMetadata:30,+7
 wotgim-core/src/schema.rs: GraphicsOptionDef:12,GraphicsSchema:40,+18
-wotgim-core/src/status.rs: sha256_file_cached:92,flush_sha256_cache:124,+23
+wotgim-core/src/status.rs: invalidate_status_files:48,sha256_file_cached:118,+24
 wotgim-core/src/win32.rs: DxgiAdapterInfo:7,ProcessMemoryInfo:18,+31
 wotgim-core/src/worker.rs: JobRecord:22,to_json:33,+18
 wotgim-host/build.rs: main:170

@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- **UI unification, performance & bulk workflows (`GUI-038`, `GUI-039`):**
+  - **Unified styling & menus (`GUI-038`):** unified full-bleed animated banners, shared card/radio styling, rapid 90 ms opacity transitions, and right-click context menus (`js/context_menu.js`) with native input passthrough. Cut UI startup latency by ~50% and tab-switch latency by ~28% via deferred boot, Garage memoization, and `content-visibility` (also fixed welcome dialog positioning, memoization refs, hover clipping, and `pagehide` flush).
+  - **Garage Select & Bulk actions (`GUI-039`):** added **Select** mode (`Esc` exits), **Bulk** menu (incl. **Select all shown**, **Clear selection**, and **Remove selected…**), right-click **Remove tank** / **Rebuild** / **Select** (with Select/Deselect toggle and Open tank in Select mode), aligned checkmarks, WoT radio buttons, Graphics search polish, and deduplicated `pages.css`.
+  - **Add Tank overhaul (`GUI-039`):** paginated catalog (`#catalogPager`), ascending tier filter pills (`I → XI`), click-to-pick multi-select with **Select all shown** and a sticky **Add** bar, and compact **Already added for upscaling** cards pinned at the bottom.
+  - **UI fixes:** fixed stuck cancel state, deduplicated and repositioned toasts, sanitized stale running/queued jobs when the server reports `job_running=false`, made **Tools → Reload app** land on the main Garage page, and updated frontend behavioral tests.
+
+- **Reliability, storage, installer & Rust host hardening:**
+  - **Recovery & migrations:** preserved conflicting packages during recovery with idempotent rollback retries; published one-time config migration backups without overwriting another writer in Python and Rust.
+  - **Storage & cache safety:** preserved changed storage files and prevented migration destination collisions, rechecked storage settings and cancellation before switching paths, serialized worker/CLI builds with shared-cache maintenance/cleanup/quarantine locks, kept prior orphan exports, and isolated repeated quarantine batches.
+  - **Installer & worker:** validated downloads before publishing, preserved previous installer stages on failure, locked shared installer artifacts through staging/manifest/compilation, reaped failed helper processes, propagated scheduler failures, and isolated parallel log fragments.
+  - **Memory, polling & Rust host:** released stale inference state and tile buffers, reused DXGI `ctypes` declarations, shared overlapping game-running requests, rejected missing results and late worker failures in the Rust host, and refreshed package hashes/metadata on explicit rescan while invalidating storage cache after pruning.
+  - **Checks & tests:** kept `quick_check` JSON/exit status consistent at timing limits, isolated budget tests from inherited MCP fixture paths, recognized IDs assigned to newly created DOM elements in UI checks, and updated `test_cp4_regression` for ambience-only audio (`GUI-037`). Also guarded unverified pending details and kept the CPU optimizer label accurate (`GUI-036`).
+
 - **Garage, Graphics & Settings QoL (`GAR-004`, `GAR-006`, `GAR-012`, `GUI-008`, `GUI-009`, `GUI-034`):**
   - **Style names (`GAR-006`):** fixed `outfit.id` lookup in `mod_wotgim_garage.py` and added `scripts.pkg` + `lc_messages/*.mo` style resolution so Garage cards and tank headers show real equipped style names instead of legacy corrupt item names.
   - **Favorites & recently played (`GAR-004`):** star favorite tanks (persisted in `gui_state.json` via `/api/ui-state`), filter by **Favorites** or **Recently played** (30 days from `.wotreplay` timestamps), sort by recently played, and search by equipped style name.
