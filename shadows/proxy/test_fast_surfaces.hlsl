@@ -23,3 +23,16 @@ void vs_leaves(uint id : SV_VertexID, out float4 pos : SV_Position, out float4 v
     pos = float4(c * float2(2, -2) + float2(-1, 1), 0, 1);
     v1 = float4(At(0, c).xy, saturate(At(1, c).z * 0.7 - 0.2), 0);
 }
+
+void vs_leaf_colours(uint id : SV_VertexID, out float4 pos : SV_Position, out float4 v1 : COLOR0, out float3 v2 : TEXCOORD0,
+                     out float4 v3 : TEXCOORD1, out float4 v4 : COLOR1, out float4 v5 : TEXCOORD2, out float3 v6 : TEXCOORD3,
+                     out float3 v7 : TEXCOORD4, out float3 v8 : TEXCOORD5, out float3 v9 : TEXCOORD7) {
+    float2 c = Corner(id);
+    pos = float4(c * float2(2, -2) + float2(-1, 1), 0, 1);
+    v1 = At(0, c); v2 = At(1, c).xyz; v3 = At(3, c); v4 = At(4, c) * 0.7;
+    v5 = At(5, c); v6 = At(6, c).xyz; v7 = At(7, c).xyz; v8 = float3(At(8, c).xy, 1); v9 = 0;
+}
+void vs_smoke(uint id : SV_VertexID, out float4 pos : SV_Position, out float2 v1 : TEXCOORD0) {
+    v1 = Corner(id);
+    pos = float4(v1 * float2(2, -2) + float2(-1, 1), 0, 1);
+}

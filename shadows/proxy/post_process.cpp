@@ -112,7 +112,7 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreatePixelShader(
     }
     const uint64_t hash = ShaderBytecodeHash(pShaderBytecode, BytecodeLength);
     if (GetProxyConfig().losslessGpuOpt) {
-        if (fast_surfaces::Replace(m_real, hash, ppPixelShader)) return hr;
+        fast_surfaces::Replace(m_real, hash, ppPixelShader);  // Fast TAA must still find the smoke's, below
         m_emptyPasses.RegisterShader(m_real, hash, *ppPixelShader);
         m_gradingCopy.RegisterShader(hash, *ppPixelShader);
         m_waterSkip.RegisterPixelShader(hash, *ppPixelShader);

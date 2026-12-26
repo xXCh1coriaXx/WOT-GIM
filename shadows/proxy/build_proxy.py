@@ -279,6 +279,9 @@ SHADERS = {
         ("kFastGround", "fast_ground.hlsl", "main", "ps_4_0", ()),
         ("kFastWall", "fast_wall.hlsl", "main", "ps_4_0", ()),
         ("kFastLeaves", "fast_leaves.hlsl", "main", "ps_4_0", ()),
+        ("kFastLeafColours", "../nvidia/fast_leaf_colours.hlsl", "main", "ps_4_0", ()),
+        ("kFastFacingLeafColours", "../nvidia/fast_leaf_colours.hlsl", "main", "ps_4_0", ("FACING",)),
+        ("kFastSmoke", "../nvidia/fast_smoke.hlsl", "main", "ps_5_0", ()),
     ),
     "foliage_cull": (
         ("kFoliageGsPrepass", "foliage_cull.hlsl", "gs_prepass", "gs_5_0", ()),
@@ -977,11 +980,16 @@ FAST_SURFACES = (
     ("std_effects/PBS_tiled_atlas_global", 2, "vs_wall"),
     ("speedtree/wg_spt_leaves", 5, "vs_leaves"),
     ("speedtree/wg_spt_facingleaves", 5, "vs_leaves"),
+    # Only NVIDIA cards replace these.
+    ("speedtree/wg_spt_leaves", 23, "vs_leaf_colours"),
+    ("speedtree/wg_spt_facingleaves", 14, "vs_leaf_colours"),
+    ("gpu_particles/resolve_oit", 4, "vs_smoke"),
 )
+FAST_SURFACES_MAIN = 4
 
 
 def draw_fast_surfaces(out_dll: Path, out_test: Path, client: Path, enabled: int, brand: str = "") -> tuple[bytes, str]:
-    """The test pictures and the log, with the game's ground, wall and leaf shaders or with ours."""
+    """The test pictures and the log, with the game's surface and smoke shaders or with ours."""
     from shadows.effect import extract_stages  # noqa: PLC0415
 
     shaders = []
@@ -1003,21 +1011,21 @@ def draw_fast_surfaces(out_dll: Path, out_test: Path, client: Path, enabled: int
                 env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
         log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
         replaced = log.count("shader in use")
-        if replaced != len(FAST_SURFACES) * enabled:
+        if replaced != (len(FAST_SURFACES) if brand == "nvidia" else FAST_SURFACES_MAIN) * enabled:
             raise RuntimeError(f"LosslessGpuOpt={enabled} replaced {replaced} surface shaders")
         return (tmp / "result.bin").read_bytes(), log
 
 
 def run_fast_surfaces_test(out_dll: Path, out_test: Path, client: Path) -> None:
-    """The replaced ground, wall and leaf shaders must draw exactly what the game's draw."""
-    print("--- Running picture test: fast ground, wall and leaf shaders ---")
-    stock, ours = (draw_fast_surfaces(out_dll, out_test, client, enabled)[0] for enabled in (0, 1))
+    """The replaced ground, wall, tree and smoke shaders must draw exactly what the game's draw."""
+    print("--- Running picture test: fast ground, wall, tree and smoke shaders ---")
+    stock, ours = (draw_fast_surfaces(out_dll, out_test, client, enabled, "nvidia")[0] for enabled in (0, 1))
     image, found = 48 * 48 * 4, {}
     for start in range(0, len(stock), image):
         a, b = stock[start:start + image], ours[start:start + image]
         if a != b:
             draw, target = divmod(start // image, 4)
-            effect, stage, _ = FAST_SURFACES[draw % len(FAST_SURFACES)]
+            effect, stage, _ = FAST_SURFACES[draw % 4 if draw < 400 else 4 + draw % 3]
             pixels = sum(a[i:i + 4] != b[i:i + 4] for i in range(0, image, 4))
             worst = max(abs(x - y) for x, y in zip(a, b, strict=True))
             count, most = found.get((effect, stage, target), (0, 0))

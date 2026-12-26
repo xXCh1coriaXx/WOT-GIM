@@ -1826,10 +1826,10 @@ int CheckEmptyPasses(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder,
     SafeRelease(device);
     return 0;
 }
-// The replaced ground, wall and leaf shaders (fast_surfaces.cpp): random constants and textures, with mask values that
-// often tie or are zero. The targets go to result.bin; build_proxy.py compares LosslessGpuOpt=1 with 0.
+// The replaced ground, wall, tree and smoke shaders (fast_surfaces.cpp): random constants and textures, with mask values
+// that often tie or are zero. The targets go to result.bin; build_proxy.py compares LosslessGpuOpt=1 with 0.
 int CheckFastSurfaces(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder) {
-    constexpr int kSurfaces = 4, kDraws = 100 * kSurfaces, kSize = 48, kTargets = 4;
+    constexpr int kSurfaces = 7, kRuns = 100, kDraws = kRuns * kSurfaces, kSize = 48, kTargets = 4;
     const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
     ID3D11Device* device = nullptr;
     ID3D11DeviceContext* ctx = nullptr;
@@ -1915,10 +1915,48 @@ int CheckFastSurfaces(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder
     sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
     sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
     sd.MaxLOD = D3D11_FLOAT32_MAX;
-    ID3D11SamplerState *point = nullptr, *samplers[8];
+    ID3D11SamplerState *point = nullptr, *linear = nullptr;
     CHECK_HR(device->CreateSamplerState(&sd, &point), "Sampler failed");
-    for (auto& s : samplers) s = point;
-    ctx->PSSetSamplers(0, 8, samplers);
+    sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    CHECK_HR(device->CreateSamplerState(&sd, &linear), "Sampler failed");
+    const uint32_t before = state;
+    // Smoke: mostly no particles, in blocks; which pixels are at an edge; the lit screen to blend with, in its own format.
+    ID3D11ShaderResourceView *coverage = nullptr, *edges = nullptr;
+    for (int i = 0; i < 2; ++i) {
+        for (UINT m = 0; m < 2; ++m) {
+            const UINT width = kMap >> m;
+            for (UINT p = 0; p < width * width; ++p) {
+                const bool empty = ((p % width) * 4 / width + p / width * 4 / width) % 2 || !random(8);
+                texels[m][p] = i ? random(2) : empty ? 0 : random(0x10000);
+            }
+        }
+        desc.Width = desc.Height = kMap;
+        desc.MipLevels = i ? 1 : 2;
+        desc.Format = i ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R8G8B8A8_UNORM;
+        const D3D11_SUBRESOURCE_DATA init[2] = {{texels[0], kMap * 4, 0}, {texels[1], kMap * 2, 0}};
+        ID3D11Texture2D* tex = nullptr;
+        CHECK_HR(device->CreateTexture2D(&desc, init, &tex), "Smoke map failed");
+        CHECK_HR(device->CreateShaderResourceView(tex, nullptr, i ? &edges : &coverage), "SRV failed");
+        SafeRelease(tex);
+    }
+    desc.Width = desc.Height = kSize;
+    desc.MipLevels = 1;
+    desc.Format = DXGI_FORMAT_R11G11B10_FLOAT;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+    ID3D11Texture2D *lit = nullptr, *litStaging = nullptr;
+    ID3D11RenderTargetView* litRtv = nullptr;
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &lit), "Target failed");
+    CHECK_HR(device->CreateRenderTargetView(lit, nullptr, &litRtv), "RTV failed");
+    desc.BindFlags = 0;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &litStaging), "Staging texture failed");
+    D3D11_BLEND_DESC over{};
+    over.RenderTarget[0] = {TRUE, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_OP_ADD,
+                            D3D11_BLEND_ZERO, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_OP_ADD, D3D11_COLOR_WRITE_ENABLE_ALL};
+    ID3D11BlendState* blend = nullptr;
+    CHECK_HR(device->CreateBlendState(&over, &blend), "Blend state failed");
+    state = before;  // so that adding a surface does not change the pictures of those before it
     static float constants[2][96][4];
     float corners[10][4];
     D3D11_BUFFER_DESC bd{sizeof constants[0], D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
@@ -1930,7 +1968,6 @@ int CheckFastSurfaces(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ctx->VSSetConstantBuffers(0, 1, &vsCb);
     ctx->PSSetConstantBuffers(0, 2, cbs);
-    ctx->OMSetRenderTargets(kTargets, rtvs, nullptr);
     const D3D11_VIEWPORT vp{0, 0, kSize, kSize, 0, 1};
     ctx->RSSetViewports(1, &vp);
 
@@ -1938,8 +1975,9 @@ int CheckFastSurfaces(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder
     FILE* result = _wfopen(path, L"wb");
     CHECK(result, "Failed to write result.bin");
     for (int draw = 0; draw < kDraws; ++draw) {
-        const int surface = draw % kSurfaces;  // 0 ground, 1 wall, then leaves
-        const bool ground = surface == 0, wall = surface == 1;
+        const int surface = draw < 4 * kRuns ? draw % 4 : 4 + draw % 3;  // as FAST_SURFACES in build_proxy.py
+        const bool ground = surface == 0, wall = surface == 1, smoke = surface == 6;
+        const bool filtered = surface >= 4 && draw / 4 % 2;
         for (auto& buffer : constants) {
             for (auto& c : buffer) {
                 for (float& f : c) f = unit();
@@ -1956,8 +1994,15 @@ int CheckFastSurfaces(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder
             // Equal layer strengths half the time, so equal mask weights stay equal.
             for (int i = 77; i < 80; ++i) c[i][3] = random(2) ? 1.0f : unit();
             for (float& f : c[82]) f = static_cast<float>(1 + random(4));
+        } else if (smoke) {
+            constants[0][8][0] = constants[0][8][1] = random(2) ? 1.0f : 0.75f;
+            for (int i = 0; i < 4; ++i) constants[1][0][i] = i < 2 ? kMap : 1.0f / kMap;
         } else if (!ground) {
             auto& c = constants[0];
+            if (surface >= 4) {  // the settings
+                for (int i = 0; i < 4; ++i) reinterpret_cast<uint32_t&>(c[22][i]) = random(3) > 0;
+                reinterpret_cast<uint32_t&>(c[23][0]) = random(2);
+            }
             c[30][0] = random(2) ? unit() * 0.6f : 85.0f / 255;  // alpha test, often an exact tie
         } else {
             auto& c = constants[1];
@@ -1978,16 +2023,31 @@ int CheckFastSurfaces(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder
         } else if (ground) {
             views[0] = table[0];
             views[1] = table[1];
+        } else if (smoke) {
+            views[1] = table[0];
+            views[3] = coverage;
+            views[4] = edges;
         }
+        ID3D11SamplerState* samplers[8];
+        for (int i = 0; i < 8; ++i) samplers[i] = filtered || (smoke && i == 1) ? linear : point;
+        ctx->PSSetSamplers(0, 8, samplers);
         ctx->PSSetShaderResources(0, 8, views);
         ctx->VSSetShader(vs[surface], nullptr, 0);
         ctx->PSSetShader(ps[surface], nullptr, 0);
         const FLOAT grey[4] = {0.5f, 0.5f, 0.5f, 0.5f};  // no shader writes this everywhere, so discarded pixels show
         for (auto* rtv : rtvs) ctx->ClearRenderTargetView(rtv, grey);
+        if (smoke) {
+            static uint32_t screen[kSize * kSize];
+            for (uint32_t& s : screen) s = (random(0x7000) & 0x7bf) | (random(0x7000) & 0x7bf) << 11 | (random(0x7000) & 0x3df) << 22;
+            ctx->UpdateSubresource(lit, 0, nullptr, screen, kSize * 4, 0);
+        }
+        ctx->OMSetRenderTargets(smoke ? 1 : kTargets, smoke ? &litRtv : rtvs, nullptr);
+        ctx->OMSetBlendState(smoke ? blend : nullptr, nullptr, ~0u);
         ctx->Draw(3, 0);
         for (int i = 0; i < kTargets; ++i) {
-            ID3D11Texture2D* copy = staging[i == 3];
-            ctx->CopyResource(copy, targets[i]);
+            const bool hdr = smoke && i == 0;
+            ID3D11Texture2D* copy = hdr ? litStaging : staging[i == 3];
+            ctx->CopyResource(copy, hdr ? lit : targets[i]);
             D3D11_MAPPED_SUBRESOURCE map;
             CHECK_HR(ctx->Map(copy, 0, D3D11_MAP_READ, 0, &map), "Map failed");
             for (int y = 0; y < kSize; ++y) {
