@@ -107,6 +107,24 @@ float Filter(const int size, float2 at, float z, float2 slope, float radius, flo
     return lit / total;
 }
 
+#ifdef HIGHEST_DEPTH
+// The proxy's build for NVIDIA cards (shadows/proxy/scenery_shadow.h) also gets the highest depth of the atlas around each
+// place, from shaders/nvidia/scenery_shadow_highest.hlsl. True if no filter below can find light in this tile.
+Texture2D<float> highestDepth : register(HIGHEST_DEPTH);
+bool Dark(float4 tile, float3 nearAt, float2 size, float2 toTexels, float detail)
+{
+    float scale = floor(abs(tile.w));
+    float2 at = (scale * asmTexel * nearAt.xy + tile.xy) * size;
+    float block = detail > 1.5 ? 4.0 : 1.0;
+    float2 first = max(block * floor(at / block + 0.5) - 3.0 * detail - 1.0, Inside(at, detail).xy - 1.0);
+    // The steepest slope any receiver has here. Its own slope would do, but one more use of it changes how the driver
+    // rounds it, and with that a few pixels.
+    float tilt = 1.42 * MAX_SLOPE * NEAR_SIZE / (DEPTH_RANGE * scale * min(toTexels.x, toTexels.y));
+    float highest = highestDepth.Load(int3(first / (4.0 * max(1.0, round(detail))), 0));
+    return highest < tile.z + nearAt.z - (0.5 * block + 3.0 * detail + 0.5) * tilt - 1e-6;
+}
+#endif
+
 struct Input { float4 position : SV_Position; float3 ray : TEXCOORD0; float2 uv : TEXCOORD1; };
 
 float4 main(Input input) : SV_Target
@@ -179,6 +197,23 @@ float4 main(Input input) : SV_Target
     float3 bend = abs(ddy_fine(Px)) + abs(ddx_fine(Py));
     slope *= saturate(1.5 - 4.0 * (bend.x + bend.y + bend.z) / max(dot(abs(Px) + abs(Py), 1.0), 1e-12));
 
+#ifdef HIGHEST_DEPTH
+    // Dark at every level means dark whatever the search finds. The pixels of a quad share their blockers, so all four
+    // must agree to leave the search out.
+    bool dark = useNear && Dark(rootTile, nearAt, size, toTexels, detail);
+    [branch] if (dark)
+        dark = Dark(nearTile, nearAt, size, toTexels, detail) &&
+               Dark(nearIndex.SampleLevel(nearIndexSampler, nearAt.xy, 1), nearAt, size, toTexels, detail) &&
+               Dark(nearIndex.SampleLevel(nearIndexSampler, nearAt.xy, 2), nearAt, size, toTexels, detail);
+    float agreed = dark;
+    agreed -= abs(ddx_fine(agreed));
+    agreed -= abs(ddy_fine(agreed));
+    dark = agreed > 0.5;
+    const bool filterNear = useNear && !dark;
+#else
+#define filterNear useNear
+#endif
+
     // 1. Blockers: 8x8 texels of the 20 m tile. Each pixel of a quad reads a quarter, then they share.
     float2 blockers = 0;                              // summed gap, summed weight
     float rootScale = floor(abs(rootTile.w));
@@ -194,7 +229,7 @@ float4 main(Input input) : SV_Target
     float3 jump = abs(ddx_fine(nearAt)) + abs(ddy_fine(nearAt));
     float2 moved = max(abs(acrossX), abs(acrossY));
     bool share = max(jump.x, jump.y) < 0.5 * NEAR_INV && jump.z < 2.0 / DEPTH_RANGE && max(moved.x, moved.y) < 8.0 * detail;
-    [branch] if (useNear)
+    [branch] if (filterNear)
     {
         float z = rootTile.z + nearAt.z;
         float2 tilt = slope / (rootScale * toTexels);
@@ -235,7 +270,10 @@ float4 main(Input input) : SV_Target
     blockers = share ? wide : 4.0 * blockers;       // alone, a pixel read a quarter of them
 
     float lit = 1;
-    [branch] if (useNear)
+#ifdef HIGHEST_DEPTH
+    lit = dark ? 0 : 1;
+#endif
+    [branch] if (filterNear)
     {
         // 2. Penumbra half-width in metres, and the level whose texels fit it.
         float gap = blockers.x / max(blockers.y, 1e-4);

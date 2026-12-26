@@ -114,6 +114,7 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreatePixelShader(
         m_gradingCopy.RegisterShader(hash, *ppPixelShader);
         m_waterSkip.RegisterPixelShader(hash, *ppPixelShader);
         m_unreadCopy.RegisterShader(hash, *ppPixelShader);
+        m_sceneryShadow.RegisterShader(m_real, hash, *ppPixelShader);
     }
     const fast_taa::Stage taa = fast_taa::IdentifyShader(pShaderBytecode, BytecodeLength);
     if (taa != fast_taa::Stage::None) {
@@ -180,6 +181,7 @@ void STDMETHODCALLTYPE ProxyContext::PSSetShader(
     if (m_isImmediate) m_device->GradingCopy().BindShader(pPixelShader);
     if (m_isImmediate) m_device->WaterSkip().BindShader(pPixelShader);
     if (m_isImmediate) m_device->UnreadCopy().BindShader(pPixelShader);
+    if (m_isImmediate) m_device->SceneryShadow().BindShader(pPixelShader);
     m_gradingBound = m_isImmediate && pPixelShader && m_device->IsGradingPS(pPixelShader);
     const bool pyramid = m_isImmediate && m_device->IsDepthPyramidPS(pPixelShader);
     // Mip 0 is complete when the mip builder first runs: read it once per run of pyramid draws.

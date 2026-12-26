@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 #include <cwchar>
 
 #include "cinema.h"
@@ -2245,6 +2246,309 @@ int CheckWaterSkip(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder) {
     return 0;
 }
 
+// Scenery shadows (scenery_shadow.cpp): random surfaces over a random atlas whose tiles are redrawn, cleared and copied
+// between frames. Every frame must be what one of two other builds draws that the proxy does not know: the
+// filter alone, or the shortcut's own with a map that says light may be anywhere.
+int CheckSceneryShadow(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder) {
+    constexpr UINT kW = 256, kH = 144, kVariants = 6, kFrames = 240, kIndex = 64, kLevels = 4;
+    const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    ID3D11Device* device = nullptr;
+    ID3D11DeviceContext* ctx = nullptr;
+    CHECK_HR(pCreateDevice(TestAdapter(), kDriver, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device, nullptr, &ctx),
+             "D3D11CreateDevice failed");
+    uint32_t state = 7;
+    auto random = [&](uint32_t n) {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        return state % n;
+    };
+    auto chance = [&](float from, float to) { return from + (to - from) * static_cast<float>(random(4096)) / 4095.0f; };
+    auto load = [&](const wchar_t* name, uint8_t** code, size_t* size) {
+        wchar_t path[MAX_PATH];
+        std::swprintf(path, MAX_PATH, L"%ls\\%ls.dxbc", folder, name);
+        return ReadFileBytes(path, code, size);
+    };
+    uint8_t* code = nullptr;
+    size_t size = 0;
+    ID3D11VertexShader *vs = nullptr, *tileVs = nullptr;
+    ID3D11PixelShader *tilePs = nullptr, *filter[kVariants][3] = {};  // the proxy's, alone, light anywhere
+    CHECK(load(L"vs", &code, &size), "Failed to read a shader");
+    CHECK_HR(device->CreateVertexShader(code, size, nullptr, &vs), "VS rejected");
+    CHECK(load(L"tile_vs", &code, &size), "Failed to read a shader");
+    CHECK_HR(device->CreateVertexShader(code, size, nullptr, &tileVs), "VS rejected");
+    CHECK(load(L"tile", &code, &size), "Failed to read a shader");
+    CHECK_HR(device->CreatePixelShader(code, size, nullptr, &tilePs), "PS rejected");
+    for (UINT v = 0; v < kVariants; ++v) {
+        const wchar_t* const names[3] = {L"filter%u", L"alone%u", L"anywhere%u"};
+        for (UINT i = 0; i < 3; ++i) {
+            wchar_t name[32];
+            std::swprintf(name, 32, names[i], v);
+            CHECK(load(name, &code, &size), "Failed to read a shader");
+            CHECK_HR(device->CreatePixelShader(code, size, nullptr, &filter[v][i]), "PS rejected");
+        }
+    }
+    D3D11_TEXTURE2D_DESC desc{kW, kH, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT,
+                              D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 0};
+    ID3D11Texture2D *target[3] = {}, *read[3] = {}, *gbuffer = nullptr, *depth = nullptr, *index = nullptr, *one = nullptr;
+    ID3D11RenderTargetView* rtv[3] = {};
+    for (int i = 0; i < 3; ++i) {
+        CHECK_HR(device->CreateTexture2D(&desc, nullptr, &target[i]), "Texture failed");
+        CHECK_HR(device->CreateRenderTargetView(target[i], nullptr, &rtv[i]), "RTV failed");
+    }
+    desc.BindFlags = 0;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    for (auto& t : read) CHECK_HR(device->CreateTexture2D(&desc, nullptr, &t), "Staging texture failed");
+    desc = {kW, kH, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0};
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &gbuffer), "Texture failed");
+    desc.Format = DXGI_FORMAT_R32_FLOAT;
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &depth), "Texture failed");
+    desc.Width = desc.Height = 1;
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &one), "Texture failed");
+    desc.Width = desc.Height = kIndex;
+    desc.MipLevels = kLevels;
+    desc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &index), "Texture failed");
+    ID3D11ShaderResourceView *gbufferSrv = nullptr, *depthSrv = nullptr, *indexSrv = nullptr, *oneSrv = nullptr;
+    CHECK_HR(device->CreateShaderResourceView(gbuffer, nullptr, &gbufferSrv), "SRV failed");
+    CHECK_HR(device->CreateShaderResourceView(depth, nullptr, &depthSrv), "SRV failed");
+    CHECK_HR(device->CreateShaderResourceView(index, nullptr, &indexSrv), "SRV failed");
+    CHECK_HR(device->CreateShaderResourceView(one, nullptr, &oneSrv), "SRV failed");
+    D3D11_SAMPLER_DESC sampling{};
+    sampling.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+    sampling.AddressU = sampling.AddressV = sampling.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sampling.MaxLOD = D3D11_FLOAT32_MAX;
+    ID3D11SamplerState* sampler = nullptr;
+    CHECK_HR(device->CreateSamplerState(&sampling, &sampler), "Sampler failed");
+    ID3D11SamplerState* const samplers[8] = {sampler, sampler, sampler, sampler, sampler, sampler, sampler, sampler};
+    D3D11_DEPTH_STENCIL_DESC writes{};
+    writes.DepthEnable = TRUE;
+    writes.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+    writes.DepthFunc = D3D11_COMPARISON_ALWAYS;
+    ID3D11DepthStencilState* always = nullptr;
+    CHECK_HR(device->CreateDepthStencilState(&writes, &always), "Depth state failed");
+    float globals[228 * 4] = {}, perFrame[71 * 4] = {}, perView[74 * 4] = {}, span[4] = {}, tile[8] = {};
+    auto buffer = [&](UINT bytes, ID3D11Buffer** out) {
+        const D3D11_BUFFER_DESC bd{bytes, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
+        return device->CreateBuffer(&bd, nullptr, out);
+    };
+    ID3D11Buffer *cbs[3] = {}, *own[2] = {};
+    CHECK_HR(buffer(sizeof(globals), &cbs[0]), "Constants failed");
+    CHECK_HR(buffer(sizeof(perFrame), &cbs[1]), "Constants failed");
+    CHECK_HR(buffer(sizeof(perView), &cbs[2]), "Constants failed");
+    CHECK_HR(buffer(sizeof(span), &own[0]), "Constants failed");
+    CHECK_HR(buffer(sizeof(tile), &own[1]), "Constants failed");
+    ctx->VSSetShader(vs, nullptr, 0);
+    ctx->VSSetConstantBuffers(0, 1, &own[0]);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ctx->PSSetSamplers(0, 8, samplers);
+
+    for (UINT detail = 1; detail <= 2; ++detail) {  // the stock atlas and one with twice the texels
+        constexpr UINT kColumns = 8, kRows = 4;
+        const UINT tileSize = 256 * detail, width = kColumns * tileSize, height = kRows * tileSize;
+        D3D11_TEXTURE2D_DESC big{width, height, 1, 1, DXGI_FORMAT_R16_TYPELESS, {1, 0}, D3D11_USAGE_DEFAULT,
+                                 D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE, 0, 0};
+        ID3D11Texture2D *atlas = nullptr, *spare = nullptr;
+        ID3D11DepthStencilView *dsv = nullptr, *spareDsv = nullptr;
+        ID3D11ShaderResourceView* atlasSrv = nullptr;
+        const D3D11_DEPTH_STENCIL_VIEW_DESC dv{DXGI_FORMAT_D16_UNORM, D3D11_DSV_DIMENSION_TEXTURE2D, 0, {{0}}};
+        D3D11_SHADER_RESOURCE_VIEW_DESC sv{};
+        sv.Format = DXGI_FORMAT_R16_UNORM;
+        sv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        sv.Texture2D.MipLevels = 1;
+        CHECK_HR(device->CreateTexture2D(&big, nullptr, &atlas), "Atlas failed");
+        CHECK_HR(device->CreateTexture2D(&big, nullptr, &spare), "Atlas failed");
+        CHECK_HR(device->CreateDepthStencilView(atlas, &dv, &dsv), "DSV failed");
+        CHECK_HR(device->CreateDepthStencilView(spare, &dv, &spareDsv), "DSV failed");
+        CHECK_HR(device->CreateShaderResourceView(atlas, &sv, &atlasSrv), "SRV failed");
+        auto drawTile = [&](ID3D11DepthStencilView* to, UINT n) {
+            const UINT kind = random(5);  // most tiles hold one depth, so whole areas are dark or lit
+            tile[0] = chance(0.0f, 0.02f);
+            tile[1] = chance(0.0f, 0.04f);
+            tile[2] = kind < 3 ? 1.0f : kind == 3 ? 0.0f : chance(0.02f, 0.98f);
+            const uint32_t seed = random(1u << 30);
+            std::memcpy(&tile[3], &seed, 4);
+            const float s = static_cast<float>(tileSize), column = static_cast<float>(n % kColumns), row = static_cast<float>(n / kColumns);
+            const bool whole = random(2);  // the game's viewport holds the whole atlas; its vertices place the tile
+            // Sometimes only a part of the tile, down to a few texels.
+            const float share = random(2) ? 1.0f : chance(0.01f, 0.5f), left = chance(0.0f, 1.0f - share), top = chance(0.0f, 1.0f - share);
+            const float w = whole ? 2.0f / kColumns : 2.0f, h = whole ? 2.0f / kRows : 2.0f;
+            const float place[4] = {(whole ? w * column : 0) - 1 + w * left, 1 - (whole ? h * row : 0) - h * top, w * share, -h * share};
+            std::memcpy(&tile[4], place, sizeof(place));
+            ctx->UpdateSubresource(own[1], 0, nullptr, tile, 0, 0);
+            const D3D11_VIEWPORT vp{whole ? 0 : s * column, whole ? 0 : s * row, whole ? s * kColumns : s, whole ? s * kRows : s, 0, 1};
+            if (random(2)) ctx->RSSetViewports(1, &vp);
+            ctx->OMSetRenderTargets(0, nullptr, to);
+            ctx->RSSetViewports(1, &vp);
+            ctx->OMSetDepthStencilState(always, 0);
+            ctx->PSSetShader(tilePs, nullptr, 0);
+            ctx->PSSetConstantBuffers(1, 1, &own[1]);
+            ctx->VSSetShader(tileVs, nullptr, 0);
+            ctx->VSSetConstantBuffers(1, 1, &own[1]);
+            ctx->Draw(6, 0);
+            ctx->VSSetShader(vs, nullptr, 0);
+            ID3D11DepthStencilView* bound = nullptr;
+            ID3D11PixelShader* boundPs = nullptr;
+            D3D11_VIEWPORT boundVp{};
+            UINT count = 1;
+            ctx->OMGetRenderTargets(0, nullptr, &bound);
+            ctx->PSGetShader(&boundPs, nullptr, nullptr);
+            ctx->RSGetViewports(&count, &boundVp);
+            const bool kept = bound == to && boundPs == tilePs && std::memcmp(&boundVp, &vp, sizeof(vp)) == 0;
+            SafeRelease(bound);
+            SafeRelease(boundPs);
+            return kept;
+        };
+        ID3D11ShaderResourceView* const none[16] = {};
+        for (UINT n = 0; n < kColumns * kRows; ++n) CHECK(drawTile(dsv, n), "The mark did not put the game's state back");
+        for (UINT n = 0; n < kColumns * kRows; ++n) drawTile(spareDsv, n);
+
+        // The index: every cell of every level gets a random tile.
+        for (UINT mip = 0; mip < kLevels; ++mip) {
+            const UINT cells = kIndex >> mip;
+            static float data[kIndex * kIndex * 4];
+            for (UINT y = 0; y < cells; ++y) {
+                for (UINT x = 0; x < cells; ++x) {
+                    float* const t = &data[4 * (y * cells + x)];
+                    const float scale = 240.0f * static_cast<float>(cells);
+                    const UINT n = random(kColumns * kRows);
+                    t[0] = (256.0f * static_cast<float>(n % kColumns) + 8.0f - 240.0f * static_cast<float>(x)) / (256.0f * kColumns);
+                    t[1] = (256.0f * static_cast<float>(n / kColumns) + 8.0f - 240.0f * static_cast<float>(y)) / (256.0f * kRows);
+                    t[2] = chance(-0.003f, 0.003f);
+                    t[3] = random(40) == 0 ? 0.0f : random(8) == 0 ? scale + chance(0.0f, 0.5f) : scale;
+                }
+            }
+            ctx->UpdateSubresource(index, mip, nullptr, data, cells * 16, 0);
+        }
+        UINT64 dark = 0, different = 0, wrong = 0;
+        ID3D11Texture2D* anywhere = nullptr;
+        ID3D11ShaderResourceView* anywhereSrv = nullptr;
+        const std::vector<uint16_t> ones(static_cast<size_t>(width / 4) * (height / 4), 0xffff);
+        const D3D11_SUBRESOURCE_DATA light{ones.data(), width / 4 * 2, 0};
+        big = {width / 4, height / 4, 1, 1, DXGI_FORMAT_R16_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0};
+        CHECK_HR(device->CreateTexture2D(&big, &light, &anywhere), "Texture failed");
+        CHECK_HR(device->CreateShaderResourceView(anywhere, nullptr, &anywhereSrv), "SRV failed");
+        for (UINT frame = 0; frame < kFrames; ++frame) {
+            ctx->PSSetShaderResources(0, 16, none);
+            const UINT change = random(24);
+            if (change == 0) {
+                ctx->OMSetRenderTargets(0, nullptr, nullptr);
+                ctx->CopyResource(atlas, spare);
+            } else if (change == 1) {
+                ctx->ClearDepthStencilView(dsv, D3D11_CLEAR_DEPTH, chance(0.0f, 0.03f), 0);
+            }
+            for (UINT n = random(change < 2 ? 40 : 6); n > 0; --n) {
+                CHECK(drawTile(random(8) ? dsv : spareDsv, random(kColumns * kRows)), "The mark did not put the game's state back");
+            }
+
+            static float distance[kW * kH];
+            static uint32_t surface[kW * kH];
+            const float bump = chance(0.0f, 0.3f), fx = chance(0.01f, 0.3f), fy = chance(0.01f, 0.3f);
+            for (UINT y = 0; y < kH; ++y) {
+                for (UINT x = 0; x < kW; ++x) {
+                    const UINT block = (x / 32 * 7 + y / 24 * 13 + frame) % 9;
+                    distance[y * kW + x] = 1.0f + 0.05f * static_cast<float>(block % 3) +
+                        0.1f * bump * std::sin(fx * static_cast<float>(x)) * std::cos(fy * static_cast<float>(y));
+                    surface[y * kW + x] = (block < 6 ? 0u : block == 6 ? 4u : block == 7 ? 3u : 7u) << 24 | random(1u << 24);
+                }
+            }
+            ctx->UpdateSubresource(depth, 0, nullptr, distance, kW * 4, 0);
+            ctx->UpdateSubresource(gbuffer, 0, nullptr, surface, kW * 4, 0);
+            span[0] = chance(4.0f, 130.0f);
+            span[1] = span[0] * kH / kW;
+            ctx->UpdateSubresource(own[0], 0, nullptr, span, 0, 0);
+            globals[226 * 4 + 2] = 1.0f;                          // g_asmCoverageOffset
+            perFrame[8 * 4] = perFrame[8 * 4 + 1] = 1.0f;         // g_DRRParams
+            perFrame[25 * 4] = 1.0f / (256.0f * kColumns);        // g_asmParams
+            perFrame[25 * 4 + 1] = 1.0f / (256.0f * kRows);
+            const float sunX = chance(-1.5f, 1.5f), sunY = chance(-1.5f, 1.5f);
+            for (UINT at : {44u, 48u}) {  // the distant and the near matrix: metres to index and depth
+                float* const m = &perView[at * 4];
+                m[0] = 1.0f / 160.0f;
+                m[4] = sunX / 160.0f;
+                m[5] = sunY / 160.0f;
+                m[6] = -1.0f / 6000.0f;
+                m[9] = 1.0f / 160.0f;
+                m[12] = 0.5f + 40.0f * m[4];
+                m[13] = 0.5f + 40.0f * m[5];
+                m[14] = frame / 80 == 1 ? -1.0f : 0.01f;  // for a while the sun is everywhere
+            }
+            perView[70 * 4] = 1.0f;     // g_farPlane
+            perView[6 * 4 + 1] = 1.0f;  // the camera looks down
+            ctx->UpdateSubresource(cbs[0], 0, nullptr, globals, 0, 0);
+            ctx->UpdateSubresource(cbs[1], 0, nullptr, perFrame, 0, 0);
+            ctx->UpdateSubresource(cbs[2], 0, nullptr, perView, 0, 0);
+
+            const UINT v = frame % kVariants, clouds = v / 2;
+            ID3D11ShaderResourceView* const views[9] = {
+                oneSrv, oneSrv, indexSrv, indexSrv, clouds ? oneSrv : gbufferSrv, clouds > 1 ? oneSrv : clouds ? gbufferSrv : depthSrv,
+                clouds > 1 ? gbufferSrv : clouds ? depthSrv : atlasSrv, clouds > 1 ? depthSrv : clouds ? atlasSrv : nullptr,
+                clouds > 1 ? atlasSrv : nullptr};
+            const D3D11_VIEWPORT full{0, 0, kW, kH, 0, 1};
+            for (int i = 0; i < 3; ++i) {
+                ID3D11ShaderResourceView* const map = i == 2 ? anywhereSrv : nullptr;
+                const FLOAT grey[4] = {0.5f, 0.5f, 0.5f, 0.5f};
+                ctx->OMSetRenderTargets(1, &rtv[i], nullptr);
+                ctx->ClearRenderTargetView(rtv[i], grey);
+                ctx->OMSetDepthStencilState(nullptr, 0);
+                ctx->RSSetViewports(1, &full);
+                ctx->PSSetShader(filter[v][i], nullptr, 0);
+                ctx->PSSetShaderResources(0, 9, views);
+                ctx->PSSetShaderResources(15, 1, &map);
+                ctx->PSSetConstantBuffers(0, 3, cbs);
+                ctx->Draw(3, 0);
+                ID3D11PixelShader* bound = nullptr;
+                ID3D11ShaderResourceView* left = nullptr;
+                ID3D11RenderTargetView* boundTarget = nullptr;
+                ctx->PSGetShader(&bound, nullptr, nullptr);
+                ctx->PSGetShaderResources(15, 1, &left);
+                ctx->OMGetRenderTargets(1, &boundTarget, nullptr);
+                CHECK(bound == filter[v][i] && left == map && boundTarget == rtv[i], "The shortcut did not put the game's state back");
+                bound->Release();
+                SafeRelease(left);
+                SafeRelease(boundTarget);
+                ctx->CopyResource(read[i], target[i]);
+            }
+            D3D11_MAPPED_SUBRESOURCE map[3];
+            for (int i = 0; i < 3; ++i) CHECK_HR(ctx->Map(read[i], 0, D3D11_MAP_READ, 0, &map[i]), "Map failed");
+            UINT64 offFilter = 0, offShortcut = 0;
+            for (UINT y = 0; y < kH; ++y) {
+                const auto* a = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(map[0].pData) + y * map[0].RowPitch);
+                const auto* b = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(map[1].pData) + y * map[1].RowPitch);
+                const auto* c = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(map[2].pData) + y * map[2].RowPitch);
+                for (UINT x = 0; x < kW; ++x) {
+                    offFilter += a[x] != b[x];
+                    offShortcut += a[x] != c[x];
+                    dark += (b[x] & 0xff) == 0xff;
+                }
+            }
+            for (int i = 0; i < 3; ++i) ctx->Unmap(read[i], 0);
+            different += offFilter;
+            wrong += offFilter < offShortcut ? offFilter : offShortcut;  // the proxy picks one of the two for the whole frame
+        }
+        const double pixels = static_cast<double>(kW) * kH * kFrames;
+        std::printf("Scenery shadow, detail %u: %.1f%% dark, of %.0f pixels %llu differ from the filter alone, %llu from both builds\n", detail,
+                    100.0 * static_cast<double>(dark) / pixels, pixels, static_cast<unsigned long long>(different),
+                    static_cast<unsigned long long>(wrong));
+        CHECK(static_cast<double>(dark) > 0.1 * pixels && static_cast<double>(dark) < 0.9 * pixels, "The scenery test must have light and shadow");
+        // The software renderer rounds the two filters differently in a few places. NVIDIA's driver must not.
+        CHECK(wrong == 0 && static_cast<double>(different) <= (kDriver == D3D_DRIVER_TYPE_WARP ? 0.0005 * pixels : 0.0),
+              "The scenery shadow shortcut changes the picture");
+        ctx->PSSetShaderResources(0, 16, none);
+        SafeRelease(anywhereSrv);
+        SafeRelease(anywhere);
+        SafeRelease(atlasSrv);
+        SafeRelease(dsv);
+        SafeRelease(spareDsv);
+        SafeRelease(atlas);
+        SafeRelease(spare);
+    }
+    SafeRelease(ctx);
+    SafeRelease(device);
+    return 0;
+}
+
 // Copies that can be left out (repeated_uploads.h, unread_copy.cpp). Random writes to a small staging texture must reach
 // its copy, and whoever reads the interface's copy of the screen must see this frame's screen.
 int CheckCopies(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder) {
@@ -2916,7 +3220,7 @@ int main(int argc, char** argv) {
     int checkOwnTankSss = -1;
     int checkFoliageCull = -1;
     int checkEmptyPasses = -1;
-    bool checkWaterSkip = false, checkCopies = false;
+    bool checkWaterSkip = false, checkCopies = false, checkScenery = false;
     bool checkFastSurfaces = false, checkTankProbe = false;
     wchar_t emptyPassPathBuf[MAX_PATH]{};
     wchar_t foliagePathBuf[MAX_PATH]{};
@@ -2979,6 +3283,10 @@ int main(int argc, char** argv) {
             const int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, emptyPassPathBuf, MAX_PATH);
             CHECK(n > 0, "Invalid --check-copies folder");
             checkCopies = true;
+        } else if (std::strcmp(argv[i], "--check-scenery-shadow") == 0 && i + 1 < argc) {
+            const int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, emptyPassPathBuf, MAX_PATH);
+            CHECK(n > 0, "Invalid --check-scenery-shadow folder");
+            checkScenery = true;
         } else if (std::strcmp(argv[i], "--check-water-skip") == 0 && i + 1 < argc) {
             const int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, emptyPassPathBuf, MAX_PATH);
             CHECK(n > 0, "Invalid --check-water-skip folder");
@@ -3088,6 +3396,7 @@ int main(int argc, char** argv) {
 
     if (checkFastSurfaces) return CheckFastSurfaces(pCreateDevice, emptyPassPathBuf);
     if (checkCopies) return CheckCopies(pCreateDevice, emptyPassPathBuf);
+    if (checkScenery) return CheckSceneryShadow(pCreateDevice, emptyPassPathBuf);
     if (checkWaterSkip) return CheckWaterSkip(pCreateDevice, emptyPassPathBuf);
     if (checkTankProbe) return CheckTankProbe(pCreateDevice, emptyPassPathBuf);
     if (checkEmptyPasses >= 0) {

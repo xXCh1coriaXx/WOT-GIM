@@ -14,6 +14,7 @@
 #include "empty_pass.h"
 #include "grading_copy.h"
 #include "repeated_uploads.h"
+#include "scenery_shadow.h"
 #include "unread_copy.h"
 #include "water_skip.h"
 #include "fast_taa.h"
@@ -199,11 +200,13 @@ public:
         m_gradingCopy.Disable();
         m_waterSkip.Disable();
         m_unreadCopy.Disable();
+        m_sceneryShadow.Disable();
         m_repeatedUploads.Disable();
     }
     empty_pass::Skipper& EmptyPasses() { return m_emptyPasses; }
     water_skip::Pass& WaterSkip() { return m_waterSkip; }
     unread_copy::Pass& UnreadCopy() { return m_unreadCopy; }
+    scenery_shadow::Pass& SceneryShadow() { return m_sceneryShadow; }
     RepeatedUploads& Uploads() { return m_repeatedUploads; }
     bool BeforeTaaDraw(ID3D11DeviceContext* ctx, fast_taa::Stage stage) { return m_fastTaa.BeforeDraw(m_real, ctx, stage); }
     void AfterTaaDraw(ID3D11DeviceContext* ctx, fast_taa::Stage stage) { m_fastTaa.AfterDraw(ctx, stage); }
@@ -641,6 +644,7 @@ private:
     grading_copy::Pass m_gradingCopy;
     water_skip::Pass m_waterSkip;
     unread_copy::Pass m_unreadCopy;
+    scenery_shadow::Pass m_sceneryShadow;
     RepeatedUploads m_repeatedUploads;
     ssr_v34::Pass m_ssrV34;
 };
@@ -1003,6 +1007,7 @@ template <class DrawFn> void ProxyContext::DrawUnlessEmpty(DrawFn draw) {
     empty_pass::Skipper& skipper = m_device->EmptyPasses();
     grading_copy::Pass& gradingCopy = m_device->GradingCopy();
     water_skip::Pass& waterSkip = m_device->WaterSkip();
+    scenery_shadow::Pass& sceneryShadow = m_device->SceneryShadow();
     if (m_device->UnreadCopy().Skip(m_real)) return;
     gradingCopy.BeforeDraw(m_real, m_device->CinemaActive());
     if (waterSkip.BeginCount(m_real)) {
@@ -1010,7 +1015,13 @@ template <class DrawFn> void ProxyContext::DrawUnlessEmpty(DrawFn draw) {
         waterSkip.EndCount(m_real);
     }
     waterSkip.Before(m_real);
+    if (sceneryShadow.BeginMark(m_real)) {
+        draw();
+        sceneryShadow.EndMark(m_real);
+    }
+    sceneryShadow.Before(m_real);
     if (skipper.Before(m_real)) draw();
+    sceneryShadow.After(m_real);
     skipper.After(m_real);
     waterSkip.After(m_real);
     gradingCopy.AfterDraw(m_real);
