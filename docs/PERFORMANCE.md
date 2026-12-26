@@ -25,6 +25,7 @@ The rest, except for the tank texture builds, is GPU time of single passes, repl
 | TAA V8, smaller groups ([#27](https://github.com/xXCh1coriaXx/WOT-GIM/pull/27)) | RTX 2070 (laptop) | 0.705 ms | 0.591 ms | Same |
 | TAA V8, smaller groups (#27) | RX 9070 XT | 0.181 ms | 0.180 ms | Same |
 | TAA V8, NVIDIA shader ([#29](https://github.com/xXCh1coriaXx/WOT-GIM/pull/29), [#30](https://github.com/xXCh1coriaXx/WOT-GIM/pull/30)) | RTX 2070 (laptop) | 0.61 ms | 0.57 ms | Same |
+| TAA V8, NVIDIA shader, not used on AMD | RX 9070 XT | 0.181 ms | 0.181 ms | Same |
 | Crisp own-tank shadows ([#32](https://github.com/xXCh1coriaXx/WOT-GIM/pull/32)) | RTX 2070 (laptop) | 0.137 ms | 0.077 ms | Same |
 | Crisp own-tank shadows (#32) | RX 9070 XT | 0.0444 ms | 0.0237 ms | Same |
 | Realistic soft shadows ([#33](https://github.com/xXCh1coriaXx/WOT-GIM/pull/33)) | RTX 2070 (laptop) | 0.613 ms | 0.588 ms | Same |
