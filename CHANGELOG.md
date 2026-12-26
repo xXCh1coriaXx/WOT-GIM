@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.0.0-beta.3
 
 - **Package conflict fixed:** a tank's own 3D style could be packed twice, in the tank's package and in `wotgim_attachments.wotmod`. The game then showed "Package ... ignored due to conflict" and skipped the tank. Textures of an enabled tank now stay in that tank's package only.
 - **Keep original:** the Garage notice about new customization can be dismissed for good. Only items found later are announced.

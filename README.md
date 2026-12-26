@@ -7,7 +7,7 @@
 **Sharper tanks, better shadows and smoother frames for World of Tanks (EU)**
 
 <p>
-  <a href="https://github.com/xXCh1coriaXx/WOT-GIM/releases"><img alt="Version" src="https://img.shields.io/badge/version-2.0.0--beta.2-fa8337?style=flat-square&labelColor=1d1e20" /></a>
+  <a href="https://github.com/xXCh1coriaXx/WOT-GIM/releases"><img alt="Version" src="https://img.shields.io/badge/version-2.0.0--beta.3-fa8337?style=flat-square&labelColor=1d1e20" /></a>
   <img alt="World of Tanks EU 2.4.2.2 #1018" src="https://img.shields.io/badge/WoT_EU-2.4.2.2_%231018-e9e2bf?style=flat-square&labelColor=1d1e20" />
   <img alt="Windows 10 / 11 64-bit" src="https://img.shields.io/badge/platform-Windows_10%2F11_64--bit-5294e2?style=flat-square&labelColor=1d1e20" />
   <a href="https://github.com/xXCh1coriaXx/WOT-GIM/actions/workflows/check.yml"><img alt="CI status" src="https://img.shields.io/github/actions/workflow/status/xXCh1coriaXx/WOT-GIM/check.yml?branch=main&style=flat-square&label=CI&labelColor=1d1e20" /></a>
