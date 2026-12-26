@@ -796,7 +796,7 @@ import { openTextureComparison } from "../comparison.js";
     const parts = [];
     if (unaddedShown.length) parts.push(unaddedShown.map(renderCatalogCard).join(""));
     if (addedShown.length) {
-      parts.push(`<div class="catalog-section-head"><span>Already in your Garage (${addedShown.length})</span></div>`);
+      parts.push(`<div class="catalog-section-head"><span>Already added for upscaling (${addedShown.length})</span></div>`);
       parts.push(addedShown.map(renderCatalogCard).join(""));
     }
     $("catalogGrid").innerHTML = shown.length ? parts.join("") : `<p class="muted">${state.catalogLoaded ? "No tanks match." : ""}</p>`;
