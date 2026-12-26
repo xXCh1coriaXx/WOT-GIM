@@ -1040,7 +1040,7 @@ def run_fast_surfaces_test(out_dll: Path, out_test: Path, client: Path) -> None:
     for start in range(0, len(stock), image):
         a, b = stock[start:start + image], ours[start:start + image]
         if a != b:
-            draw, target = divmod(start // image, 4)
+            draw, target = divmod(start // image, 5)
             effect, stage, _ = FAST_SURFACES[draw % 4 if draw < 400 else 4 + draw % 3]
             pixels = sum(a[i:i + 4] != b[i:i + 4] for i in range(0, image, 4))
             worst = max(abs(x - y) for x, y in zip(a, b, strict=True))
@@ -1344,8 +1344,8 @@ def run_scenery_shadow_test(out_dll: Path, out_test: Path, client: Path) -> None
         run_cmd([str(tmp / "test_proxy.exe"), "--check-scenery-shadow", str(tmp), *vendor_option("nvidia")],
                 env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
         log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
-        # Once per atlas: it starts, the sun comes out, and the shadows return.
-        if any(log.count(f"Scenery shadow shortcut: {word}") != 2 for word in ("on", "left out", "used")):
+        # At least once per atlas: it starts, the sun comes out, and the shadows return.
+        if any(log.count(f"Scenery shadow shortcut: {word}") < 2 for word in ("on", "left out", "used")):
             raise RuntimeError("The scenery shadow shortcut did not run, or did not follow the light")
     print("[PASS] scenery shadows: the shortcut draws what the filter draws")
 

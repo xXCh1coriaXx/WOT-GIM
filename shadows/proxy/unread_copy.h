@@ -10,7 +10,7 @@
 // The interface copies the whole screen every frame (gameface/set_alpha), so that a panel can blur what is behind it,
 // and draws its layers into that copy too. Mostly no panel does. This leaves the copy and its layers out until something
 // reads it. That first time the copy is made late, from the screen as it is then; from there on the game's draws run.
-// That one frame can blur a slightly newer screen than the game would. NVIDIA only: not looked at on other brands.
+// That one frame can blur a slightly newer screen than the game would, without the layers left out until then. NVIDIA only: not looked at on other brands.
 namespace unread_copy {
 
 // Everything but RegisterShader runs on the immediate context's thread.

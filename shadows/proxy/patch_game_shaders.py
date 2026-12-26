@@ -133,16 +133,17 @@ def light_through(shader: Shader) -> None:
 def one_mask_read(shader: Shader) -> None:
     """Slots 3 and 4 hold the same texture. Read it once, whole, into a new register."""
     at, again = shader.find("sample_l", ", t3."), shader.find("sample_l", ", t4.")
+    registers = shader.find("dcl_temps")
+    new = shader.code[registers][1][1]
     words = list(shader.code[at][1])
     target = next(i for i, word in enumerate(words) if not word >> 31) + 1
-    words[target:target + 2] = write(26, "xyzw")
+    words[target:target + 2] = write(new, "xyzw")
     texture = next(i for i in range(target + 2, len(words)) if words[i] >> 12 & 0xFF == 7)
     words[texture] = words[texture] & ~0xFF0 | 0xE40  # .xyzw
     shader.code[at] = ("", words)
-    shader.code[again] = ("", instruction(MOV, write(2, "z"), read(26, "x")))
-    shader.code.insert(at + 1, ("", instruction(MOV, write(3, "w"), read(26, "z"))))
-    registers = shader.find("dcl_temps")
-    shader.code[registers] = ("", [shader.code[registers][1][0], 27])
+    shader.code[again] = ("", instruction(MOV, write(2, "z"), read(new, "x")))
+    shader.code.insert(at + 1, ("", instruction(MOV, write(3, "w"), read(new, "z"))))
+    shader.code[registers] = ("", [shader.code[registers][1][0], new + 1])
 
 
 def sky_light_layers(shader: Shader) -> None:

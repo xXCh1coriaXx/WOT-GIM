@@ -8,7 +8,7 @@
 // - The search compares depths, and turns them into metres only where something blocks.
 // - The 4x4 filter works out its weights only where its texels do not agree.
 // - The distant tile is only read where it counts, and foliage is only moved where there is foliage.
-// A driver may round changed maths in another way. build_proxy.py --hardware compares every pixel.
+// The last bit of a sum can differ, so rarely a pixel is 1/255 off. build_proxy.py --hardware allows no more than that.
 
 #define NEAR_SOFTNESS 0.5      // share of the sun's real penumbra close to the caster
 #define FAR_SOFTNESS 1.0       // and SOFTNESS_RAMP metres or more behind it
