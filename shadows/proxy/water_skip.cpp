@@ -14,6 +14,11 @@ namespace {
 
 constexpr uint64_t kStencilVs = 0x24df20defb7ecbd2ull;  // water/make_stencil #0
 constexpr uint64_t kPieceVs = 0x4ba40999500ce8d8ull;    // water/half_screen #0; the flat surface uses it as well
+constexpr uint64_t kWavesVs[] = {  // the surface near the camera: water/colored_clipmap, water/water_clipmap_instanced #0 to #7
+    0x7df37c9fcb014db8ull,
+    0x82591a1e73936f5bull, 0x1b33c60fc41d8f9full, 0xaf8f128404882674ull, 0x646d835e0f08b12aull,
+    0x2caa7b0e1d773c5eull, 0xe7d9c1d2b186652eull, 0xffec2708acbd1f89ull, 0x7349cb1302db1f23ull,
+};
 
 constexpr uint64_t kStencilPs = 0xdcc00da7fb34493full;  // water/make_stencil #1
 constexpr uint64_t kPreparePs[] = {
@@ -45,7 +50,9 @@ bool HalfOf(ID3D11RenderTargetView* target, ID3D11Resource* scene) {
 }  // namespace
 
 void Pass::RegisterVertexShader(uint64_t hash, ID3D11VertexShader* shader) {
-    if (hash != kStencilVs && hash != kPieceVs) return;
+    bool known = hash == kStencilVs || hash == kPieceVs;
+    for (uint64_t h : kWavesVs) known = known || h == hash;
+    if (!known) return;
     AcquireSRWLockExclusive(&m_lock);
     const LONG n = m_vsCount;
     if (n < kMaxShaders) {
@@ -82,15 +89,20 @@ void Pass::BindShader(ID3D11PixelShader* shader) {
     }
 }
 
-bool Pass::WaterShader(ID3D11DeviceContext* ctx, uint64_t hash) const {
+uint64_t Pass::WaterShader(ID3D11DeviceContext* ctx) const {
     ID3D11VertexShader* bound = nullptr;
     ctx->VSGetShader(&bound, nullptr, nullptr);
     pass_checks::SafeRelease(bound);  // compared only
     const LONG n = m_vsCount;
     for (LONG i = 0; i < n; ++i) {
-        if (m_vs[i] == bound && m_vsHash[i] == hash) return true;
+        if (m_vs[i] == bound) return m_vsHash[i];
     }
-    return false;
+    return 0;
+}
+
+bool Pass::DrawsWater(ID3D11DeviceContext* ctx) const {
+    const uint64_t hash = WaterShader(ctx);
+    return hash && hash != kStencilVs;
 }
 
 bool Pass::EnsurePipeline(ID3D11DeviceContext* ctx) {
@@ -118,7 +130,7 @@ bool Pass::EnsurePipeline(ID3D11DeviceContext* ctx) {
 }
 
 bool Pass::BeginCount(ID3D11DeviceContext* ctx) {
-    if (m_role != Role::Stencil || m_off || !WaterShader(ctx, kStencilVs) || EnginePredicates(ctx) || !EnsurePipeline(ctx)) {
+    if (m_role != Role::Stencil || m_off || WaterShader(ctx) != kStencilVs || EnginePredicates(ctx) || !EnsurePipeline(ctx)) {
         return false;
     }
     if (m_state == State::Ready || m_state == State::Drawn) {  // more water after its preparation: this class does not know this kind of frame
@@ -177,7 +189,7 @@ void Pass::Before(ID3D11DeviceContext* ctx) {
     if (!target) return;
     const bool scene = ResourceOf(target) == m_scene;
     const bool prepares = !scene && (m_role == Role::Prepare || (m_role == Role::Half && HalfOf(target, m_scene)) ||
-                                     (m_role == Role::None && WaterShader(ctx, kPieceVs)));
+                                     (m_role == Role::None && WaterShader(ctx) == kPieceVs));
     target->Release();
     if (scene && m_state == State::Ready) m_state = State::Drawn;  // the water itself: its preparation is over
     if (!prepares || EnginePredicates(ctx)) return;

@@ -18,8 +18,11 @@ public:
     void RegisterShader(uint64_t hash, ID3D11PixelShader* shader);  // any thread
     void BindShader(ID3D11PixelShader* shader) { m_bound = shader && shader == m_shader; }
     bool Skip(ID3D11DeviceContext* ctx);  // true: leave this draw out
-    void BeforeRead(ID3D11DeviceContext* ctx, UINT count, ID3D11ShaderResourceView* const* views) {
-        if (m_copy) CheckViews(ctx, count, views);
+    // Before a draw, clear or copy can read it, or write it in another way.
+    template <class View> void BeforeRead(ID3D11DeviceContext* ctx, UINT count, View* const* views) {
+        for (UINT i = 0; m_copy && views && i < count; ++i) {
+            if (IsCopy(views[i])) Read(ctx);
+        }
     }
     void BeforeRead(ID3D11DeviceContext* ctx, ID3D11Resource* resource) {
         if (m_copy && resource == m_copy) Read(ctx);
@@ -29,7 +32,7 @@ public:
     void Release();
 
 private:
-    void CheckViews(ID3D11DeviceContext* ctx, UINT count, ID3D11ShaderResourceView* const* views);
+    bool IsCopy(ID3D11View* view) const;
     void Read(ID3D11DeviceContext* ctx);
     void DrawLate(ID3D11DeviceContext* ctx);
     void ReleaseFrame();

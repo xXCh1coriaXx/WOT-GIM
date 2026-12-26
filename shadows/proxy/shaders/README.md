@@ -29,5 +29,7 @@ Some work is only done on NVIDIA, so its file has no partner in `main/`. It lets
 
 - `water_box.hlsl`: finds out whether any water is on screen (`water_skip.cpp`).
 - `scenery_shadow_highest.hlsl`: the farthest depth around each shadow texel, so that fully shadowed pixels skip the soft filter (`scenery_shadow.cpp`).
+- `clear_shapes.hlsl`: drops interface shapes that are fully transparent (`empty_pass.cpp`).
+- `used_tiles.hlsl`: marks the screen tiles near the tank outline, so that its smoothing skips the rest (`used_tiles.cpp`).
 
 To use one on another brand, time it there first and change the vendor check in its `.cpp`.

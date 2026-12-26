@@ -581,6 +581,9 @@ void STDMETHODCALLTYPE ProxyContext::OMSetRenderTargetsAndUnorderedAccessViews(
     UINT NumRTVs, ID3D11RenderTargetView* const* ppRenderTargetViews, ID3D11DepthStencilView* pDepthStencilView,
     UINT UAVStartSlot, UINT NumUAVs, ID3D11UnorderedAccessView* const* ppUnorderedAccessViews,
     const UINT* pUAVInitialCounts) {
+    if (m_isImmediate && NumUAVs != D3D11_KEEP_UNORDERED_ACCESS_VIEWS) {
+        m_device->UnreadCopy().BeforeRead(m_real, NumUAVs, ppUnorderedAccessViews);
+    }
     if (NumRTVs != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL) {
         FlushOwnTankSSS();
         bool changed = UpdateShadowPassState(pDepthStencilView);
@@ -723,8 +726,7 @@ void STDMETHODCALLTYPE ProxyContext::CopySubresourceRegion(
     ID3D11Resource* pDstResource, UINT DstSubresource, UINT DstX, UINT DstY, UINT DstZ,
     ID3D11Resource* pSrcResource, UINT SrcSubresource, const D3D11_BOX* pSrcBox) {
     if (m_isImmediate) m_device->FlushTaa(m_real);
-    if (m_isImmediate) m_device->EmptyPasses().Written(pDstResource);
-    if (m_isImmediate) m_device->SceneryShadow().Written(pDstResource);
+    if (m_isImmediate) m_device->ResourceWritten(pDstResource);
     m_upload.invalidate(pDstResource);
     if (m_isImmediate) m_device->UnreadCopy().BeforeRead(m_real, pSrcResource);
     if (m_isImmediate) m_device->Uploads().Written(pDstResource);
@@ -741,8 +743,7 @@ void STDMETHODCALLTYPE ProxyContext::CopySubresourceRegion(
 
 void STDMETHODCALLTYPE ProxyContext::CopyResource(ID3D11Resource* pDstResource, ID3D11Resource* pSrcResource) {
     if (m_isImmediate) m_device->FlushTaa(m_real);
-    if (m_isImmediate) m_device->EmptyPasses().Written(pDstResource);
-    if (m_isImmediate) m_device->SceneryShadow().Written(pDstResource);
+    if (m_isImmediate) m_device->ResourceWritten(pDstResource);
     m_upload.invalidate(pDstResource);
     if (m_isImmediate) m_device->UnreadCopy().BeforeRead(m_real, pSrcResource);
     if (m_isImmediate && GetProxyConfig().losslessGpuOpt && m_device->Uploads().Skip(pDstResource, pSrcResource)) return;
@@ -753,8 +754,7 @@ void STDMETHODCALLTYPE ProxyContext::CopyResource(ID3D11Resource* pDstResource, 
 void STDMETHODCALLTYPE ProxyContext::UpdateSubresource(
     ID3D11Resource* pDstResource, UINT DstSubresource, const D3D11_BOX* pDstBox,
     const void* pSrcData, UINT SrcRowPitch, UINT SrcDepthPitch) {
-    if (m_isImmediate) m_device->EmptyPasses().Written(pDstResource);
-    if (m_isImmediate) m_device->SceneryShadow().Written(pDstResource);
+    if (m_isImmediate) m_device->ResourceWritten(pDstResource);
     if (m_isImmediate) m_device->GradingCopy().BeforeUpdate(m_real, pDstResource);
     if (m_isImmediate) m_device->Uploads().Written(pDstResource);
     m_upload.invalidate(pDstResource);
@@ -779,7 +779,9 @@ void STDMETHODCALLTYPE ProxyContext::ClearRenderTargetView(
     ID3D11RenderTargetView* pRenderTargetView, const FLOAT ColorRGBA[4]) {
     if (m_isImmediate) m_device->FlushTaa(m_real);
     if (m_isImmediate) m_device->GradingCopy().BeforeClear(m_real, pRenderTargetView);
+    if (m_isImmediate) m_device->DepthRedo().BeforeClear(m_real, pRenderTargetView, m_device->WaterSkip());
     m_real->ClearRenderTargetView(pRenderTargetView, ColorRGBA);
+    if (m_isImmediate) m_device->DepthRedo().AfterClear(m_real);
     if (m_isImmediate) m_device->EmptyPasses().Cleared(m_real, pRenderTargetView, ColorRGBA);
 }
 
@@ -796,7 +798,9 @@ void STDMETHODCALLTYPE ProxyContext::ClearUnorderedAccessViewFloat(
 void STDMETHODCALLTYPE ProxyContext::ClearDepthStencilView(
     ID3D11DepthStencilView* pDepthStencilView, UINT ClearFlags, FLOAT Depth, UINT8 Stencil) {
     if (m_isImmediate) m_device->SceneryShadow().Cleared(pDepthStencilView);
+    if (m_isImmediate) m_device->DepthRedo().BeforeClear(m_real, pDepthStencilView, m_device->WaterSkip());
     m_real->ClearDepthStencilView(pDepthStencilView, ClearFlags, Depth, Stencil);
+    if (m_isImmediate) m_device->DepthRedo().AfterClear(m_real);
 }
 
 void STDMETHODCALLTYPE ProxyContext::GenerateMips(ID3D11ShaderResourceView* pShaderResourceView) {
@@ -816,8 +820,7 @@ void STDMETHODCALLTYPE ProxyContext::ResolveSubresource(
     ID3D11Resource* pDstResource, UINT DstSubresource,
     ID3D11Resource* pSrcResource, UINT SrcSubresource, DXGI_FORMAT Format) {
     if (m_isImmediate) m_device->FlushPasses(m_real);
-    if (m_isImmediate) m_device->EmptyPasses().Written(pDstResource);
-    if (m_isImmediate) m_device->SceneryShadow().Written(pDstResource);
+    if (m_isImmediate) m_device->ResourceWritten(pDstResource);
     m_real->ResolveSubresource(pDstResource, DstSubresource, pSrcResource, SrcSubresource, Format);
 }
 
@@ -825,6 +828,8 @@ void STDMETHODCALLTYPE ProxyContext::ExecuteCommandList(
     ID3D11CommandList* pCommandList, WINBOOL RestoreContextState) {
     if (m_isImmediate) m_device->FlushPasses(m_real);
     if (m_isImmediate) m_device->EmptyPasses().DropAll(m_real);
+    if (m_isImmediate) m_device->SkyLight().MarkStale();
+    if (m_isImmediate) m_device->DepthRedo().EndFrame();
     if (m_isImmediate) m_device->Uploads().Clear();
     if (m_isImmediate) m_device->SceneryShadow().MarkAll();
     m_upload.invalidate();
@@ -834,8 +839,10 @@ void STDMETHODCALLTYPE ProxyContext::ExecuteCommandList(
         if (m_isImmediate) m_device->EmptyPasses().EndFrame(m_real);
         if (m_isImmediate) m_device->GradingCopy().BindShader(nullptr);
         if (m_isImmediate) m_device->WaterSkip().EndFrame(m_real);
+        if (m_isImmediate) m_device->DepthRedo().EndFrame();
         if (m_isImmediate) m_device->UnreadCopy().EndFrame();
         if (m_isImmediate) m_device->SceneryShadow().StateCleared();
+        if (m_isImmediate) m_device->SkyLight().BindShader(nullptr);
         ResetTrackedState();
     }
 }
@@ -889,6 +896,7 @@ void STDMETHODCALLTYPE ProxyContext::CSSetShaderResources(
 void STDMETHODCALLTYPE ProxyContext::CSSetUnorderedAccessViews(
     UINT StartSlot, UINT NumUAVs, ID3D11UnorderedAccessView* const* ppUnorderedAccessViews,
     const UINT* pUAVInitialCounts) {
+    if (m_isImmediate) m_device->UnreadCopy().BeforeRead(m_real, NumUAVs, ppUnorderedAccessViews);
     m_real->CSSetUnorderedAccessViews(StartSlot, NumUAVs, ppUnorderedAccessViews, pUAVInitialCounts);
 }
 
@@ -1142,8 +1150,10 @@ void STDMETHODCALLTYPE ProxyContext::ClearState() {
     if (m_isImmediate) m_device->EmptyPasses().EndFrame(m_real);
     if (m_isImmediate) m_device->GradingCopy().BindShader(nullptr);
     if (m_isImmediate) m_device->WaterSkip().EndFrame(m_real);
+    if (m_isImmediate) m_device->DepthRedo().EndFrame();
     if (m_isImmediate) m_device->UnreadCopy().EndFrame();
     if (m_isImmediate) m_device->SceneryShadow().StateCleared();
+    if (m_isImmediate) m_device->SkyLight().BindShader(nullptr);
     m_real->ClearState();
 }
 

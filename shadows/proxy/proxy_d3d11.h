@@ -17,6 +17,8 @@
 #include "scenery_shadow.h"
 #include "unread_copy.h"
 #include "water_skip.h"
+#include "depth_redo.h"
+#include "sky_light.h"
 #include "fast_taa.h"
 #include "ssr_v34.h"
 #include "foliage_cull.h"
@@ -199,15 +201,26 @@ public:
         m_emptyPasses.Disable();
         m_gradingCopy.Disable();
         m_waterSkip.Disable();
+        m_depthRedo.Disable();
+        m_skyLight.Disable();
         m_unreadCopy.Disable();
         m_sceneryShadow.Disable();
         m_repeatedUploads.Disable();
     }
     empty_pass::Skipper& EmptyPasses() { return m_emptyPasses; }
     water_skip::Pass& WaterSkip() { return m_waterSkip; }
+    depth_redo::Pass& DepthRedo() { return m_depthRedo; }
+    sky_light::Pass& SkyLight() { return m_skyLight; }
     unread_copy::Pass& UnreadCopy() { return m_unreadCopy; }
     scenery_shadow::Pass& SceneryShadow() { return m_sceneryShadow; }
     RepeatedUploads& Uploads() { return m_repeatedUploads; }
+    // The game copies into a resource or updates it, on the immediate context.
+    void ResourceWritten(ID3D11Resource* resource) {
+        m_emptyPasses.Written(resource);
+        m_depthRedo.Written(resource);
+        m_skyLight.Written(resource);
+        m_sceneryShadow.Written(resource);
+    }
     bool BeforeTaaDraw(ID3D11DeviceContext* ctx, fast_taa::Stage stage) { return m_fastTaa.BeforeDraw(m_real, ctx, stage); }
     void AfterTaaDraw(ID3D11DeviceContext* ctx, fast_taa::Stage stage) { m_fastTaa.AfterDraw(ctx, stage); }
     ssr_v34::Stage SsrStage(ID3D11PixelShader* ps) const {
@@ -643,6 +656,8 @@ private:
     empty_pass::Skipper m_emptyPasses;
     grading_copy::Pass m_gradingCopy;
     water_skip::Pass m_waterSkip;
+    depth_redo::Pass m_depthRedo;
+    sky_light::Pass m_skyLight;
     unread_copy::Pass m_unreadCopy;
     scenery_shadow::Pass m_sceneryShadow;
     RepeatedUploads m_repeatedUploads;
@@ -1015,14 +1030,18 @@ template <class DrawFn> void ProxyContext::DrawUnlessEmpty(DrawFn draw) {
         waterSkip.EndCount(m_real);
     }
     waterSkip.Before(m_real);
+    m_device->DepthRedo().Before(m_real, waterSkip);
     if (sceneryShadow.BeginMark(m_real)) {
         draw();
         sceneryShadow.EndMark(m_real);
     }
     sceneryShadow.Before(m_real);
+    m_device->SkyLight().Before(m_real);
     if (skipper.Before(m_real)) draw();
+    m_device->SkyLight().After(m_real);
     sceneryShadow.After(m_real);
     skipper.After(m_real);
+    m_device->DepthRedo().After(m_real);
     waterSkip.After(m_real);
     gradingCopy.AfterDraw(m_real);
 }

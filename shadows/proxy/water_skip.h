@@ -26,6 +26,9 @@ public:
     void Before(ID3D11DeviceContext* ctx);
     void After(ID3D11DeviceContext* ctx);
     ID3D11Predicate* Hidden() const { return m_state == State::Ready ? m_predicate : nullptr; }  // FALSE skips
+    // The same, also after the water was drawn.
+    ID3D11Predicate* Counted() const { return m_state == State::Drawn ? m_predicate : Hidden(); }
+    bool DrawsWater(ID3D11DeviceContext* ctx) const;  // the bound vertex shader is one of the water's surface
     void EndFrame(ID3D11DeviceContext* ctx);
     void Disable() { m_off = true; }  // the game can now read textures unseen; any thread
     void Release();
@@ -36,7 +39,7 @@ private:
     static constexpr int kMaxShaders = 16;
 
     bool EnsurePipeline(ID3D11DeviceContext* ctx);
-    bool WaterShader(ID3D11DeviceContext* ctx, uint64_t hash) const;
+    uint64_t WaterShader(ID3D11DeviceContext* ctx) const;  // the hash of the bound vertex shader, 0 if not registered
 
     volatile bool m_off = false;
     SRWLOCK m_lock = SRWLOCK_INIT;  // a slot is written before the count that publishes it

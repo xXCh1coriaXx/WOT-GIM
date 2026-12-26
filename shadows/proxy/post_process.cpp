@@ -33,7 +33,10 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateVertexShader(
         return hr;
     }
     const uint64_t hash = ShaderBytecodeHash(pShaderBytecode, BytecodeLength);
-    if (cfg.losslessGpuOpt) m_waterSkip.RegisterVertexShader(hash, *ppVertexShader);
+    if (cfg.losslessGpuOpt) {
+        m_waterSkip.RegisterVertexShader(hash, *ppVertexShader);
+        m_emptyPasses.RegisterVertexShader(m_real, hash, *ppVertexShader);
+    }
     const int foliageKind = cfg.foliageCull ? foliage_cull::VsKind(hash) : 0;
     if (foliageKind) {
         AcquireSRWLockExclusive(&m_frontCullLock);
@@ -113,6 +116,8 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreatePixelShader(
         m_emptyPasses.RegisterShader(m_real, hash, *ppPixelShader);
         m_gradingCopy.RegisterShader(hash, *ppPixelShader);
         m_waterSkip.RegisterPixelShader(hash, *ppPixelShader);
+        m_depthRedo.RegisterPixelShader(hash, *ppPixelShader);
+        m_skyLight.RegisterShader(m_real, hash, pShaderBytecode, BytecodeLength, *ppPixelShader);
         m_unreadCopy.RegisterShader(hash, *ppPixelShader);
         m_sceneryShadow.RegisterShader(m_real, hash, *ppPixelShader);
     }
@@ -180,6 +185,8 @@ void STDMETHODCALLTYPE ProxyContext::PSSetShader(
     if (m_isImmediate) m_device->EmptyPasses().BindShader(pPixelShader);
     if (m_isImmediate) m_device->GradingCopy().BindShader(pPixelShader);
     if (m_isImmediate) m_device->WaterSkip().BindShader(pPixelShader);
+    if (m_isImmediate) m_device->DepthRedo().BindShader(pPixelShader);
+    if (m_isImmediate) m_device->SkyLight().BindShader(pPixelShader);
     if (m_isImmediate) m_device->UnreadCopy().BindShader(pPixelShader);
     if (m_isImmediate) m_device->SceneryShadow().BindShader(pPixelShader);
     m_gradingBound = m_isImmediate && pPixelShader && m_device->IsGradingPS(pPixelShader);

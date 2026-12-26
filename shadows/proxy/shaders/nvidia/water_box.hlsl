@@ -1,5 +1,5 @@
 // Hidden-water test (water_skip.cpp), NVIDIA only: draws a box around every piece of water that the game marks in the
-// stencil (water/make_stencil), larger than the flat piece on each side to hold waves. A predicate counts the
+// stencil (water/make_stencil), larger than the flat piece to hold waves. A predicate counts the
 // pixels that pass the depth test. None: no water can be on screen.
 
 cbuffer PerView : register(b0)
@@ -7,9 +7,10 @@ cbuffer PerView : register(b0)
     float4 g_viewProj[4] : packoffset(c12);
 };
 
-static const float kMargin = 5.0;  // metres, for waves; the game's own stencil pass raises the water by 2
-// Sideways also a few pixels per metre of distance, for the edges of far water. Not upwards: water under the ground would
-// count as seen.
+static const float kMargin = 2.5;  // metres up and down, for waves; the game's own stencil pass raises the water by 2
+// Waves only move the water up and down. Sideways a little for rounding, and a few pixels per metre of distance for the
+// edges of far water. Not upwards: water under the ground would count as seen.
+static const float kSideMargin = 0.5;
 static const float kFarMargin = 0.004;
 
 struct Corner
@@ -52,7 +53,7 @@ void gs_main(triangle Corner t[3], inout TriangleStream<Clip> stream)
     const float3 eye = camera();
     const float far = max(distance(eye, t[0].world), max(distance(eye, t[1].world), distance(eye, t[2].world)));
     // Along a corner's direction from the centre: enough to move the sides out by the margin, also in a narrow triangle.
-    const float side = 4.0 * (kMargin + kFarMargin * far);
+    const float side = 4.0 * (kSideMargin + kFarMargin * far);
     // The box as drawn below, and a metre for the near plane.
     const float3 reach = float3(side, kMargin, side) + 1.0;
     const float3 low = min(t[0].world, min(t[1].world, t[2].world)) - reach;

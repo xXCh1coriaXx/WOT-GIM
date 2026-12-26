@@ -7,6 +7,8 @@
 #include <d3d11.h>
 #include <stdint.h>
 
+#include "used_tiles.h"
+
 // Leaves out full-screen passes that cannot change the picture because their input is entirely zero: tank outlines
 // with no outline on screen, lens flare with nothing bright, the interface layer while it is blank.
 // A texture counts as zero for certain (just cleared) or on condition that a GPU predicate saw no samples drawn into it.
@@ -19,6 +21,7 @@ struct PassInfo;
 class Skipper {
 public:
     void RegisterShader(ID3D11Device* device, uint64_t hash, ID3D11PixelShader* shader);  // any thread
+    void RegisterVertexShader(ID3D11Device* device, uint64_t hash, ID3D11VertexShader* shader);  // any thread
     void BindShader(ID3D11PixelShader* shader);
     void SetTargets(ID3D11DeviceContext* ctx, UINT count, ID3D11RenderTargetView* const* views);
     void Cleared(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* view, const FLOAT color[4]);
@@ -51,6 +54,7 @@ private:
     void ClearTarget(ID3D11DeviceContext* ctx);
     bool LeaveOut(ID3D11DeviceContext* ctx, int predicate);
     bool SkipPass(ID3D11DeviceContext* ctx);
+    void DropClearShapes(ID3D11DeviceContext* ctx);
     bool CountPass(ID3D11DeviceContext* ctx, bool interfaceLayer);
     void LogSkip();
 
@@ -63,6 +67,10 @@ private:
     ID3D11PixelShader* m_lensCount = nullptr;       // the game's shader, with zero pixels discarded
     ID3D11PixelShader* m_interfaceCount = nullptr;
 
+    ID3D11VertexShader* volatile m_shapesVs = nullptr;
+    ID3D11GeometryShader* m_shapesGs = nullptr;  // NVIDIA only: untimed on other brands
+    bool m_dropping = false;
+
     const PassInfo* m_pass = nullptr;
     ID3D11PixelShader* m_shader = nullptr;
     UINT m_targetCount = 0;
@@ -74,6 +82,8 @@ private:
     int m_nextPredicate = 0;
     int m_open = kNone;  // predicate counting the draws into m_targets[0]
     bool m_predicated = false;
+    // On NVIDIA a tank outline is smoothed and laid over the picture only in the tiles around it.
+    used_tiles::Pass m_tiles;
     bool m_counting = false;
     // The interface layer rarely changes: its result stays valid over frames until one of the two is written. It is still
     // redone every few frames, so a write that went unseen cannot last.

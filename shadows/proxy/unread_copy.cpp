@@ -48,8 +48,8 @@ bool Pass::Skip(ID3D11DeviceContext* ctx) {
     if (m_keep > 0) --m_keep;
     ID3D11Resource* const screen = Input(ctx, 0);
     D3D11_TEXTURE2D_DESC from, to;
-    if (m_off || m_keep || !written || !screen || !Replaces(ctx, written, DXGI_FORMAT_UNKNOWN) || !Followable(screen, &from) ||
-        !Followable(written, &to) || from.Width != to.Width || from.Height != to.Height) {
+    if (m_off || m_keep || !written || !screen || !Replaces(ctx, written, DXGI_FORMAT_UNKNOWN, true) || !Followable(screen, &from) ||
+        !Followable(written, &to, true) || from.Width != to.Width || from.Height != to.Height) {
         SafeRelease(target);
         return false;
     }
@@ -61,13 +61,7 @@ bool Pass::Skip(ID3D11DeviceContext* ctx) {
     return true;
 }
 
-void Pass::CheckViews(ID3D11DeviceContext* ctx, UINT count, ID3D11ShaderResourceView* const* views) {
-    for (UINT i = 0; views && i < count; ++i) {
-        if (!views[i] || ResourceOf(views[i]) != m_copy) continue;
-        Read(ctx);
-        return;
-    }
-}
+bool Pass::IsCopy(ID3D11View* view) const { return view && ResourceOf(view) == m_copy; }
 
 void Pass::Read(ID3D11DeviceContext* ctx) {
     m_keep = kKeepFrames;

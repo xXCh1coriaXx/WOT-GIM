@@ -186,6 +186,8 @@ ProxyDevice::~ProxyDevice() {
     m_emptyPasses.Release();
     m_gradingCopy.Release();
     m_waterSkip.Release();
+    m_depthRedo.Release();
+    m_skyLight.Release();
     m_unreadCopy.Release();
     m_sceneryShadow.Release();
     m_repeatedUploads.Clear();

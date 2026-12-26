@@ -9,7 +9,7 @@ namespace empty_pass {
 
 using namespace pass_checks;
 
-enum class Kind { Spread, LensInput, Interface, OutlineMark, Overlay };
+enum class Kind { Spread, Smooth, LensInput, Interface, OutlineMark, Overlay, Layer, Shapes };
 
 struct PassInfo {
     uint64_t hash;
@@ -26,7 +26,8 @@ const PassInfo kPasses[] = {
     {0xf1c71748126e6438ull, Kind::Spread, 0, DXGI_FORMAT_UNKNOWN},  // bilateral_blur, vertical
     {0x53dd2d4fb8df4aaeull, Kind::Spread, 0, DXGI_FORMAT_R11G11B10_FLOAT},  // lens_flare #11, ghosts
     {0xb21b7159026740d2ull, Kind::Spread, 3, DXGI_FORMAT_R11G11B10_FLOAT},  // lens_flare #4, sum of ghosts and halo
-    {0x3b24bef5048689deull, Kind::Spread, 0, DXGI_FORMAT_UNKNOWN},  // taa #5, outline smoothing; its history is clamped to this frame
+    // taa #5, outline smoothing. Its history is clamped to this frame, so a pixel is zero if it and its neighbours were.
+    {0x3b24bef5048689deull, Kind::Smooth, 0, DXGI_FORMAT_UNKNOWN},
     // Redrawn with a shader that discards zero pixels, so a predicate can tell whether anything is left.
     {0xc9a3cf50008e04cfull, Kind::LensInput, 0, DXGI_FORMAT_R11G11B10_FLOAT},  // lens_flare #12, bright parts
     {0x1d1a61fea5675f7dull, Kind::Interface, 0, DXGI_FORMAT_R8G8B8A8_UNORM},  // convert_to_straight_alpha #1
@@ -36,7 +37,12 @@ const PassInfo kPasses[] = {
     {0x8205841150ff8fc0ull, Kind::Overlay, 0, DXGI_FORMAT_UNKNOWN},  // speedtree/semitransparent #1
     {0xb5308a060ce08689ull, Kind::Overlay, 0, DXGI_FORMAT_UNKNOWN},  // edgeDetect/transfer #21
     {0xe4594b50d39de5eaull, Kind::Overlay, 0, DXGI_FORMAT_UNKNOWN},  // gameface/blend_mode #4
+    // The interface's drawing library, from the EXE.
+    {0x0b76f7756638539aull, Kind::Layer, 0, DXGI_FORMAT_UNKNOWN},   // an Overlay; most draw a small picture
+    {0x610a94e012178dbcull, Kind::Shapes, 0, DXGI_FORMAT_UNKNOWN},  // blended by its corners' alpha
 };
+
+constexpr uint64_t kShapesVs = 0xc5c99b363d564296ull;
 
 // A texture without alpha reads as alpha 1, so there zero is black rather than nothing.
 bool HasAlpha(ID3D11Resource* followed) {
@@ -67,6 +73,16 @@ void Skipper::RegisterShader(ID3D11Device* device, uint64_t hash, ID3D11PixelSha
         m_shaders[n] = shader;
         m_passes[n] = pass;
         InterlockedExchange(&m_shaderCount, n + 1);
+    }
+    ReleaseSRWLockExclusive(&m_lock);
+}
+
+void Skipper::RegisterVertexShader(ID3D11Device* device, uint64_t hash, ID3D11VertexShader* shader) {
+    if (hash != kShapesVs || shader_override::CardVendor(device) != shader_override::kNvidia) return;
+    AcquireSRWLockExclusive(&m_lock);
+    if (!m_shapesVs && SUCCEEDED(CREATE_PROXY_SHADER(device, CreateGeometryShader, kClearShapesGs, &m_shapesGs))) {
+        shader->AddRef();
+        InterlockedExchangePointer(reinterpret_cast<void* volatile*>(&m_shapesVs), shader);
     }
     ReleaseSRWLockExclusive(&m_lock);
 }
@@ -177,11 +193,14 @@ void Skipper::Release() {
     for (Zero& z : m_zeros) SafeRelease(z.resource);
     for (LONG i = 0; i < m_shaderCount; ++i) m_shaders[i]->Release();
     for (ID3D11Predicate* p : m_predicates) SafeRelease(p);
+    SafeRelease(m_shapesVs);
+    SafeRelease(m_shapesGs);
     SafeRelease(m_lensCount);
     SafeRelease(m_interfaceCount);
     SafeRelease(m_interfaceIn);
     SafeRelease(m_interfaceOut);
     m_shaderCount = 0;
+    m_tiles.Release();
     m_off = true;
 }
 
@@ -257,11 +276,12 @@ bool Skipper::LeaveOut(ID3D11DeviceContext* ctx, int predicate) {
 
 bool Skipper::SkipPass(ID3D11DeviceContext* ctx) {
     ID3D11Resource* const input = Input(ctx, 0);
-    if (m_pass->kind == Kind::Overlay) {
+    if (m_pass->kind == Kind::Overlay || m_pass->kind == Kind::Layer) {
         OtherDraw(ctx);
-        Watch(input);
+        if (m_pass->kind == Kind::Overlay) Watch(input);
         const Zero* z = Find(input);
-        return !z || !HasAlpha(input) || !BlendAllows(ctx, true) || !DepthAllows(ctx, true) || LeaveOut(ctx, z->predicate);
+        if (!z || !HasAlpha(input) || !BlendAllows(ctx, true) || !DepthAllows(ctx, true)) return true;
+        return LeaveOut(ctx, z->predicate);
     }
     const Zero* z = Find(input);
     ID3D11Resource* const target = m_targets[0];
@@ -285,7 +305,23 @@ bool Skipper::SkipPass(ID3D11DeviceContext* ctx) {
     }
     ClearTarget(ctx);
     SetZero(target, predicate);
-    return LeaveOut(ctx, predicate);
+    if (!LeaveOut(ctx, predicate)) return false;
+    if (m_pass->kind == Kind::Smooth) m_tiles.Begin(ctx);
+    return true;
+}
+
+// Transparent corners leave the target as it is, but the card would still blend every pixel between them.
+void Skipper::DropClearShapes(ID3D11DeviceContext* ctx) {
+    ID3D11VertexShader* vs = nullptr;
+    ID3D11GeometryShader* gs = nullptr;
+    ctx->VSGetShader(&vs, nullptr, nullptr);
+    ctx->GSGetShader(&gs, nullptr, nullptr);
+    m_dropping = m_shapesVs && vs == m_shapesVs && !gs && BlendAllows(ctx, true) && DepthAllows(ctx, true);
+    SafeRelease(vs);
+    SafeRelease(gs);
+    if (!m_dropping) return;
+    LogSkip();
+    ctx->GSSetShader(m_shapesGs, nullptr, 0);
 }
 
 bool Skipper::CountPass(ID3D11DeviceContext* ctx, bool interfaceLayer) {
@@ -336,6 +372,11 @@ bool Skipper::Before(ID3D11DeviceContext* ctx) {
     }
     if (m_pass->kind == Kind::LensInput) return CountPass(ctx, false);
     if (m_pass->kind == Kind::Interface) return CountPass(ctx, true);
+    if (m_pass->kind == Kind::Shapes) {
+        OtherDraw(ctx);
+        DropClearShapes(ctx);
+        return true;
+    }
     return SkipPass(ctx);
 }
 
@@ -345,7 +386,9 @@ void Skipper::After(ID3D11DeviceContext* ctx) {
         CloseCount(ctx);
         ctx->PSSetShader(m_shader, nullptr, 0);
     }
-    m_predicated = m_counting = false;
+    if (m_dropping) ctx->GSSetShader(nullptr, nullptr, 0);
+    m_tiles.End(ctx);
+    m_predicated = m_counting = m_dropping = false;
 }
 
 }  // namespace empty_pass

@@ -233,6 +233,10 @@ SHADERS = {
         ("kTankProbePs", "tank_probe.hlsl", "main", "ps_5_0", ()),
         ("kTankProbeCs", "../nvidia/kTankProbeCs.hlsl", "cs_main", "cs_5_0", ()),  # NVIDIA only: see sniper_focus.cpp
     ),
+    "used_tiles": (
+        ("kUsedTilesVs", "../nvidia/used_tiles.hlsl", "vs_main", "vs_5_0", ()),  # NVIDIA only: see used_tiles.cpp
+        ("kUsedTilesGs", "../nvidia/used_tiles.hlsl", "gs_main", "gs_5_0", ()),
+    ),
     "water_box": (
         ("kWaterBoxVs", "../nvidia/water_box.hlsl", "vs_main", "vs_5_0", ()),  # NVIDIA only: see water_skip.cpp
         ("kWaterBoxGs", "../nvidia/water_box.hlsl", "gs_main", "gs_5_0", ()),
@@ -269,6 +273,7 @@ SHADERS = {
     "empty_pass": (
         ("kEmptyPassLens", "empty_pass.hlsl", "ps_lens", "ps_5_0", ()),
         ("kEmptyPassInterface", "empty_pass.hlsl", "ps_interface", "ps_5_0", ()),
+        ("kClearShapesGs", "../nvidia/clear_shapes.hlsl", "gs_main", "gs_5_0", ()),
     ),
     "fast_surfaces": (  # 4_0 like the game's: from 5_0 on a driver may reorder the maths, and AMD's then rounds differently
         ("kFastGround", "fast_ground.hlsl", "main", "ps_4_0", ()),
@@ -544,6 +549,9 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         PROXY_DIR / "ssr_v34.cpp",
         PROXY_DIR / "water_surface.cpp",
         PROXY_DIR / "water_skip.cpp",
+        PROXY_DIR / "depth_redo.cpp",
+        PROXY_DIR / "sky_light.cpp",
+        PROXY_DIR / "used_tiles.cpp",
         PROXY_DIR / "unread_copy.cpp",
         PROXY_DIR / "scenery_shadow.cpp",
         PROXY_DIR / "foliage_cull.cpp",
@@ -897,21 +905,32 @@ EMPTY_PASSES = (
     ("gameface/blend_mode", 4, "e4594b50d39de5ea"), ("hdr/combined_hdr_resolve", 408, "160a45484c8909e1"),
     ("hdr/combined_hdr_resolve", 416, "443d6f6ac4c580bb"), ("post_processing/wg_color_grading", 10, "a08e2541a2268f79"),
 )
+# The same for the interface's drawing library, whose shaders are in the EXE: hash and size.
+LIBRARY_PIXEL_SHADERS = (("0b76f7756638539a", 716), ("610a94e012178dbc", 548))
+LIBRARY_VERTEX_SHADERS = (("c099676cfa1c58f1", 1040), ("c5c99b363d564296", 940))
 EMPTY_PASS_SEEDS = 12
 
 
 def run_empty_pass_test(out_dll: Path, out_test: Path, client: Path) -> None:
     """Random runs of the game's passes must leave the same bytes with and without LosslessGpuOpt."""
     from shadows.effect import extract_stages  # noqa: PLC0415
+    from shadows.trace_analyze import dxbc_blobs, fnv1a64  # noqa: PLC0415
 
     shaders = []
     with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg:
         for effect, stage, _ in EMPTY_PASSES:
             with ZipFile(BytesIO(pkg.read(f"shaders/{effect}.10.dx11.fxo"))) as fxo:
                 shaders.append(extract_stages(fxo.read("effect"))[stage])
+    library = LIBRARY_PIXEL_SHADERS + LIBRARY_VERTEX_SHADERS
+    sizes = {size for _, size in library}
+    found = {f"{fnv1a64(blob):016x}": blob
+             for blob in dxbc_blobs((client / "win64" / "WorldOfTanks.exe").read_bytes()) if len(blob) in sizes}
+    shaders += [found[h] for h, _ in LIBRARY_PIXEL_SHADERS]
     path = PROXY_DIR / "test_empty_pass.hlsl"
     shaders.append(compile_hlsl(path.read_bytes(), "ps_color", "ps_5_0", path))
     shaders.append(compile_hlsl(path.read_bytes(), "vs_main", "vs_5_0", path))
+    shaders += [found[h] for h, _ in LIBRARY_VERTEX_SHADERS]
+
     def run(job: tuple[int, int]) -> tuple[list[str], set[str]]:
         seed, enabled = job
         with TemporaryDirectory(prefix="eu_shadow_proxy_empty_") as tmp_dir:
@@ -923,11 +942,11 @@ def run_empty_pass_test(out_dll: Path, out_test: Path, client: Path) -> None:
             (tmp / "eu_shadow_proxy.ini").write_text(
                 f"[ShadowProxy]\nEnabled=1\nLosslessGpuOpt={enabled}\nSniperShadowFocus=0\nLogLevel=2\n"
                 f"FastTAA={seed % 4 // 3}\nSSRv34={seed % 4 // 3}\n", encoding="ascii")
-            run_cmd([str(tmp / "test_proxy.exe"), "--check-empty-passes", str(tmp), str(seed)],
+            run_cmd([str(tmp / "test_proxy.exe"), "--check-empty-passes", str(tmp), str(seed), *vendor_option("nvidia")],
                     env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
             log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
             return (tmp / "result.txt").read_text(encoding="ascii").splitlines(), set(
-                re.findall(r"(\w{16}|Grading copy): first skip", log))
+                re.findall(r"(\w{16}|Grading copy|Used tiles): (?:first skip|on)", log))
 
     print("--- Running WARP test: empty passes ---")
     seeds = range(1, EMPTY_PASS_SEEDS + 1)
@@ -946,7 +965,7 @@ def run_empty_pass_test(out_dll: Path, out_test: Path, client: Path) -> None:
                 raise RuntimeError(f"Empty passes changed the picture: seed {seed}, frame {stock.split()[0]}, textures {bad}")
     # The bright parts are never skipped, only counted; the last four are always drawn.
     drawn = {"c9a3cf50008e04cf", "47783ffc4c75d6b7", "160a45484c8909e1", "443d6f6ac4c580bb", "a08e2541a2268f79"}
-    missing = {h for _, _, h in EMPTY_PASSES} - drawn | {"Grading copy"}
+    missing = {h for _, _, h in EMPTY_PASSES} - drawn | {"Grading copy", "Used tiles"} | {h for h, _ in LIBRARY_PIXEL_SHADERS}
     missing -= skipped
     if missing:
         raise RuntimeError(f"The empty pass test never skipped {sorted(missing)}")
@@ -1023,9 +1042,17 @@ def run_tank_probe_test(out_dll: Path, out_test: Path, client: Path) -> None:
     print("[PASS] tank probe: the compute version gives the drawn version's grid")
 
 
+def is_vertex_shader(code: bytes) -> bool:
+    """From the version word that opens a DXBC file's program."""
+    start = max(code.find(b"SHDR"), code.find(b"SHEX"))
+    return start >= 0 and int.from_bytes(code[start + 10:start + 12], "little") == 1
+
+
 def run_water_skip_test(out_dll: Path, out_test: Path, client: Path) -> None:
-    """The water's preparation may be left out only while no water is on screen. Runs as an NVIDIA card: only those use it."""
+    """The water's preparation may be left out only while no water is on screen, and the distances after the water must be
+    the same as without our shortcut. Runs as an NVIDIA card: only those use it."""
     from shadows.effect import extract_stages  # noqa: PLC0415
+    from shadows.trace_analyze import fnv1a64  # noqa: PLC0415
 
     print("--- Running hidden water test ---")
     path = PROXY_DIR / "test_empty_pass.hlsl"
@@ -1034,19 +1061,73 @@ def run_water_skip_test(out_dll: Path, out_test: Path, client: Path) -> None:
         for effect in ("make_stencil", "copy_back_buffer"):
             with ZipFile(BytesIO(pkg.read(f"shaders/water/{effect}.10.dx11.fxo"))) as fxo:
                 stages[effect] = extract_stages(fxo.read("effect"))
+        with ZipFile(BytesIO(pkg.read("shaders/water/colored_flat.10.dx11.fxo"))) as fxo:
+            flat = extract_stages(fxo.read("effect"))[0]
+        known = (PROXY_DIR / "water_skip.cpp").read_text(encoding="utf-8")
+        for effect in ("colored_clipmap", "colored_flat", "water_clipmap_instanced", "water_flat"):
+            with ZipFile(BytesIO(pkg.read(f"shaders/water/{effect}.10.dx11.fxo"))) as fxo:
+                for stage in extract_stages(fxo.read("effect")):
+                    if is_vertex_shader(stage) and f"0x{fnv1a64(stage):016x}ull" not in known:
+                        raise RuntimeError(f"water_skip.cpp does not know a vertex shader of water/{effect}")
+        with ZipFile(BytesIO(pkg.read("shaders/auxiliary/hierarchical_z.10.dx11.fxo"))) as fxo:
+            pyramid = extract_stages(fxo.read("effect"))
     codes = {"stencil_vs": stages["make_stencil"][0], "stencil_ps": stages["make_stencil"][1],
-             "copy_vs": compile_hlsl(path.read_bytes(), "vs_main", "vs_5_0", path), "copy_ps": stages["copy_back_buffer"][1]}
+             "copy_vs": compile_hlsl(path.read_bytes(), "vs_main", "vs_5_0", path), "copy_ps": stages["copy_back_buffer"][1],
+             "flat_vs": flat, "full_ps": pyramid[7], "half_ps": pyramid[8]}
+    distances = []
     with TemporaryDirectory(prefix="eu_shadow_proxy_water_") as tmp_dir:
         tmp = Path(tmp_dir)
         shutil.copy2(out_dll, tmp / "d3d11.dll")
         shutil.copy2(out_test, tmp / "test_proxy.exe")
         for name, code in codes.items():
             (tmp / f"{name}.dxbc").write_bytes(code)
-        (tmp / "eu_shadow_proxy.ini").write_text(
-            "[ShadowProxy]\nEnabled=1\nLosslessGpuOpt=1\nSniperShadowFocus=0\nLogLevel=2\n", encoding="ascii")
-        run_cmd([str(tmp / "test_proxy.exe"), "--check-water-skip", str(tmp), *vendor_option("nvidia")],
-                env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+        for enabled in (1, 0):
+            (tmp / "eu_shadow_proxy.ini").write_text(
+                f"[ShadowProxy]\nEnabled=1\nLosslessGpuOpt={enabled}\nSniperShadowFocus=0\nLogLevel=2\n", encoding="ascii")
+            run_cmd([str(tmp / "test_proxy.exe"), "--check-water-skip", str(tmp), *vendor_option("nvidia"), *([] if enabled else ["--water-stock"])],
+                    env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+            distances.append((tmp / "distances.bin").read_bytes())
+            if enabled and "redone only where water is" not in (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii"):
+                raise RuntimeError("The distances after the water were never shortened")
+    wrong = sum(distances[0][i:i + 8] != distances[1][i:i + 8] for i in range(0, len(distances[1]), 8))
+    if wrong or len(distances[0]) != len(distances[1]):
+        raise RuntimeError(f"The distances after the water differ in {wrong} of {len(distances[1]) // 8} scenes")
     print("[PASS] hidden water: its preparation is left out only while no water is on screen")
+
+
+def run_sky_light_test(out_dll: Path, out_test: Path, client: Path) -> None:
+    """The lighting pass must give the same picture with the sky's light in layers. Runs as an NVIDIA card: only those use it."""
+    print("--- Running sky light test ---")
+    from shadows.effect import extract_stages  # noqa: PLC0415
+
+    path = PROXY_DIR / "test_empty_pass.hlsl"
+    with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg:
+        with ZipFile(BytesIO(pkg.read("shaders/std_effects/resolve_lighting.10.dx11.fxo"))) as fxo:
+            game = extract_stages(fxo.read("effect"))[131]
+    with TemporaryDirectory(prefix="eu_shadow_proxy_sky_") as tmp_dir:
+        tmp = Path(tmp_dir)
+        shutil.copy2(out_dll, tmp / "d3d11.dll")
+        shutil.copy2(out_test, tmp / "test_proxy.exe")
+        (tmp / "vs.dxbc").write_bytes(compile_hlsl(path.read_bytes(), "vs_main", "vs_5_0", path))
+        (tmp / "ps.dxbc").write_bytes(game)
+        pictures = []
+        for enabled in (0, 1):
+            (tmp / "eu_shadow_proxy.ini").write_text(
+                f"[ShadowProxy]\nEnabled=1\nLosslessGpuOpt={enabled}\nSniperShadowFocus=0\nLogLevel=2\n", encoding="ascii")
+            run_cmd([str(tmp / "test_proxy.exe"), "--check-sky-light", str(tmp), *vendor_option("nvidia")],
+                    env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+            pictures.append((tmp / "result.bin").read_bytes())
+            used = "Sky light layers: on" in (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
+            if used != bool(enabled):
+                raise RuntimeError(f"LosslessGpuOpt={enabled}, but the sky's light was {'' if used else 'not '}read from layers")
+    stock, ours = pictures
+    values = {stock[i:i + 16] for i in range(0, len(stock), 16 * 97)}
+    if len(values) < 1000:
+        raise RuntimeError("The sky light test drew almost nothing")
+    wrong = sum(stock[i:i + 16] != ours[i:i + 16] for i in range(0, len(stock), 16))
+    if wrong or len(stock) != len(ours):
+        raise RuntimeError(f"The lighting differs with the sky's light in layers: {wrong} of {len(stock) // 16} pixels")
+    print("[PASS] sky light: the same picture from layers as from the volume")
 
 
 def run_copies_test(out_dll: Path, out_test: Path, client: Path) -> None:
@@ -1068,6 +1149,8 @@ def run_copies_test(out_dll: Path, out_test: Path, client: Path) -> None:
             "[ShadowProxy]\nEnabled=1\nLosslessGpuOpt=1\nSniperShadowFocus=0\nLogLevel=2\n", encoding="ascii")
         run_cmd([str(tmp / "test_proxy.exe"), "--check-copies", str(tmp)],
                 env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+        if "Repeated upload: first one left out" not in (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii"):
+            raise RuntimeError("No repeated upload was left out")
     print("[PASS] left out copies: every reader gets the right bytes")
 
 
@@ -1183,7 +1266,7 @@ def run_hardware_tests(out_dll: Path, out_test: Path, client: Path, wanted: str)
         vendor, name = card.stdout.strip().split(" ", 1)
         print(f"--- Picture tests on {name} ---")
         errors = []
-        for test in (run_empty_pass_test, run_fast_surfaces_test, run_tank_probe_test, run_water_skip_test, run_copies_test, run_scenery_shadow_test, lambda *a: run_vendor_picture_tests(*a, int(vendor))):
+        for test in (run_empty_pass_test, run_fast_surfaces_test, run_tank_probe_test, run_water_skip_test, run_sky_light_test, run_copies_test, run_scenery_shadow_test, lambda *a: run_vendor_picture_tests(*a, int(vendor))):
             try:
                 test(out_dll, out_test, client)
             except RuntimeError as err:
@@ -1208,6 +1291,7 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
     run_fast_surfaces_test(out_dll, out_test, client)
     run_tank_probe_test(out_dll, out_test, client)
     run_water_skip_test(out_dll, out_test, client)
+    run_sky_light_test(out_dll, out_test, client)
     run_copies_test(out_dll, out_test, client)
     run_scenery_shadow_test(out_dll, out_test, client)
     run_foliage_cull_test(out_dll, out_test, client)
