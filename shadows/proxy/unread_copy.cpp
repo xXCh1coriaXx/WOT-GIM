@@ -29,8 +29,8 @@ ID3D11RenderTargetView* OnlyTarget(ID3D11DeviceContext* ctx) {
 
 }  // namespace
 
-void Pass::RegisterShader(uint64_t hash, ID3D11PixelShader* shader) {
-    if (hash != kSetAlphaPs) return;
+void Pass::RegisterShader(ID3D11Device* device, uint64_t hash, ID3D11PixelShader* shader) {
+    if (hash != kSetAlphaPs || shader_override::CardVendor(device) != shader_override::kNvidia) return;
     shader->AddRef();
     if (InterlockedCompareExchangePointer(reinterpret_cast<void* volatile*>(&m_shader), shader, nullptr)) shader->Release();
 }
@@ -83,6 +83,9 @@ void Pass::DrawLate(ID3D11DeviceContext* ctx) {
     D3D11_VIEWPORT viewport[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
     D3D11_PRIMITIVE_TOPOLOGY topology;
     ID3D11VertexShader* vs = nullptr;
+    ID3D11HullShader* hs = nullptr;
+    ID3D11DomainShader* ds = nullptr;
+    ID3D11GeometryShader* gs = nullptr;
     ID3D11PixelShader* ps = nullptr;
     ID3D11SamplerState* sampler = nullptr;
     ID3D11ShaderResourceView* srv = nullptr;
@@ -95,6 +98,9 @@ void Pass::DrawLate(ID3D11DeviceContext* ctx) {
     ctx->RSGetViewports(&viewports, viewport);
     ctx->IAGetPrimitiveTopology(&topology);
     ctx->VSGetShader(&vs, nullptr, nullptr);
+    ctx->HSGetShader(&hs, nullptr, nullptr);
+    ctx->DSGetShader(&ds, nullptr, nullptr);
+    ctx->GSGetShader(&gs, nullptr, nullptr);
     ctx->PSGetShader(&ps, nullptr, nullptr);
     ctx->PSGetSamplers(0, 1, &sampler);
     ctx->PSGetShaderResources(0, 1, &srv);
@@ -108,6 +114,9 @@ void Pass::DrawLate(ID3D11DeviceContext* ctx) {
     ctx->RSSetViewports(1, &m_viewport);
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ctx->VSSetShader(m_triangle, nullptr, 0);
+    ctx->HSSetShader(nullptr, nullptr, 0);
+    ctx->DSSetShader(nullptr, nullptr, 0);
+    ctx->GSSetShader(nullptr, nullptr, 0);
     ctx->PSSetShader(m_shader, nullptr, 0);
     ctx->PSSetSamplers(0, 1, &m_sampler);
     ctx->PSSetShaderResources(0, 1, &m_screen);
@@ -121,6 +130,9 @@ void Pass::DrawLate(ID3D11DeviceContext* ctx) {
     ctx->RSSetViewports(viewports, viewport);
     ctx->IASetPrimitiveTopology(topology);
     ctx->VSSetShader(vs, nullptr, 0);
+    ctx->HSSetShader(hs, nullptr, 0);
+    ctx->DSSetShader(ds, nullptr, 0);
+    ctx->GSSetShader(gs, nullptr, 0);
     ctx->PSSetShader(ps, nullptr, 0);
     ctx->PSSetSamplers(0, 1, &sampler);
     ctx->PSSetShaderResources(0, 1, &srv);
@@ -128,6 +140,9 @@ void Pass::DrawLate(ID3D11DeviceContext* ctx) {
     ctx->OMSetDepthStencilState(depth, stencilRef);
     ctx->RSSetState(raster);
     SafeRelease(vs);
+    SafeRelease(hs);
+    SafeRelease(ds);
+    SafeRelease(gs);
     SafeRelease(ps);
     SafeRelease(sampler);
     SafeRelease(srv);

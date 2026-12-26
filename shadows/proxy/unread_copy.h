@@ -10,12 +10,13 @@
 // The interface copies the whole screen every frame (gameface/set_alpha), so that a panel can blur what is behind it,
 // and draws its layers into that copy too. Mostly no panel does. This leaves the copy and its layers out until something
 // reads it. That first time the copy is made late, from the screen as it is then; from there on the game's draws run.
+// That one frame can blur a slightly newer screen than the game would. NVIDIA only: not looked at on other brands.
 namespace unread_copy {
 
 // Everything but RegisterShader runs on the immediate context's thread.
 class Pass {
 public:
-    void RegisterShader(uint64_t hash, ID3D11PixelShader* shader);  // any thread
+    void RegisterShader(ID3D11Device* device, uint64_t hash, ID3D11PixelShader* shader);  // any thread
     void BindShader(ID3D11PixelShader* shader) { m_bound = shader && shader == m_shader; }
     bool Skip(ID3D11DeviceContext* ctx);  // true: leave this draw out
     // Before a draw, clear or copy can read it, or write it in another way.
@@ -26,6 +27,10 @@ public:
     }
     void BeforeRead(ID3D11DeviceContext* ctx, ID3D11Resource* resource) {
         if (m_copy && resource == m_copy) Read(ctx);
+    }
+    // Before the game runs a command list, which can read it unseen.
+    void BeforeCommandList(ID3D11DeviceContext* ctx) {
+        if (m_target) Read(ctx);
     }
     void EndFrame();
     void Disable() { m_off = true; }  // the game can now read textures unseen; any thread

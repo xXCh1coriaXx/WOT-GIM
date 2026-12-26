@@ -312,11 +312,12 @@ bool Skipper::SkipPass(ID3D11DeviceContext* ctx) {
 
 // Transparent corners leave the target as it is, but the card would still blend every pixel between them.
 void Skipper::DropClearShapes(ID3D11DeviceContext* ctx) {
+    if (!m_shapesVs) return;
     ID3D11VertexShader* vs = nullptr;
     ID3D11GeometryShader* gs = nullptr;
     ctx->VSGetShader(&vs, nullptr, nullptr);
     ctx->GSGetShader(&gs, nullptr, nullptr);
-    m_dropping = m_shapesVs && vs == m_shapesVs && !gs && BlendAllows(ctx, true) && DepthAllows(ctx, true);
+    m_dropping = vs == m_shapesVs && !gs && BlendAllows(ctx, true) && DepthAllows(ctx, true);
     SafeRelease(vs);
     SafeRelease(gs);
     if (!m_dropping) return;

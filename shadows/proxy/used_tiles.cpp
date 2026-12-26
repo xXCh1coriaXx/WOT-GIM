@@ -76,7 +76,7 @@ bool Pass::Mark(ID3D11DeviceContext* ctx, UINT width, UINT height) {
         ID3D11RasterizerState* raster = nullptr;
         ID3D11VertexShader* vs = nullptr;
         ID3D11PixelShader* ps = nullptr;
-        ID3D11ShaderResourceView* view = nullptr;
+        ID3D11ShaderResourceView *view = nullptr, *gsView = nullptr;
         ID3D11SamplerState* sampler = nullptr;
         ID3D11InputLayout* layout = nullptr;
         D3D11_PRIMITIVE_TOPOLOGY topology;
@@ -86,6 +86,7 @@ bool Pass::Mark(ID3D11DeviceContext* ctx, UINT width, UINT height) {
         ctx->VSGetShader(&vs, nullptr, nullptr);
         ctx->PSGetShader(&ps, nullptr, nullptr);
         ctx->VSGetShaderResources(0, 1, &view);
+        ctx->GSGetShaderResources(0, 1, &gsView);
         ctx->VSGetSamplers(0, 1, &sampler);
         ctx->IAGetInputLayout(&layout);
         ctx->IAGetPrimitiveTopology(&topology);
@@ -105,7 +106,6 @@ bool Pass::Mark(ID3D11DeviceContext* ctx, UINT width, UINT height) {
         ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
         ctx->Draw((m_width + kTile - 1) / kTile * ((m_height + kTile - 1) / kTile), 0);
 
-        ID3D11ShaderResourceView* const none = nullptr;
         ctx->OMSetRenderTargets(1, &target, depth);
         ctx->OMSetDepthStencilState(state, ref);
         ctx->RSSetState(raster);
@@ -113,7 +113,7 @@ bool Pass::Mark(ID3D11DeviceContext* ctx, UINT width, UINT height) {
         ctx->GSSetShader(nullptr, nullptr, 0);
         ctx->PSSetShader(ps, nullptr, 0);
         ctx->VSSetShaderResources(0, 1, &view);
-        ctx->GSSetShaderResources(0, 1, &none);
+        ctx->GSSetShaderResources(0, 1, &gsView);
         ctx->VSSetSamplers(0, 1, &sampler);
         ctx->IASetInputLayout(layout);
         ctx->IASetPrimitiveTopology(topology);
@@ -124,6 +124,7 @@ bool Pass::Mark(ID3D11DeviceContext* ctx, UINT width, UINT height) {
         SafeRelease(vs);
         SafeRelease(ps);
         SafeRelease(view);
+        SafeRelease(gsView);
         SafeRelease(sampler);
         SafeRelease(layout);
     }

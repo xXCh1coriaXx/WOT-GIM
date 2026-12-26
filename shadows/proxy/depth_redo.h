@@ -19,7 +19,7 @@ namespace depth_redo {
 // Everything but RegisterPixelShader runs on the immediate context's thread.
 class Pass {
 public:
-    void RegisterPixelShader(uint64_t hash, ID3D11PixelShader* shader);  // any thread
+    void RegisterPixelShader(ID3D11Device* device, uint64_t hash, ID3D11PixelShader* shader);  // any thread
     void BindShader(ID3D11PixelShader* shader);
     // Around every draw, after water_skip has seen it.
     void Before(ID3D11DeviceContext* ctx, const water_skip::Pass& water);

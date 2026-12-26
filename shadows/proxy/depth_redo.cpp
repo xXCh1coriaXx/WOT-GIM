@@ -2,6 +2,7 @@
 
 #include "config.h"
 #include "pass_checks.h"
+#include "shader_override.h"
 #include "water_skip.h"
 
 namespace depth_redo {
@@ -52,8 +53,8 @@ Writes DepthWrites(ID3D11DeviceContext* ctx) {
 
 }  // namespace
 
-void Pass::RegisterPixelShader(uint64_t hash, ID3D11PixelShader* shader) {
-    if (hash != kFullPs && hash != kHalfPs) return;
+void Pass::RegisterPixelShader(ID3D11Device* device, uint64_t hash, ID3D11PixelShader* shader) {
+    if ((hash != kFullPs && hash != kHalfPs) || shader_override::CardVendor(device) != shader_override::kNvidia) return;
     AcquireSRWLockExclusive(&m_lock);
     const LONG n = m_count;
     if (n < kMaxShaders) {

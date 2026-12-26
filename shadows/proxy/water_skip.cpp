@@ -146,7 +146,9 @@ bool Pass::BeginCount(ID3D11DeviceContext* ctx) {
         ctx->Begin(m_predicate);
         m_state = State::Counting;
     }
+    if (m_scene) m_scene->Release();
     m_scene = ResourceOf(target);
+    m_scene->AddRef();
     target->Release();
 
     ctx->VSGetShader(&m_savedVs, nullptr, nullptr);
@@ -213,6 +215,7 @@ void Pass::After(ID3D11DeviceContext* ctx) {
 void Pass::EndFrame(ID3D11DeviceContext* ctx) {
     if (m_state == State::Counting) ctx->End(m_predicate);
     m_state = State::Idle;
+    if (m_scene) m_scene->Release();
     m_scene = nullptr;
     m_role = Role::None;
 }
@@ -226,6 +229,8 @@ void Pass::Release() {
     SafeRelease(m_raster);
     SafeRelease(m_depth);
     SafeRelease(m_predicate);
+    if (m_scene) m_scene->Release();
+    m_scene = nullptr;
     m_state = State::Idle;
     m_off = true;
 }

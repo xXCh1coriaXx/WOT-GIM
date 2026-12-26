@@ -67,6 +67,7 @@ void Pass::Swap(ID3D11DeviceContext* ctx) {
     SafeRelease(masks[1]);
     ID3D11ShaderResourceView* view = nullptr;
     if (same) ctx->PSGetShaderResources(kSlot, 1, &view);
+    if (view && m_stale && EnginePredicates(ctx)) SafeRelease(view);  // the GPU may leave the copies out
     if (!view) return;
     ID3D11Resource* const volume = ResourceOf(view);
     if (volume != m_volume) Adopt(ctx, volume);

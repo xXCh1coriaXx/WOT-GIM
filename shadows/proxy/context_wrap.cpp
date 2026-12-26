@@ -746,7 +746,7 @@ void STDMETHODCALLTYPE ProxyContext::CopyResource(ID3D11Resource* pDstResource, 
     if (m_isImmediate) m_device->ResourceWritten(pDstResource);
     m_upload.invalidate(pDstResource);
     if (m_isImmediate) m_device->UnreadCopy().BeforeRead(m_real, pSrcResource);
-    if (m_isImmediate && GetProxyConfig().losslessGpuOpt && m_device->Uploads().Skip(pDstResource, pSrcResource)) return;
+    if (m_isImmediate && GetProxyConfig().losslessGpuOpt && m_device->Uploads().Skip(m_real, pDstResource, pSrcResource)) return;
     if (m_isImmediate && m_device->GradingCopy().SkipCopy(m_real, pDstResource, pSrcResource, nullptr)) return;
     m_real->CopyResource(pDstResource, pSrcResource);
 }
@@ -828,6 +828,7 @@ void STDMETHODCALLTYPE ProxyContext::ExecuteCommandList(
     ID3D11CommandList* pCommandList, WINBOOL RestoreContextState) {
     if (m_isImmediate) m_device->FlushPasses(m_real);
     if (m_isImmediate) m_device->EmptyPasses().DropAll(m_real);
+    if (m_isImmediate) m_device->UnreadCopy().BeforeCommandList(m_real);
     if (m_isImmediate) m_device->SkyLight().MarkStale();
     if (m_isImmediate) m_device->DepthRedo().EndFrame();
     if (m_isImmediate) m_device->Uploads().Clear();

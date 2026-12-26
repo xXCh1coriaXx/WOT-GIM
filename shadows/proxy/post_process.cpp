@@ -116,10 +116,10 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreatePixelShader(
         m_emptyPasses.RegisterShader(m_real, hash, *ppPixelShader);
         m_gradingCopy.RegisterShader(hash, *ppPixelShader);
         m_waterSkip.RegisterPixelShader(hash, *ppPixelShader);
-        m_depthRedo.RegisterPixelShader(hash, *ppPixelShader);
+        m_depthRedo.RegisterPixelShader(m_real, hash, *ppPixelShader);
         m_skyLight.RegisterShader(m_real, hash, pShaderBytecode, BytecodeLength, *ppPixelShader);
         m_shadingUpscale.RegisterShader(m_real, hash, *ppPixelShader);
-        m_unreadCopy.RegisterShader(hash, *ppPixelShader);
+        m_unreadCopy.RegisterShader(m_real, hash, *ppPixelShader);
         m_sceneryShadow.RegisterShader(m_real, hash, *ppPixelShader);
     }
     const fast_taa::Stage taa = fast_taa::IdentifyShader(pShaderBytecode, BytecodeLength);

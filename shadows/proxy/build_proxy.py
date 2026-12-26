@@ -1303,7 +1303,7 @@ def run_copies_test(out_dll: Path, out_test: Path, client: Path) -> None:
         (tmp / "copy_ps.dxbc").write_bytes(copy_ps)
         (tmp / "eu_shadow_proxy.ini").write_text(
             "[ShadowProxy]\nEnabled=1\nLosslessGpuOpt=1\nSniperShadowFocus=0\nLogLevel=2\n", encoding="ascii")
-        run_cmd([str(tmp / "test_proxy.exe"), "--check-copies", str(tmp)],
+        run_cmd([str(tmp / "test_proxy.exe"), "--check-copies", str(tmp), *vendor_option("nvidia")],
                 env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
         if "Repeated upload: first one left out" not in (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii"):
             raise RuntimeError("No repeated upload was left out")

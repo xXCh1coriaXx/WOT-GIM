@@ -129,7 +129,7 @@ public:
     }
 
     // True: `to` already holds these bytes. Otherwise the caller copies them.
-    bool Skip(ID3D11Resource* to, ID3D11Resource* from) {
+    bool Skip(ID3D11DeviceContext* ctx, ID3D11Resource* to, ID3D11Resource* from) {
         if (!to) return false;
         Source* const source = m_off ? nullptr : Find(from);
         if (source && source->copy == to) {
@@ -140,6 +140,7 @@ public:
         Written(to);
         if (source) {
             Forget(*source);
+            if (pass_checks::EnginePredicates(ctx)) return false;  // the GPU may leave this copy out
             to->AddRef();
             source->copy = to;
         }

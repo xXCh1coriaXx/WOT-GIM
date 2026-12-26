@@ -58,7 +58,7 @@ private:
 
     Role m_role = Role::None;
     State m_state = State::Idle;
-    ID3D11Resource* m_scene = nullptr;  // identity only: the stencil pass's colour target
+    ID3D11Resource* m_scene = nullptr;  // the stencil pass's colour target
     bool m_predicated = false;
     bool m_logged = false;
 
