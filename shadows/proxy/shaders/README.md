@@ -32,5 +32,8 @@ Some work is only done on NVIDIA, so its file has no partner in `main/`. It lets
 - `clear_shapes.hlsl`: drops interface shapes that are fully transparent (`empty_pass.cpp`).
 - `used_tiles.hlsl`: marks the screen tiles near the tank outline, so that its smoothing skips the rest (`used_tiles.cpp`).
 - `fast_smoke.hlsl`, `fast_leaf_colours.hlsl`: the game's smoke layer without its empty pixels, and its tree leaves without a repeated texture read (`fast_surfaces.cpp`).
+- `shading_upscale.hlsl`: brings the half-size corner and contact shadows to full size with gathers in place of single reads (`shading_upscale.cpp`).
+
+`shader_patches.h` (outside these folders) holds changes to the game's own compiled shaders, for NVIDIA as well: the lighting and the ground tiles skip reads that cannot change a pixel.
 
 To use one on another brand, time it there first and change the vendor check in its `.cpp`.

@@ -3,6 +3,7 @@
 #include "config.h"
 #include "fast_surfaces_dxbc.h"
 #include "shader_override.h"
+#include "shader_patches.h"
 
 namespace fast_surfaces {
 
@@ -25,17 +26,30 @@ const Replacement kReplacements[] = {
     {0x72a3ef887b52a50full, "smoke", PROXY_SHADER(kFastSmoke), true},  // resolve_oit #4
 };
 
+// NVIDIA only, like the last ones above.
+const shader_patch::Patch* const kPatches[] = {&shader_patch::kGroundTiles};
+
+void Swap(ID3D11PixelShader** shader, ID3D11PixelShader* ours, const char* name) {
+    (*shader)->Release();
+    *shader = ours;
+    ProxyLog(2, "Fast %s shader in use", name);
+}
+
 }  // namespace
 
-void Replace(ID3D11Device* device, uint64_t hash, ID3D11PixelShader** shader) {
+void Replace(ID3D11Device* device, uint64_t hash, const void* code, SIZE_T size, ID3D11PixelShader** shader) {
+    for (const shader_patch::Patch* p : kPatches) {
+        if (p->hash != hash) continue;
+        if (shader_override::CardVendor(device) != shader_override::kNvidia) return;
+        if (ID3D11PixelShader* const ours = shader_patch::Create(device, *p, hash, code, size)) Swap(shader, ours, p->name);
+        return;
+    }
     for (const Replacement& r : kReplacements) {
         if (r.hash != hash) continue;
         if (r.nvidiaOnly && shader_override::CardVendor(device) != shader_override::kNvidia) return;
         ID3D11PixelShader* ours = nullptr;
         if (FAILED(shader_override::Create(device, &ID3D11Device::CreatePixelShader, r.code, &ours))) return;
-        (*shader)->Release();
-        *shader = ours;
-        ProxyLog(2, "Fast %s shader in use", r.name);
+        Swap(shader, ours, r.name);
         return;
     }
 }

@@ -112,12 +112,13 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreatePixelShader(
     }
     const uint64_t hash = ShaderBytecodeHash(pShaderBytecode, BytecodeLength);
     if (GetProxyConfig().losslessGpuOpt) {
-        fast_surfaces::Replace(m_real, hash, ppPixelShader);  // Fast TAA must still find the smoke's, below
+        fast_surfaces::Replace(m_real, hash, pShaderBytecode, BytecodeLength, ppPixelShader);  // Fast TAA must still find the smoke's, below
         m_emptyPasses.RegisterShader(m_real, hash, *ppPixelShader);
         m_gradingCopy.RegisterShader(hash, *ppPixelShader);
         m_waterSkip.RegisterPixelShader(hash, *ppPixelShader);
         m_depthRedo.RegisterPixelShader(hash, *ppPixelShader);
         m_skyLight.RegisterShader(m_real, hash, pShaderBytecode, BytecodeLength, *ppPixelShader);
+        m_shadingUpscale.RegisterShader(m_real, hash, *ppPixelShader);
         m_unreadCopy.RegisterShader(hash, *ppPixelShader);
         m_sceneryShadow.RegisterShader(m_real, hash, *ppPixelShader);
     }
@@ -187,6 +188,7 @@ void STDMETHODCALLTYPE ProxyContext::PSSetShader(
     if (m_isImmediate) m_device->WaterSkip().BindShader(pPixelShader);
     if (m_isImmediate) m_device->DepthRedo().BindShader(pPixelShader);
     if (m_isImmediate) m_device->SkyLight().BindShader(pPixelShader);
+    if (m_isImmediate) m_device->ShadingUpscale().BindShader(pPixelShader);
     if (m_isImmediate) m_device->UnreadCopy().BindShader(pPixelShader);
     if (m_isImmediate) m_device->SceneryShadow().BindShader(pPixelShader);
     m_gradingBound = m_isImmediate && pPixelShader && m_device->IsGradingPS(pPixelShader);

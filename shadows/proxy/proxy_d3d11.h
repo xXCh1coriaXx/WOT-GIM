@@ -18,6 +18,7 @@
 #include "unread_copy.h"
 #include "water_skip.h"
 #include "depth_redo.h"
+#include "shading_upscale.h"
 #include "sky_light.h"
 #include "fast_taa.h"
 #include "ssr_v34.h"
@@ -211,6 +212,7 @@ public:
     water_skip::Pass& WaterSkip() { return m_waterSkip; }
     depth_redo::Pass& DepthRedo() { return m_depthRedo; }
     sky_light::Pass& SkyLight() { return m_skyLight; }
+    shading_upscale::Pass& ShadingUpscale() { return m_shadingUpscale; }
     unread_copy::Pass& UnreadCopy() { return m_unreadCopy; }
     scenery_shadow::Pass& SceneryShadow() { return m_sceneryShadow; }
     RepeatedUploads& Uploads() { return m_repeatedUploads; }
@@ -658,6 +660,7 @@ private:
     water_skip::Pass m_waterSkip;
     depth_redo::Pass m_depthRedo;
     sky_light::Pass m_skyLight;
+    shading_upscale::Pass m_shadingUpscale;
     unread_copy::Pass m_unreadCopy;
     scenery_shadow::Pass m_sceneryShadow;
     RepeatedUploads m_repeatedUploads;
@@ -1037,7 +1040,9 @@ template <class DrawFn> void ProxyContext::DrawUnlessEmpty(DrawFn draw) {
     }
     sceneryShadow.Before(m_real);
     m_device->SkyLight().Before(m_real);
+    m_device->ShadingUpscale().Before(m_real);
     if (skipper.Before(m_real)) draw();
+    m_device->ShadingUpscale().After(m_real);
     m_device->SkyLight().After(m_real);
     sceneryShadow.After(m_real);
     skipper.After(m_real);

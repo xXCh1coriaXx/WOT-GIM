@@ -843,6 +843,7 @@ void STDMETHODCALLTYPE ProxyContext::ExecuteCommandList(
         if (m_isImmediate) m_device->UnreadCopy().EndFrame();
         if (m_isImmediate) m_device->SceneryShadow().StateCleared();
         if (m_isImmediate) m_device->SkyLight().BindShader(nullptr);
+        if (m_isImmediate) m_device->ShadingUpscale().BindShader(nullptr);
         ResetTrackedState();
     }
 }
@@ -1154,6 +1155,7 @@ void STDMETHODCALLTYPE ProxyContext::ClearState() {
     if (m_isImmediate) m_device->UnreadCopy().EndFrame();
     if (m_isImmediate) m_device->SceneryShadow().StateCleared();
     if (m_isImmediate) m_device->SkyLight().BindShader(nullptr);
+    if (m_isImmediate) m_device->ShadingUpscale().BindShader(nullptr);
     m_real->ClearState();
 }
 

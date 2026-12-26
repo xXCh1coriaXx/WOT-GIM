@@ -237,6 +237,9 @@ SHADERS = {
         ("kUsedTilesVs", "../nvidia/used_tiles.hlsl", "vs_main", "vs_5_0", ()),  # NVIDIA only: see used_tiles.cpp
         ("kUsedTilesGs", "../nvidia/used_tiles.hlsl", "gs_main", "gs_5_0", ()),
     ),
+    "shading_upscale": (
+        ("kShadingUpscale", "../nvidia/shading_upscale.hlsl", "main", "ps_5_0", ()),  # NVIDIA only: see shading_upscale.cpp
+    ),
     "water_box": (
         ("kWaterBoxVs", "../nvidia/water_box.hlsl", "vs_main", "vs_5_0", ()),  # NVIDIA only: see water_skip.cpp
         ("kWaterBoxGs", "../nvidia/water_box.hlsl", "gs_main", "gs_5_0", ()),
@@ -553,7 +556,9 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         PROXY_DIR / "water_surface.cpp",
         PROXY_DIR / "water_skip.cpp",
         PROXY_DIR / "depth_redo.cpp",
+        PROXY_DIR / "shader_patch.cpp",
         PROXY_DIR / "sky_light.cpp",
+        PROXY_DIR / "shading_upscale.cpp",
         PROXY_DIR / "used_tiles.cpp",
         PROXY_DIR / "unread_copy.cpp",
         PROXY_DIR / "scenery_shadow.cpp",
@@ -1035,6 +1040,71 @@ def run_fast_surfaces_test(out_dll: Path, out_test: Path, client: Path) -> None:
             f"{effect} #{stage}, target {target}: {count} pixels, by up to {most}" for (effect, stage, target), (count, most) in found.items()))
 
 
+def patch_test_inputs(code: bytes) -> tuple[str, bytes]:
+    """HLSL of a vertex shader that fills a pixel shader's inputs, and the kind of texture at each of its 48 slots:
+    0 none, 1 plain, 2 with layers, 3 whole numbers."""
+    chunks = {code[at:at + 4]: at + 8 for at in struct.unpack_from(f"<{struct.unpack_from('<I', code, 28)[0]}I", code, 32)}
+    at, outputs, body = chunks[b"ISGN"], [], []
+    for i in range(struct.unpack_from("<I", code, at)[0]):
+        name, index, system, _, register = struct.unpack_from("<5I", code, at + 8 + 24 * i)
+        text = code[at + name:code.index(b"\0", at + name)].decode()
+        if system == 0:
+            size = code[at + 8 + 24 * i + 20].bit_count()
+            outputs.append(f"out float{size} o{i} : {text}{index}")
+            body.append(f"o{i} = (float{size})corners[{3 * register} + id];")
+    at = chunks.get(b"SHEX") or chunks[b"SHDR"]
+    words, kinds, i = struct.unpack_from(f"<{struct.unpack_from('<I', code, at + 4)[0]}I", code, at), bytearray(48), 2
+    while i < len(words):
+        if words[i] & 0x7ff == 88:  # dcl_resource
+            layered, whole = words[i] >> 11 & 31 == 8, words[i + 3] & 15 == 4
+            kinds[words[i + 2]] = 3 if whole else 2 if layered else 1
+        i += words[i + 1] if words[i] & 0x7ff == 53 else words[i] >> 24 & 127  # 53: a table, with its length in the next word
+    return ("cbuffer C : register(b0) { float4 corners[48]; }\nvoid main(uint id : SV_VertexID, out float4 position : SV_Position, " + ", ".join(outputs)
+            + ") {\n" + "\n".join(body)
+            + "\nposition = float4(id == 1 ? 3 : -1, id == 2 ? -3 : 1, 0.5, 1);\n}\n"), bytes(kinds)
+
+
+def run_patches_test(out_dll: Path, out_test: Path, client: Path) -> None:
+    """Every patched shader of the game must write the same bits as the game's. Runs as an NVIDIA card: only those use them."""
+    from shadows.effect import extract_stages  # noqa: PLC0415
+
+    print("--- Running patched shaders test ---")
+    source = (PROXY_DIR / "shader_patches.h").read_text(encoding="utf-8")
+    patches = [p for p in re.findall(r"^// (\S+) #(\d+): ", source, re.M) if p[0] != "std_effects/resolve_lighting"]  # has its own test
+    with TemporaryDirectory(prefix="eu_shadow_proxy_patches_") as tmp_dir, ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg:
+        tmp = Path(tmp_dir)
+        shutil.copy2(out_dll, tmp / "d3d11.dll")
+        shutil.copy2(out_test, tmp / "test_proxy.exe")
+        for i, (effect, stage) in enumerate(patches):
+            with ZipFile(BytesIO(pkg.read(f"shaders/{effect}.10.dx11.fxo"))) as fxo:
+                code = extract_stages(fxo.read("effect"))[int(stage)]
+            hlsl, kinds = patch_test_inputs(code)
+            (tmp / f"ps_{i}.bin").write_bytes(code)
+            (tmp / f"vs_{i}.bin").write_bytes(compile_hlsl(hlsl.encode(), "main", "vs_5_0", tmp / f"vs_{i}.hlsl"))
+            (tmp / f"kinds_{i}.bin").write_bytes(kinds)
+        pictures = []
+        for enabled in (0, 1):
+            (tmp / "eu_shadow_proxy.ini").write_text(
+                f"[ShadowProxy]\nEnabled=1\nLosslessGpuOpt={enabled}\nSniperShadowFocus=0\nLogLevel=2\n", encoding="ascii")
+            run_cmd([str(tmp / "test_proxy.exe"), "--check-patches", str(tmp), str(len(patches)), *vendor_option("nvidia")],
+                    env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+            pictures.append((tmp / "result.bin").read_bytes())
+            used = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii").count("shader in use")
+            if used != len(patches) * enabled:
+                raise RuntimeError(f"LosslessGpuOpt={enabled}, but {used} of {len(patches)} shaders were patched")
+    stock, ours = pictures
+    size, errors = len(stock) // len(patches), []
+    for i, (effect, stage) in enumerate(patches):
+        a, b = stock[i * size:(i + 1) * size], ours[i * size:(i + 1) * size]
+        if len({a[at:at + 8] for at in range(0, size, 8 * 97)}) < 500:
+            errors.append(f"{effect} #{stage} drew almost nothing")
+        if wrong := sum(a[at:at + 8] != b[at:at + 8] for at in range(0, size, 8)) if a != b else 0:
+            errors.append(f"{effect} #{stage} differs in {wrong} of {size // 8} pixels")
+    if errors:
+        raise RuntimeError("Patched shaders: " + "; ".join(errors))
+    print(f"[PASS] {len(patches)} patched shaders write the same bits as the game's")
+
+
 def run_tank_probe_test(out_dll: Path, out_test: Path, client: Path) -> None:
     """The NVIDIA compute probe must give the same grid as the drawn one."""
     print("--- Running tank probe test ---")
@@ -1136,6 +1206,40 @@ def run_sky_light_test(out_dll: Path, out_test: Path, client: Path) -> None:
     if wrong or len(stock) != len(ours):
         raise RuntimeError(f"The lighting differs with the sky's light in layers: {wrong} of {len(stock) // 16} pixels")
     print("[PASS] sky light: the same picture from layers as from the volume")
+
+
+def run_shading_upscale_test(out_dll: Path, out_test: Path, client: Path) -> None:
+    """The half-size shading must come out the same with gathers. Runs as an NVIDIA card: only those use them."""
+    from shadows.effect import extract_stages  # noqa: PLC0415
+
+    print("--- Running shading upscale test ---")
+    vertex = b"""void main(uint id : SV_VertexID, out float4 position : SV_Position, out float3 unused : TEXCOORD0, out float2 uv : TEXCOORD1) {
+        uv = float2(id == 1 ? 2 : 0, id == 2 ? 2 : 0); unused = 0; position = float4(uv * float2(2, -2) + float2(-1, 1), 0, 1); }"""
+    with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg:
+        with ZipFile(BytesIO(pkg.read("shaders/auxiliary/bilateral_upsample.10.dx11.fxo"))) as fxo:
+            game = extract_stages(fxo.read("effect"))[27]
+    with TemporaryDirectory(prefix="eu_shadow_proxy_upscale_") as tmp_dir:
+        tmp = Path(tmp_dir)
+        shutil.copy2(out_dll, tmp / "d3d11.dll")
+        shutil.copy2(out_test, tmp / "test_proxy.exe")
+        (tmp / "vs.dxbc").write_bytes(compile_hlsl(vertex, "main", "vs_5_0", tmp / "vs.hlsl"))
+        (tmp / "ps.dxbc").write_bytes(game)
+        pictures = []
+        for enabled in (0, 1):
+            (tmp / "eu_shadow_proxy.ini").write_text(
+                f"[ShadowProxy]\nEnabled=1\nLosslessGpuOpt={enabled}\nSniperShadowFocus=0\nLogLevel=2\n", encoding="ascii")
+            run_cmd([str(tmp / "test_proxy.exe"), "--check-shading-upscale", str(tmp), *vendor_option("nvidia")],
+                    env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+            pictures.append((tmp / "result.bin").read_bytes())
+            used = "Shading upscale by gathers: on" in (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
+            if used != bool(enabled):
+                raise RuntimeError(f"LosslessGpuOpt={enabled}, but the shading was {'' if used else 'not '}brought to full size by gathers")
+    stock, ours = pictures
+    if len({stock[i:i + 4] for i in range(0, len(stock), 4 * 97)}) < 1000:
+        raise RuntimeError("The shading upscale test drew almost nothing")
+    if wrong := sum(stock[i:i + 4] != ours[i:i + 4] for i in range(0, len(stock), 4)):
+        raise RuntimeError(f"The shading differs with gathers: {wrong} of {len(stock) // 4} pixels")
+    print("[PASS] shading upscale: the same picture from gathers as from single reads")
 
 
 def run_copies_test(out_dll: Path, out_test: Path, client: Path) -> None:
@@ -1274,7 +1378,7 @@ def run_hardware_tests(out_dll: Path, out_test: Path, client: Path, wanted: str)
         vendor, name = card.stdout.strip().split(" ", 1)
         print(f"--- Picture tests on {name} ---")
         errors = []
-        for test in (run_empty_pass_test, run_fast_surfaces_test, run_tank_probe_test, run_water_skip_test, run_sky_light_test, run_copies_test, run_scenery_shadow_test, lambda *a: run_vendor_picture_tests(*a, int(vendor))):
+        for test in (run_empty_pass_test, run_fast_surfaces_test, run_patches_test, run_tank_probe_test, run_water_skip_test, run_sky_light_test, run_shading_upscale_test, run_copies_test, run_scenery_shadow_test, lambda *a: run_vendor_picture_tests(*a, int(vendor))):
             try:
                 test(out_dll, out_test, client)
             except RuntimeError as err:
@@ -1297,9 +1401,11 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
     run_water_surface_test(out_dll, out_test, client)
     run_empty_pass_test(out_dll, out_test, client)
     run_fast_surfaces_test(out_dll, out_test, client)
+    run_patches_test(out_dll, out_test, client)
     run_tank_probe_test(out_dll, out_test, client)
     run_water_skip_test(out_dll, out_test, client)
     run_sky_light_test(out_dll, out_test, client)
+    run_shading_upscale_test(out_dll, out_test, client)
     run_copies_test(out_dll, out_test, client)
     run_scenery_shadow_test(out_dll, out_test, client)
     run_foliage_cull_test(out_dll, out_test, client)

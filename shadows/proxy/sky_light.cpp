@@ -1,13 +1,9 @@
 #include "sky_light.h"
 
-#include <string.h>
-
-#include <new>
-
 #include "config.h"
 #include "pass_checks.h"
 #include "shader_override.h"
-#include "sky_light_patch.h"
+#include "shader_patches.h"
 
 namespace sky_light {
 
@@ -22,20 +18,8 @@ constexpr UINT kSlices = 8;
 }  // namespace
 
 void Pass::RegisterShader(ID3D11Device* device, uint64_t hash, const void* code, SIZE_T size, ID3D11PixelShader* shader) {
-    if (hash != kGameHash || size != kGameSize || m_game || shader_override::CardVendor(device) != shader_override::kNvidia) return;
-    uint32_t* const words = new (std::nothrow) uint32_t[kOurSize / sizeof(uint32_t)];
-    if (!words) return;
-    uint32_t* to = words;
-    const uint32_t* added = kNewWords;
-    for (const Piece& p : kPieces) {
-        const bool isNew = p.from == kNew;
-        memcpy(to, isNew ? added : static_cast<const uint32_t*>(code) + p.from, p.count * sizeof(uint32_t));
-        if (isNew) added += p.count;
-        to += p.count;
-    }
-    ID3D11PixelShader* ours = nullptr;
-    device->CreatePixelShader(words, kOurSize, nullptr, &ours);
-    delete[] words;
+    if (m_game || shader_override::CardVendor(device) != shader_override::kNvidia) return;
+    ID3D11PixelShader* const ours = shader_patch::Create(device, shader_patch::kSkyLight, hash, code, size);
     if (!ours) return;
     if (InterlockedCompareExchangePointer(reinterpret_cast<void* volatile*>(&m_ours), ours, nullptr)) {
         ours->Release();  // another thread was first
