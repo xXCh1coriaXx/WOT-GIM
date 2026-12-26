@@ -45,6 +45,7 @@ static void DiscoverTopology() {
             off += info->Size;
         }
 
+        uint64_t cores = 0; // hybrid CPUs have a single processor group of at most 64
         off = 0;
         while (off < bufLen) {
             auto* info = reinterpret_cast<PSYSTEM_CPU_SET_INFORMATION>(buf + off);
@@ -55,6 +56,7 @@ static void DiscoverTopology() {
                 if (info->CpuSet.EfficiencyClass == maxEff) {
                     if (g_topo.pCoreCount < 64) g_topo.pCoreIds[g_topo.pCoreCount++] = id;
                     if (lp < 64) g_topo.pCoreMask |= (ULONG_PTR(1) << lp);
+                    if (info->CpuSet.CoreIndex < 64) cores |= 1ull << info->CpuSet.CoreIndex;
                 } else {
                     ++g_topo.eCoreCount;
                     if (lp < 64) g_topo.eCoreMask |= (ULONG_PTR(1) << lp);
@@ -62,10 +64,11 @@ static void DiscoverTopology() {
             }
             off += info->Size;
         }
+        g_topo.pPhysicalCount = __builtin_popcountll(cores);
     }
     HeapFree(GetProcessHeap(), 0, buf);
-    OptLog(1, "CPU Topology: %d P-cores (mask=0x%llx), %d E-cores (mask=0x%llx)",
-           g_topo.pCoreCount, static_cast<unsigned long long>(g_topo.pCoreMask),
+    OptLog(1, "CPU Topology: %d P-core threads on %d cores (mask=0x%llx), %d E-cores (mask=0x%llx)",
+           g_topo.pCoreCount, g_topo.pPhysicalCount, static_cast<unsigned long long>(g_topo.pCoreMask),
            g_topo.eCoreCount, static_cast<unsigned long long>(g_topo.eCoreMask));
 }
 

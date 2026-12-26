@@ -40,5 +40,4 @@ constexpr unsigned RVA_CPU_GFX_NODE_CHANGES = 0x17ff630u;
 constexpr unsigned RVA_CPU_GFX_QUEUE_UPDATE = 0x18a8d70u;
 constexpr unsigned RVA_CPU_GFX_NODE_DATA = 0x17e1270u;
 constexpr unsigned RVA_CPU_GFX_TEXT_LIST_WALK = 0x17e9718u;
-constexpr unsigned RVA_CPU_GFX_TEXT_UPDATE = 0x1860220u;
 constexpr unsigned RVA_CPU_GFX_CHILDREN_OPT = 0x184eb30u;

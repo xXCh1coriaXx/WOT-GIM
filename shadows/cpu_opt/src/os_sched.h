@@ -7,7 +7,8 @@
 
 struct CpuTopology {
     DWORD pCoreIds[64];
-    int pCoreCount;
+    int pCoreCount;     // logical processors, so 2 per P core with SMT
+    int pPhysicalCount; // P cores
     int eCoreCount;
     ULONG_PTR pCoreMask;
     ULONG_PTR eCoreMask;

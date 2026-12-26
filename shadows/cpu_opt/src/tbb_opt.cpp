@@ -122,7 +122,7 @@ static void PatchTbbSpinWindow(HMODULE hTbb) {
     static const uint8_t kFewTries[8] = {0x42, 0x8d, 0x04, 0x75, 0x02, 0x00, 0x00, 0x00};
     static const uint8_t kManyTries[8] = {0x42, 0x8d, 0x04, 0x75, 0xf4, 0x01, 0x00, 0x00};
     const CpuTopology& topo = GetCpuTopology();
-    if (topo.eCoreCount > 0 && g_targetTbbThreads + 1 < topo.pCoreCount &&
+    if (topo.eCoreCount > 0 && g_targetTbbThreads + 1 < topo.pPhysicalCount &&
         PatchMemoryBytes(base + 0x18e6d, kFewTries, kManyTries, sizeof(kFewTries))) {
         OptLog(1, "Patched tbb.dll!0x18e6d tries before yielding (+2 -> +500)");
     }

@@ -592,13 +592,15 @@ void InitUiPacer(DWORD mainThreadId) {
         0x7d,0x08, 0x48,0x8b,0xcb, 0xe8,0xd3,0x6a,0x07,0x00, 0x48,0x8b,0x5b,0x18, 0xeb,0xe4
     };
     uint8_t textCall[] = {
-        0x45,0x33,0xed, 0x49,0x8b,0xcf, 0x48,0xb8,0,0,0,0,0,0,0,0, 0xff,0xd0, 0xeb,0x27 // xor r13d,r13d; rcx = movie; call; skip the rest
+        0x45,0x33,0xed, 0x49,0x8b,0xcf, 0x48,0xb8,0,0,0,0,0,0,0,0, 0xff,0xd0, 0xeb,0 // xor r13d,r13d; rcx = movie; call; skip the rest
     };
-    static_assert(sizeof(kTextWalk) == sizeof(textCall) + 0x27, "text walk length");
+    textCall[sizeof(textCall) - 1] = sizeof(kTextWalk) - sizeof(textCall);
     PFN_GfxNode updateChangedText = &UpdateChangedText;
     memcpy(textCall + 8, &updateChangedText, sizeof(updateChangedText));
-    g_fnUpdateText = reinterpret_cast<PFN_GfxNode>(imgBase + RVA_CPU_GFX_TEXT_UPDATE);
     auto* textWalk = reinterpret_cast<uint8_t*>(imgBase + RVA_CPU_GFX_TEXT_LIST_WALK);
+    int32_t updateText; // the walk's own call, at 0x30
+    memcpy(&updateText, kTextWalk + 0x31, sizeof(updateText));
+    g_fnUpdateText = reinterpret_cast<PFN_GfxNode>(textWalk + 0x35 + updateText);
     const bool textOk = memcmp(textWalk, kTextWalk, sizeof(kTextWalk)) == 0 &&
                         PatchMemoryBytes(textWalk, nullptr, textCall, sizeof(textCall));
 
