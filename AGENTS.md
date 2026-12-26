@@ -5,6 +5,7 @@
 Follow workspace `AGENTS.md`. Ship existing features in `2.0 Release`. Keep other work in Backlog unless requested. Fix scoped blockers only.
 
 - One feature per worktree.
+- Shaders: `shadows/AGENTS.md` first.
 - Commit before handoff.
 - Merge to `dev/2.0` if asked and checks pass.
 - Install only from `dev/2.0` through Apply.
