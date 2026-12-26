@@ -13,6 +13,8 @@
 #include "config.h"
 #include "empty_pass.h"
 #include "grading_copy.h"
+#include "repeated_uploads.h"
+#include "unread_copy.h"
 #include "water_skip.h"
 #include "fast_taa.h"
 #include "ssr_v34.h"
@@ -196,9 +198,13 @@ public:
         m_emptyPasses.Disable();
         m_gradingCopy.Disable();
         m_waterSkip.Disable();
+        m_unreadCopy.Disable();
+        m_repeatedUploads.Disable();
     }
     empty_pass::Skipper& EmptyPasses() { return m_emptyPasses; }
     water_skip::Pass& WaterSkip() { return m_waterSkip; }
+    unread_copy::Pass& UnreadCopy() { return m_unreadCopy; }
+    RepeatedUploads& Uploads() { return m_repeatedUploads; }
     bool BeforeTaaDraw(ID3D11DeviceContext* ctx, fast_taa::Stage stage) { return m_fastTaa.BeforeDraw(m_real, ctx, stage); }
     void AfterTaaDraw(ID3D11DeviceContext* ctx, fast_taa::Stage stage) { m_fastTaa.AfterDraw(ctx, stage); }
     ssr_v34::Stage SsrStage(ID3D11PixelShader* ps) const {
@@ -634,6 +640,8 @@ private:
     empty_pass::Skipper m_emptyPasses;
     grading_copy::Pass m_gradingCopy;
     water_skip::Pass m_waterSkip;
+    unread_copy::Pass m_unreadCopy;
+    RepeatedUploads m_repeatedUploads;
     ssr_v34::Pass m_ssrV34;
 };
 
@@ -995,6 +1003,7 @@ template <class DrawFn> void ProxyContext::DrawUnlessEmpty(DrawFn draw) {
     empty_pass::Skipper& skipper = m_device->EmptyPasses();
     grading_copy::Pass& gradingCopy = m_device->GradingCopy();
     water_skip::Pass& waterSkip = m_device->WaterSkip();
+    if (m_device->UnreadCopy().Skip(m_real)) return;
     gradingCopy.BeforeDraw(m_real, m_device->CinemaActive());
     if (waterSkip.BeginCount(m_real)) {
         draw();

@@ -2245,6 +2245,167 @@ int CheckWaterSkip(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder) {
     return 0;
 }
 
+// Copies that can be left out (repeated_uploads.h, unread_copy.cpp). Random writes to a small staging texture must reach
+// its copy, and whoever reads the interface's copy of the screen must see this frame's screen.
+int CheckCopies(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder) {
+    constexpr UINT kSize = 36, kMips = 3, kW = 64, kH = 32, kFrames = 3000;
+    const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    ID3D11Device* device = nullptr;
+    ID3D11DeviceContext* ctx = nullptr;
+    CHECK_HR(pCreateDevice(TestAdapter(), kDriver, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device, nullptr, &ctx),
+             "D3D11CreateDevice failed");
+    uint32_t state = 99;
+    auto random = [&](uint32_t n) {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        return state % n;
+    };
+    // Uploads.
+    D3D11_TEXTURE2D_DESC desc{kSize, kSize, kMips, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT,
+                              D3D11_BIND_SHADER_RESOURCE, 0, 0};
+    ID3D11Texture2D *index[2] = {}, *upload = nullptr, *other = nullptr, *read = nullptr;
+    for (auto& t : index) CHECK_HR(device->CreateTexture2D(&desc, nullptr, &t), "Index texture failed");
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &other), "Texture failed");
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &upload), "Staging texture failed");
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &read), "Staging texture failed");
+    static uint32_t sent[kMips][kSize * kSize * 4], held[2][kMips][kSize * kSize * 4];
+    UINT bad = 0;
+    for (UINT frame = 0; frame < kFrames; ++frame) {
+        for (UINT mip = 0; mip < kMips; ++mip) {
+            const UINT size = kSize >> mip;
+            D3D11_MAPPED_SUBRESOURCE map;
+            CHECK_HR(ctx->Map(upload, mip, D3D11_MAP_WRITE, 0, &map), "Map failed");
+            const bool all = frame == 0;
+            for (UINT n = all ? size * size * 4 : random(3) ? 0 : 1 + random(5); n > 0; --n) {
+                const UINT i = all ? n - 1 : random(size * size * 4);
+                const uint32_t value = random(2) ? random(0x7f000000) : sent[mip][i];
+                sent[mip][i] = value;
+                reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(map.pData) + i / (size * 4) * map.RowPitch)[i % (size * 4)] = value;
+            }
+            ctx->Unmap(upload, mip);
+        }
+        const UINT to = random(20) == 0;
+        ctx->CopyResource(index[to], upload);
+        std::memcpy(held[to], sent, sizeof(sent));
+        const UINT mip = random(kMips), size = kSize >> mip, kind = random(12);
+        if (kind == 0) {  // written in another way
+            static uint32_t data[kSize * kSize * 4];
+            for (UINT i = 0; i < size * size * 4; ++i) data[i] = random(0x7f000000);
+            ctx->UpdateSubresource(index[to], mip, nullptr, data, size * 16, 0);
+            std::memcpy(held[to][mip], data, size * size * 16);
+        } else if (kind == 1) {
+            ctx->CopySubresourceRegion(index[to], mip, 0, 0, 0, index[1 - to], mip, nullptr);
+            std::memcpy(held[to][mip], held[1 - to][mip], size * size * 16);
+        } else if (kind == 2) {
+            ctx->CopyResource(index[to], index[1 - to]);
+            std::memcpy(held[to], held[1 - to], sizeof(held[0]));
+        }
+        if (random(4)) continue;
+        const UINT which = random(2);
+        if (which && !held[1][0][0]) continue;  // never copied yet
+        ctx->CopyResource(read, index[which]);
+        for (UINT m = 0; m < kMips; ++m) {
+            D3D11_MAPPED_SUBRESOURCE map;
+            CHECK_HR(ctx->Map(read, m, D3D11_MAP_READ, 0, &map), "Map failed");
+            for (UINT y = 0; y < kSize >> m; ++y) {
+                bad += std::memcmp(static_cast<uint8_t*>(map.pData) + y * map.RowPitch, held[which][m] + y * (kSize >> m) * 4, (kSize >> m) * 16) != 0;
+            }
+            ctx->Unmap(read, m);
+        }
+    }
+    std::printf("Repeated uploads: %u frames, %u wrong rows\n", kFrames, bad);
+    CHECK(bad == 0, "An upload that changed was left out");
+
+    // The interface's copy of the screen.
+    uint8_t* code[2] = {};
+    size_t size[2] = {};
+    const wchar_t* names[2] = {L"copy_vs", L"copy_ps"};
+    for (int i = 0; i < 2; ++i) {
+        wchar_t path[MAX_PATH];
+        std::swprintf(path, MAX_PATH, L"%ls\\%ls.dxbc", folder, names[i]);
+        CHECK(ReadFileBytes(path, &code[i], &size[i]), "Failed to read an interface shader");
+    }
+    ID3D11VertexShader* vs = nullptr;
+    ID3D11PixelShader* ps = nullptr;
+    CHECK_HR(device->CreateVertexShader(code[0], size[0], nullptr, &vs), "VS rejected");
+    CHECK_HR(device->CreatePixelShader(code[1], size[1], nullptr, &ps), "PS rejected");
+    desc = {kW, kH, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 0};
+    ID3D11Texture2D *screen = nullptr, *copy = nullptr, *panel = nullptr, *result = nullptr;
+    ID3D11RenderTargetView* rtv[3] = {};
+    ID3D11ShaderResourceView* srv[2] = {};
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &screen), "Texture failed");
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &copy), "Texture failed");
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &panel), "Texture failed");
+    CHECK_HR(device->CreateRenderTargetView(screen, nullptr, &rtv[0]), "RTV failed");
+    CHECK_HR(device->CreateRenderTargetView(copy, nullptr, &rtv[1]), "RTV failed");
+    CHECK_HR(device->CreateRenderTargetView(panel, nullptr, &rtv[2]), "RTV failed");
+    CHECK_HR(device->CreateShaderResourceView(screen, nullptr, &srv[0]), "SRV failed");
+    CHECK_HR(device->CreateShaderResourceView(copy, nullptr, &srv[1]), "SRV failed");
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &result), "Staging texture failed");
+    const D3D11_QUERY_DESC count{D3D11_QUERY_OCCLUSION, 0};
+    ID3D11Query* drawn = nullptr;
+    CHECK_HR(device->CreateQuery(&count, &drawn), "Query failed");
+    UINT left = 0, wrong = 0, reads = 0;
+    for (UINT frame = 0; frame < 4 * kFrames; ++frame) {
+        const uint32_t grey = random(256);
+        const float colour[4] = {grey / 255.0f, 1 - grey / 255.0f, 0.2f, 0.5f};
+        const D3D11_VIEWPORT vp{0, 0, kW, kH, 0, 1};
+        ID3D11ShaderResourceView* none = nullptr;
+        ctx->ClearRenderTargetView(rtv[0], colour);
+        ctx->RSSetViewports(1, &vp);
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx->VSSetShader(vs, nullptr, 0);
+        ctx->PSSetShader(ps, nullptr, 0);
+        ctx->OMSetRenderTargets(1, &rtv[1], nullptr);
+        ctx->PSSetShaderResources(0, 1, &srv[0]);
+        ctx->Begin(drawn);
+        ctx->Draw(3, 0);
+        ctx->End(drawn);
+        const UINT how = random(3000);
+        if (how < 2) {
+            ++reads;
+            ctx->PSSetShaderResources(0, 1, &none);
+            if (how == 0) {
+                ctx->OMSetRenderTargets(1, &rtv[2], nullptr);
+                ctx->PSSetShaderResources(0, 1, &srv[1]);
+                ctx->Draw(3, 0);
+                ctx->CopyResource(result, panel);
+            } else {
+                ctx->OMSetRenderTargets(1, &rtv[0], nullptr);  // the screen is the target again, as in the game
+                ctx->CopyResource(result, copy);
+            }
+            D3D11_MAPPED_SUBRESOURCE map;
+            CHECK_HR(ctx->Map(result, 0, D3D11_MAP_READ, 0, &map), "Map failed");
+            const uint32_t expected = 0xff000000u | 51u << 16 | (255 - grey) << 8 | grey;
+            for (UINT y = 0; y < kH; ++y) {
+                for (UINT x = 0; x < kW; ++x) {
+                    wrong += reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(map.pData) + y * map.RowPitch)[x] != expected;
+                }
+            }
+            ctx->Unmap(result, 0);
+        }
+        ctx->ClearState();
+        UINT64 samples = 0;
+        while (ctx->GetData(drawn, &samples, sizeof(samples), 0) == S_FALSE) Sleep(0);
+        left += samples == 0;
+    }
+    std::printf("Interface copy: %u frames, left out in %u, read in %u, %u wrong pixels\n", 4 * kFrames, left, reads, wrong);
+    CHECK(wrong == 0, "The interface read an old copy of the screen");
+    CHECK(left > kFrames && reads > 2, "The interface copy test must leave copies out and read some");
+    SafeRelease(ctx);
+    SafeRelease(device);
+    return 0;
+}
+
 // Foliage cull: the game's leaf pre-pass VS (wg_spt_leaves #4) and depth pyramid PS (hierarchical_z #8),
 // real bytecode from the client, through the proxy. A leaf draw before any pyramid draws stock; after a
 // pyramid draw it gets the culling GS, and the game's GS state comes back unchanged. The second pyramid draw has no
@@ -2755,7 +2916,7 @@ int main(int argc, char** argv) {
     int checkOwnTankSss = -1;
     int checkFoliageCull = -1;
     int checkEmptyPasses = -1;
-    bool checkWaterSkip = false;
+    bool checkWaterSkip = false, checkCopies = false;
     bool checkFastSurfaces = false, checkTankProbe = false;
     wchar_t emptyPassPathBuf[MAX_PATH]{};
     wchar_t foliagePathBuf[MAX_PATH]{};
@@ -2814,6 +2975,10 @@ int main(int argc, char** argv) {
             int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, emptyPassPathBuf, MAX_PATH);
             CHECK(n > 0, "Invalid --check-tank-probe folder");
             checkTankProbe = true;
+        } else if (std::strcmp(argv[i], "--check-copies") == 0 && i + 1 < argc) {
+            const int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, emptyPassPathBuf, MAX_PATH);
+            CHECK(n > 0, "Invalid --check-copies folder");
+            checkCopies = true;
         } else if (std::strcmp(argv[i], "--check-water-skip") == 0 && i + 1 < argc) {
             const int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, emptyPassPathBuf, MAX_PATH);
             CHECK(n > 0, "Invalid --check-water-skip folder");
@@ -2922,6 +3087,7 @@ int main(int argc, char** argv) {
     }
 
     if (checkFastSurfaces) return CheckFastSurfaces(pCreateDevice, emptyPassPathBuf);
+    if (checkCopies) return CheckCopies(pCreateDevice, emptyPassPathBuf);
     if (checkWaterSkip) return CheckWaterSkip(pCreateDevice, emptyPassPathBuf);
     if (checkTankProbe) return CheckTankProbe(pCreateDevice, emptyPassPathBuf);
     if (checkEmptyPasses >= 0) {

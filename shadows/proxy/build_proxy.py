@@ -493,6 +493,7 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         PROXY_DIR / "ssr_v34.cpp",
         PROXY_DIR / "water_surface.cpp",
         PROXY_DIR / "water_skip.cpp",
+        PROXY_DIR / "unread_copy.cpp",
         PROXY_DIR / "foliage_cull.cpp",
         PROXY_DIR / "pass_checks.cpp",
         PROXY_DIR / "empty_pass.cpp",
@@ -996,6 +997,28 @@ def run_water_skip_test(out_dll: Path, out_test: Path, client: Path) -> None:
     print("[PASS] hidden water: its preparation is left out only while no water is on screen")
 
 
+def run_copies_test(out_dll: Path, out_test: Path, client: Path) -> None:
+    """Copies that repeat or that nothing reads may be left out, but every reader must get the right bytes."""
+    from shadows.effect import extract_stages  # noqa: PLC0415
+
+    print("--- Running left out copies test ---")
+    path = PROXY_DIR / "test_empty_pass.hlsl"
+    with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg:
+        with ZipFile(BytesIO(pkg.read("shaders/gameface/set_alpha.10.dx11.fxo"))) as fxo:
+            copy_ps = extract_stages(fxo.read("effect"))[1]
+    with TemporaryDirectory(prefix="eu_shadow_proxy_copies_") as tmp_dir:
+        tmp = Path(tmp_dir)
+        shutil.copy2(out_dll, tmp / "d3d11.dll")
+        shutil.copy2(out_test, tmp / "test_proxy.exe")
+        (tmp / "copy_vs.dxbc").write_bytes(compile_hlsl(path.read_bytes(), "vs_main", "vs_5_0", path))
+        (tmp / "copy_ps.dxbc").write_bytes(copy_ps)
+        (tmp / "eu_shadow_proxy.ini").write_text(
+            "[ShadowProxy]\nEnabled=1\nLosslessGpuOpt=1\nSniperShadowFocus=0\nLogLevel=2\n", encoding="ascii")
+        run_cmd([str(tmp / "test_proxy.exe"), "--check-copies", str(tmp)],
+                env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+    print("[PASS] left out copies: every reader gets the right bytes")
+
+
 def run_foliage_cull_test(out_dll: Path, out_test: Path, client: Path) -> None:
     from shadows.effect import extract_stages  # noqa: PLC0415
 
@@ -1070,7 +1093,7 @@ def run_hardware_tests(out_dll: Path, out_test: Path, client: Path, wanted: str)
         vendor, name = card.stdout.strip().split(" ", 1)
         print(f"--- Picture tests on {name} ---")
         errors = []
-        for test in (run_empty_pass_test, run_fast_surfaces_test, run_tank_probe_test, run_water_skip_test, lambda *a: run_vendor_picture_tests(*a, int(vendor))):
+        for test in (run_empty_pass_test, run_fast_surfaces_test, run_tank_probe_test, run_water_skip_test, run_copies_test, lambda *a: run_vendor_picture_tests(*a, int(vendor))):
             try:
                 test(out_dll, out_test, client)
             except RuntimeError as err:
@@ -1095,6 +1118,7 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
     run_fast_surfaces_test(out_dll, out_test, client)
     run_tank_probe_test(out_dll, out_test, client)
     run_water_skip_test(out_dll, out_test, client)
+    run_copies_test(out_dll, out_test, client)
     run_foliage_cull_test(out_dll, out_test, client)
     run_scenery_detail_test(out_test, client)
     stage7_dxbc = extract_patched_stage7_dxbc(client)

@@ -1,5 +1,5 @@
 // Hidden-water test (water_skip.cpp), NVIDIA only: draws a box around every piece of water that the game marks in the
-// stencil (water/make_stencil), 4 m larger than the flat piece on each side to hold waves. A predicate counts the
+// stencil (water/make_stencil), larger than the flat piece on each side to hold waves. A predicate counts the
 // pixels that pass the depth test. None: no water can be on screen.
 
 cbuffer PerView : register(b0)
@@ -7,9 +7,10 @@ cbuffer PerView : register(b0)
     float4 g_viewProj[4] : packoffset(c12);
 };
 
-static const float kMargin = 4.0;  // metres; the game's own stencil pass raises the water by 2
-// Along a corner's direction from the centre: enough to move the sides out by kMargin, also in a narrow triangle.
-static const float kOutward = 4.0 * kMargin;
+static const float kMargin = 5.0;  // metres, for waves; the game's own stencil pass raises the water by 2
+// Sideways also a few pixels per metre of distance, for the edges of far water. Not upwards: water under the ground would
+// count as seen.
+static const float kFarMargin = 0.004;
 
 struct Corner
 {
@@ -48,11 +49,14 @@ void gs_main(triangle Corner t[3], inout TriangleStream<Clip> stream)
 {
     Clip o;
     uint i;
+    const float3 eye = camera();
+    const float far = max(distance(eye, t[0].world), max(distance(eye, t[1].world), distance(eye, t[2].world)));
+    // Along a corner's direction from the centre: enough to move the sides out by the margin, also in a narrow triangle.
+    const float side = 4.0 * (kMargin + kFarMargin * far);
     // The box as drawn below, and a metre for the near plane.
-    const float3 reach = float3(kOutward, kMargin, kOutward) + 1.0;
+    const float3 reach = float3(side, kMargin, side) + 1.0;
     const float3 low = min(t[0].world, min(t[1].world, t[2].world)) - reach;
     const float3 high = max(t[0].world, max(t[1].world, t[2].world)) + reach;
-    const float3 eye = camera();
     [branch] if (!(any(eye < low) || any(eye > high)))
     {
         // The camera is inside the box: its sides can all be hidden, so cover the screen in front of everything.
@@ -68,7 +72,7 @@ void gs_main(triangle Corner t[3], inout TriangleStream<Clip> stream)
     [unroll] for (i = 0; i < 3; ++i)
     {
         const float2 outward = t[i].world.xz - centre;
-        const float2 at = t[i].world.xz + outward / max(length(outward), 0.001) * kOutward;
+        const float2 at = t[i].world.xz + outward / max(length(outward), 0.001) * side;
         top[i] = project(float3(at.x, t[i].world.y + kMargin, at.y));
         bottom[i] = project(float3(at.x, t[i].world.y - kMargin, at.y));
     }

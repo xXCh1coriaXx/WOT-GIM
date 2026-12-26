@@ -186,6 +186,8 @@ ProxyDevice::~ProxyDevice() {
     m_emptyPasses.Release();
     m_gradingCopy.Release();
     m_waterSkip.Release();
+    m_unreadCopy.Release();
+    m_repeatedUploads.Clear();
     m_fastTaa.Release();
     for (LONG i = 0; i < m_taaPsCount; ++i) {
         m_taaPs[i]->Release();
