@@ -13,10 +13,12 @@ the EXE is the stock one, and no proxy or mod package is installed.
   low1_fps, low01_fps   average FPS over the slowest 1% and 0.1% of frames; higher is better
   cpu_ms   time from the end of one Present to the start of the next
   core_ms  processor time of the whole process per frame, over all threads
-  gpu_ms   graphics card load times frame time. The load comes from the NVIDIA driver and covers the whole card. Other
-           cards use the Windows "GPU Engine" counter, which was seen to freeze during runs on an NVIDIA laptop
-Take cpu_ms from a small window (--pref windowMode=0), where the graphics card is not the limit, and gpu_ms from full
-resolution. --mouse frees the replay camera and swings it hard, the same way in every run; compare it only with other --mouse
+  gpu_ms   graphics card load times frame time. The load comes from the NVIDIA driver, or MSI Afterburner on other cards,
+           and covers the whole card. Without either it uses the Windows "GPU Engine" counter, which was seen to freeze
+           during runs on an NVIDIA laptop
+Take cpu_ms from a small window, where the graphics card is not the limit, and gpu_ms from full resolution. A window saved
+as maximized ignores its size, so pass --pref windowMode=0 --pref isWindowMaximized=false with the size.
+--mouse frees the replay camera and swings it hard, the same way in every run; compare it only with other --mouse
 runs. Clocks are not locked, so gpu_mhz is reported: compare gpu_ms only between runs with similar clocks.
 """
 import argparse
@@ -54,6 +56,7 @@ kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 kernel32.OpenProcess.restype = wintypes.HANDLE
 kernel32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(ctypes.c_uint64)] * 4
 kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+kernel32.SetThreadExecutionState.argtypes = [wintypes.DWORD]
 
 
 class RawCounter(ctypes.Structure):
@@ -177,14 +180,40 @@ class FastMouse(threading.Thread):
             time.sleep(max(0, begin + step / 1000 - time.perf_counter()))
 
 
+def afterburner_state():
+    """The same values from MSI Afterburner's shared memory, for cards without nvidia-smi. None if it is not running."""
+    kernel32.OpenFileMappingW.restype = wintypes.HANDLE
+    kernel32.MapViewOfFile.restype = ctypes.c_void_p
+    kernel32.MapViewOfFile.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, ctypes.c_size_t]
+    kernel32.UnmapViewOfFile.argtypes = [ctypes.c_void_p]
+    mapping = kernel32.OpenFileMappingW(4, False, "MAHMSharedMemory")
+    if not mapping:
+        return None
+    view = kernel32.MapViewOfFile(mapping, 4, 0, 0, 0)
+    try:
+        if not view or ctypes.c_uint32.from_address(view).value != 0x4D41484D:
+            return None
+        header, count, size = (ctypes.c_uint32.from_address(view + at).value for at in (8, 12, 16))
+        values = {}
+        for entry in range(view + header, view + header + count * size, size):
+            values.setdefault(ctypes.string_at(entry), ctypes.c_float.from_address(entry + 1300).value)
+        return [values[name] for name in (b"Core clock", b"GPU temperature", b"GPU usage")]
+    except KeyError:
+        return None
+    finally:
+        if view:
+            kernel32.UnmapViewOfFile(view)
+        kernel32.CloseHandle(mapping)
+
+
 def gpu_state():
-    """Clock in MHz, temperature and load in %, or None without an NVIDIA card."""
+    """Clock in MHz, temperature and load in %, or None if nothing reports them."""
     try:
         out = subprocess.run(["nvidia-smi", "--query-gpu=clocks.gr,temperature.gpu,utilization.gpu", "--format=csv,noheader,nounits"],
                              capture_output=True, text=True, timeout=5).stdout
         return [float(v) for v in out.strip().splitlines()[0].split(",")]
     except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
-        return None
+        return afterburner_state()
 
 
 def game_running():
@@ -310,7 +339,15 @@ def battle_start(log, launched):
     return next((time for time in times if time >= launched), None)
 
 
+def keep_screen_on():
+    """With the screen off, stock runs slower on some PCs, which makes the saving look bigger than it is in play."""
+    kernel32.SetThreadExecutionState(0x80000003)  # until this process ends: keep the PC and the screen on
+    for step in (1, -1):  # only input wakes a screen that is already off
+        ctypes.windll.user32.mouse_event(1, step, 0, 0, 0)
+
+
 def play(args, run_dir):
+    keep_screen_on()
     log = args.game / "game.log"
     for name in RUN_FILES:
         (args.game / "win64" / name).unlink(missing_ok=True)
