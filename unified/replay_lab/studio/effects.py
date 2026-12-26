@@ -11,6 +11,43 @@ from . import motion
 
 COLOUR = ('Brightness', 'Contrast', 'Saturation')
 
+class SniperEffects(object):
+    """Gives the free camera the normal effects quality. Its shots had next to no muzzle flash or smoke with
+    'Effects quality in sniper mode' set low, so the engine seems to use that one for it."""
+
+    SNIPER, NORMAL = 'SNIPER_MODE_EFFECTS_QUALITY', 'EFFECTS_QUALITY'
+
+    def __init__(self, load, save):
+        self._load, self._save = load, save  # the player's own value is kept on disk while it is replaced
+        self.on = False
+
+    def set(self, on):
+        if on == self.on:
+            return
+        if not on:
+            self.restore()
+            return
+        self.on = True
+        mine, normal = BigWorld.getGraphicsSetting(self.SNIPER), BigWorld.getGraphicsSetting(self.NORMAL)
+        if normal < mine:  # 0 is the best
+            self._save({'was': mine, 'now': normal})
+            self._apply(normal)
+
+    def restore(self):
+        """Puts the player's value back, also one a crashed game left behind. A change made since then stays."""
+        self.on = False
+        kept = self._load()
+        if not kept:
+            return
+        if BigWorld.getGraphicsSetting(self.SNIPER) == kept.get('now'):
+            self._apply(kept['was'])
+        self._save({})
+
+    def _apply(self, option):
+        BigWorld.setGraphicsSetting(self.SNIPER, option)
+        BigWorld.commitPendingGraphicsSettings()
+
+
 class Effects(object):
     def __init__(self):
         self._helper = None

@@ -6,6 +6,7 @@ import math
 import BigWorld
 import GUI
 import Math
+import SoundGroups
 
 from . import cinema
 from . import motion
@@ -141,7 +142,8 @@ class Tabs(object):
         return {
             'Camera': [('Reset camera', self.reset_camera, None, 'Speeds, shake, zoom and tilt go back to normal')],
             'Tank': [('Reset tank camera', self.reset_tank, None, 'The tank camera goes back to how it started')],
-            'Audio': [('Reset audio', self.reset_audio, None, 'All volumes back to 100%, distances back to start')],
+            'Audio': [('Reset audio', self.reset_audio, None, 'All volumes back to 100%, distances back to start')]
+            if options.TANK_AUDIO else [],
             'Time': [('Reset time', self.reset_time, None, 'Back to normal speed')],
             'Film': [('Reset film', self.reset_film, None, 'Turns sharpening and film look off')],
             'Look': [('Reset look', self.reset_look, None, 'Turns all the effects off')]}.get(tab, [])
@@ -394,7 +396,24 @@ class Tabs(object):
         return self.switch(window, x, y, width, 'Other tanks too', self.flip_others, lambda: settings['others'],
                            'Off: only the tank that recorded the replay')
 
+    def volume_tab(self, window, x, y, width):
+        """The volumes of the game's own sound settings. A change is saved there, as from the game's menu."""
+        sounds = SoundGroups.g_instance
+        y = self.section(window, x, y, width, "The game's volume")
+        for category, name in options.VOLUMES:
+            if category == 'master':
+                read, write = sounds.getMasterVolume, sounds.setMasterVolume
+            else:
+                read = lambda category=category: sounds.getVolume(category)
+                write = lambda value, category=category: sounds.setVolume(category, value, True)
+            y = self.slider(window, x, y, width, name, write, read, lambda value: '%d%%' % round(value * 100),
+                            default=self.volume_start.setdefault(category, read()), hint='Right-click: as it was')
+        return y
+
     def audio_tab(self, window, x, y, width):
+        if not options.TANK_AUDIO:
+            return self.volume_tab(window, x, y, width)
+
         def flip():
             settings['interior_audio'] = not settings['interior_audio']
             self.update_tank_audio()

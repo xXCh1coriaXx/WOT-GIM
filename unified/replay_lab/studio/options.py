@@ -14,6 +14,10 @@ LIMITS = {'motion': (0.0, 1.0), 'turret': (0.0, 2.0), 'tracks': (0.0, 2.0), 'eng
 settings = dict(DEFAULTS)
 
 PATHS = False  # camera paths (the Path tab, F5, F6 and F7) are built but put away for now
+TANK_AUDIO = False  # the studio's own tank sounds are built but put away for now
+# The game's own sound categories a replay has, and their names on the Audio tab.
+VOLUMES = (('master', 'Everything'), ('vehicles', 'Vehicles'), ('effects', 'Effects'), ('ambient', 'Ambience'),
+           ('voice', 'Voice'), ('music', 'Music'), ('gui', 'Interface'))
 
 FOCUS = (2.0, 200.0)
 LOOKS = ('1', '2', '3', '4')  # places for a saved look

@@ -37,6 +37,15 @@ def with_paths(test):
     return run
 
 
+def with_tank_audio(test):
+    """The studio's own tank sounds are put away for now. Their tests switch them on, like the paths."""
+    @functools.wraps(test)
+    def run(self):
+        with mock.patch.object(sys.modules["gui.mods.wotgim_studio.options"], "TANK_AUDIO", True):
+            test(self)
+    return run
+
+
 def _strict_gui(cursor):
     kinds = {name: enum.Enum(name, values) for name, values in {
         "eHAnchor": "LEFT CENTER RIGHT", "eVAnchor": "TOP CENTER BOTTOM", "eMaterialFX": "ADD BLEND",
@@ -112,6 +121,9 @@ class StudioTests(unittest.TestCase):
             name: record(name) for name in ("setDOFenabled", "setDOFparams", "setMotionBlurAmount", "setMotionBlurEnabled")})
         settings = SimpleNamespace(getVignetteSettings=lambda: (1.0, 2.0, 3.0, 0.25), setVignetteSettings=record("vignette"))
         bw.WGRenderSettings = lambda: settings
+        self.graphics, self.graphics_commits = {"EFFECTS_QUALITY": 0, "SNIPER_MODE_EFFECTS_QUALITY": 3}, []
+        bw.getGraphicsSetting, bw.setGraphicsSetting = self.graphics.__getitem__, self.graphics.__setitem__
+        bw.commitPendingGraphicsSettings = lambda: self.graphics_commits.append(dict(self.graphics))
         for name in ("Brightness", "Contrast", "Saturation"):
             setattr(bw, "getColor" + name, lambda: 0.8)
             setattr(bw, "setColor" + name, record(name))
@@ -190,7 +202,11 @@ class StudioTests(unittest.TestCase):
             self.turret_sounds.append(sound)
             return sound
         sounds = types.ModuleType("SoundGroups")
-        sounds.g_instance = SimpleNamespace(WWgetSoundObject=sound_object)
+        game = self.game_volume = dict.fromkeys(("master", "vehicles", "effects", "ambient", "voice", "music", "gui"), 0.8)
+        sounds.g_instance = SimpleNamespace(
+            WWgetSoundObject=sound_object, getVolume=game.__getitem__, getMasterVolume=lambda: game["master"],
+            setMasterVolume=lambda value: game.__setitem__("master", value),
+            setVolume=lambda name, value, save: game.__setitem__(name, value) if save else None)
         modules = {"Vehicle": vehicles, "SoundGroups": sounds, "GUI": self.gui, "AvatarInputHandler.cameras": cameras, "ProjectileMover": projectiles, "gui.mods": mods, "gui.mods.wotgim_studio": self.studio}
         for name in ("gui.mods.wotgim_studio.panel", "gui.mods.wotgim_studio.effects", "gui.mods.wotgim_studio.motion",
                      "gui.mods.wotgim_studio.film", "gui.mods.wotgim_studio.path", "gui.mods.wotgim_studio.tank",
@@ -1351,6 +1367,67 @@ class StudioTests(unittest.TestCase):
             camera._position = vector(place.x + step, place.y, place.z)
             self.tick(0.11)
 
+    def test_the_audio_tab_has_the_games_own_volumes(self):
+        audition = self.engine(7)
+        self.open("Audio")
+        self.camera_at(0.0, 2.5, 50.0)  # inside the tank
+        self.frames(1.0)
+        audition.onCameraChanged.assert_not_called()
+        self.assertEqual(self.turret_sounds, [])
+        labels = [part.text for part in self.window.parts if hasattr(part, "text")]
+        self.assertNotIn("Reset audio", labels)
+        self.assertNotIn("Sounds from inside the tank", labels)
+        for name, key in (("Everything", "master"), ("Vehicles", "vehicles"), ("Effects", "effects"), ("Ambience", "ambient"),
+                          ("Voice", "voice"), ("Music", "music"), ("Interface", "gui")):
+            self.click(name, 0.0)
+            self.assertEqual(self.game_volume[key], 0.0, name)
+            slider = self.control(name)
+            self.point(self.window.x + slider.bar + 5, self.window.y + slider.y + slider.height / 2)
+            self.down.add(self.env["keys"].KEY_RIGHTMOUSE)
+            self.tick()
+            self.down.clear()
+            self.down.add(CTRL)
+            self.tick()
+            self.assertEqual(self.game_volume[key], 0.8, name)  # back to what the replay found
+        self.assertEqual(self.problems(), "")
+
+    def test_the_free_camera_plays_effects_at_the_normal_quality(self):
+        sniper = "SNIPER_MODE_EFFECTS_QUALITY"
+        self.open("Camera")
+        self.frames(0.5)
+        self.assertEqual((self.graphics[sniper], len(self.graphics_commits)), (0, 1))
+        events = self.env["replay_events"]
+        events.onTimeWarpStart.fire()
+        events.onTimeWarpFinish.fire()
+        self.frames(0.5)
+        self.assertEqual((self.graphics[sniper], len(self.graphics_commits)), (0, 1))  # a rewind changes nothing
+        self.env["aih"].ctrlModeName = "arcade"
+        self.frames(0.5)
+        self.assertEqual((self.graphics[sniper], len(self.graphics_commits)), (3, 2))
+        self.env["aih"].ctrlModeName = "video"
+        self.frames(0.5)
+        self.assertEqual(self.graphics[sniper], 0)
+        self.studio.sleep(ending=True)
+        self.assertEqual(self.graphics[sniper], 3)
+        self.assertEqual(self.problems(), "")
+
+    def test_sniper_effects_as_good_as_the_normal_ones_are_left_alone(self):
+        self.graphics["SNIPER_MODE_EFFECTS_QUALITY"] = 0
+        self.open("Camera")
+        self.frames(0.5)
+        self.studio.sleep(ending=True)
+        self.assertEqual(self.graphics_commits, [])
+
+    def test_a_crashed_game_leaves_no_effects_quality_behind(self):
+        sniper, kept = "SNIPER_MODE_EFFECTS_QUALITY", self.log.parent / "sniper_effects.json"
+        for found, after in ((0, 3), (1, 1)):  # still replaced, and changed by the player since
+            kept.write_text(json.dumps({"was": 3, "now": 0}))
+            self.graphics[sniper] = found
+            self.studio.init(self.mod)
+            self.assertEqual(self.graphics[sniper], after)
+            self.assertEqual(json.loads(kept.read_text()), {})
+
+    @with_tank_audio
     def test_tank_audio_and_ground_rumble_never_share_a_frame(self):
         """Both loop over every tank; on one frame together they made a microstutter every 0.1 s."""
         self.open("Tank")
@@ -1368,6 +1445,7 @@ class StudioTests(unittest.TestCase):
             self.assertTrue(14 <= sum(1 for _, n in ran if n == name) <= 21, ran)
         self.assertEqual(self.problems(), "")
 
+    @with_tank_audio
     def test_interior_tank_audio_follows_distance_and_releases_on_rewind(self):
         self.open("Tank")
         audition = self.engine(7)
@@ -1401,6 +1479,7 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(self.volumes(audition), [1.0, 1.0])
         self.assertEqual(self.problems(), "")
 
+    @with_tank_audio
     def test_cupola_engine_grows_louder_when_driving_even_at_max_idle(self):
         audition = self.engine(7)
         other = self.engine(8)
@@ -1422,6 +1501,7 @@ class StudioTests(unittest.TestCase):
         self.listen()
         self.assertEqual(self.volumes(audition)[1], 1.0)
 
+    @with_tank_audio
     def test_a_standing_tank_keeps_an_audible_engine(self):
         audition = self.engine(7)
         self.open("Audio")
@@ -1455,6 +1535,7 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(self.volumes(audition)[1], 16.0)  # the game takes no more
         self.assertEqual(self.problems(), "")
 
+    @with_tank_audio
     def test_turret_is_loud_and_follows_its_turning_speed(self):
         self.engine(7)
         self.open("Tank")
@@ -1485,6 +1566,7 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(len(self.turret_sounds), 2)
         self.assertEqual(self.problems(), "")
 
+    @with_tank_audio
     def test_audio_tab_sets_the_sounds_while_they_play(self):
         audition = self.engine(7)
         self.open("Audio")
@@ -1529,6 +1611,7 @@ class StudioTests(unittest.TestCase):
         self.assertIn("destroyed", status())
         self.assertEqual(self.problems(), "")
 
+    @with_tank_audio
     def test_only_the_own_tank_is_heard_from_the_inside(self):
         mine, other = self.engine(7), self.engine(8)
         self.open("Audio")
@@ -1541,6 +1624,7 @@ class StudioTests(unittest.TestCase):
         self.assertEqual([sound.name for sound in self.turret_sounds], ["wotgim_near_turret_8_0"])
         self.assertEqual(self.problems(), "")
 
+    @with_tank_audio
     def test_turret_sound_failure_keeps_the_interior_sound(self):
         audition = self.engine(7)
         self.open("Tank")
@@ -1552,6 +1636,7 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(self.volumes(audition), [8.0, 6.0])
         self.assertEqual(self.problems().count("TypeError"), 1)
 
+    @with_tank_audio
     def test_interior_audio_follows_the_nearest_tank_without_choosing_one(self):
         self.studio.settings["others"] = True
         mine, other = self.engine(7), self.engine(8)
@@ -1578,6 +1663,7 @@ class StudioTests(unittest.TestCase):
         mine.onCameraChanged.assert_called_with("sniper", 7)
         self.assertEqual(self.problems(), "")
 
+    @with_tank_audio
     def test_nearby_tanks_are_lifted_by_distance_and_given_back(self):
         mine, near, far = self.engine(7), self.engine(8), self.engine(9)
         self.tanks[8].matrix = self.Matrix(None, (0.0, 0.0, 70.0))
@@ -1615,6 +1701,7 @@ class StudioTests(unittest.TestCase):
             self.assertEqual(self.volumes(audition), [1.0, 1.0])
         self.assertEqual(self.problems(), "")
 
+    @with_tank_audio
     def test_nearby_tank_that_leaves_or_dies_is_dropped_quietly(self):
         self.engine(7)
         near = self.engine(8)
@@ -1636,6 +1723,7 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(self.studio._studio.tank_audio.nearby, {})
         self.assertEqual(self.problems(), "")
 
+    @with_tank_audio
     def test_nearby_lift_falls_off_smoothly_and_ends_at_the_range(self):
         rolloff = sys.modules["gui.mods.wotgim_studio.tank"].rolloff
         self.assertEqual(rolloff(0.0, 55.0), 1.0)
@@ -1645,6 +1733,7 @@ class StudioTests(unittest.TestCase):
         self.assertTrue(all(a - b < 0.04 for a, b in zip(shares, shares[1:])))  # no step, not even at the edge
         self.assertEqual((rolloff(55.0, 55.0), rolloff(80.0, 55.0)), (0.0, 0.0))
 
+    @with_tank_audio
     def test_only_the_nearest_tanks_are_lifted(self):
         auditions = [self.engine(number) for number in (7, 8, 9)]
         self.tanks[8].matrix = self.Matrix(None, (0.0, 0.0, 60.0))

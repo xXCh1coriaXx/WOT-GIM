@@ -51,9 +51,11 @@ The **Film** page lays a film look over the picture: **35mm Film**, **Fury**, **
 
 ## Audio
 
-Within 3 m of the tank, the free camera hears it from the inside. In Cupola mode the sound follows your tank, with an engine mix that grows louder as it drives. The **Audio** tab sets how loud the turning turret, the tracks, the engine and the idling engine are, and from how far you hear them.
+The **Audio** tab sets the game's own volumes while you watch: **Everything**, **Vehicles**, **Effects**, **Ambience**, **Voice**, **Music** and **Interface**. These are the game's sound settings, so a change stays after the replay. Right-click a slider to go back to the volume the replay started with.
 
-The other tanks around you keep their outside sounds, lifted by how near they are: the 8 nearest within **Nearby range** (55 m to start with), with half the lift at 12 m and none at the edge of the range. Within 25 m you also hear the 3 nearest turrets turn. **Nearby tanks** sets how loud they are, and works whether **Other tanks too** is on or not. Every sound goes back to the game's own volume when a tank leaves the range or is destroyed, when you rewind, leave the free camera or turn **Sounds from inside the tank** off. The replay itself mutes everything while it is paused, faster than 4× and while it jumps in time.
+## Effects
+
+While the free camera is on, the game's **Effects quality in sniper mode** follows your normal **Effects quality**, so a low sniper setting doesn't thin out muzzle flash and smoke in your shots. Your setting comes back when you leave the free camera or the replay ends.
 
 ## Keep your settings
 

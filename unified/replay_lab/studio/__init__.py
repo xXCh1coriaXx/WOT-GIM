@@ -21,7 +21,7 @@ from . import cinema
 from . import motion
 from . import options
 from . import panel as ui
-from .effects import COLOUR, Effects, Time, hit, hit_cross
+from .effects import COLOUR, Effects, SniperEffects, Time, hit, hit_cross
 from .film import Film
 from .options import BARS, BLUR, DEFAULTS, FOCUS, LIMITS, LOOKS, settings
 from .tabs import FLYING, Tabs
@@ -47,6 +47,15 @@ def init(host):
                 settings[name] = min(LIMITS[name][1], max(LIMITS[name][0], settings[name]))
         except (KeyError, TypeError, ValueError):
             settings[name] = standard
+    try:
+        _sniper_effects().restore()  # a game that crashed in the free camera left the value replaced
+    except Exception:
+        _log('effects quality not restored:\n' + traceback.format_exc())
+
+
+def _sniper_effects():
+    path = _file('sniper_effects.json')
+    return SniperEffects(lambda: _host._read_json(path, {}), lambda kept: _host._write_json(path, kept))
 
 
 def _ready():
@@ -255,9 +264,11 @@ class _Studio(Tabs):
         self.flora_times = []
         self.tank_motion = motion.TankMotion()
         self.tank_audio = TankAudio()
+        self.sniper_effects = _sniper_effects()
         self.audio_at = 0.0
         self.burst, self.slow_logged = '', 0
         self.tank_status = self.audio_status = None
+        self.volume_start = {}  # the game's volumes as this replay found them
         self.last = _clock()
         self.await_warp = False
         self.callback = self.camera_state = self.time_state = self.fly_default = None
@@ -403,7 +414,8 @@ class _Studio(Tabs):
     def end(self):
         clear_cache()
         for name, action in (('closing', self.rest), ('path save', lambda: self.film.flush(force=True)),
-                             ('speed', self.time.normal), ('HUD', self.restore_hud)):
+                             ('speed', self.time.normal), ('HUD', self.restore_hud),
+                             ('effects quality', self.sniper_effects.restore)):
             _safely(name, action)
         problems = self.effects.restore()
         if problems:
@@ -454,6 +466,8 @@ class _Studio(Tabs):
                 _safely('tank audio', self.release_tank_audio)
             if self.window is not None:
                 self.open_window()
+        if not self.resume_free:  # a rewind keeps what the camera before it had
+            _safely('effects quality', lambda: self.sniper_effects.set(self.free))
         if not self.hidden():
             refresh = self.mouse(now)
             if not self.awake:
@@ -492,7 +506,7 @@ class _Studio(Tabs):
                 self.camera_check = now + 0.1
                 self.remember_camera()
             # Two loops over every tank: kept on different frames so neither adds to the other's frame.
-            if now >= self.audio_check and (settings['interior_audio'] or self.tank_audio.active):
+            if now >= self.audio_check and (options.TANK_AUDIO and settings['interior_audio'] or self.tank_audio.active):
                 self.audio_check = now + 0.1
                 self.burst = 'tank audio'
                 _safely('tank audio', self.update_tank_audio)
@@ -523,7 +537,7 @@ class _Studio(Tabs):
     def update_tank_audio(self):
         now = _clock()
         seconds, self.audio_at = (now - self.audio_at) * self.time.pace(), now
-        camera = self.camera() if settings['interior_audio'] else None
+        camera = self.camera() if options.TANK_AUDIO and settings['interior_audio'] else None
         position = getattr(camera, '_position', None)
         if position is None:
             self.tank_audio.clear()

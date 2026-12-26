@@ -2,6 +2,8 @@
 
 ## 2.0.0-beta.3
 
+- **Camera Studio sound:** the studio's own tank sounds are put away for now. The **Audio** tab sets the game's own volumes.
+- **Camera Studio effects:** the free camera uses your normal effects quality instead of the sniper mode one, for muzzle flash and smoke. Your setting comes back when you leave the free camera.
 - **Package conflict fixed:** a tank's own 3D style could be packed twice, in the tank's package and in `wotgim_attachments.wotmod`. The game then showed "Package ... ignored due to conflict" and skipped the tank. Textures of an enabled tank now stay in that tank's package only.
 - **Keep original:** the Garage notice about new customization can be dismissed for good. Only items found later are announced.
 - **Garage music** fades out while the app isn't in front, while a replay starts and while the game runs, then continues where it stopped.
