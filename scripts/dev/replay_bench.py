@@ -197,7 +197,8 @@ def afterburner_state():
         values = {}
         for entry in range(view + header, view + header + count * size, size):
             values.setdefault(ctypes.string_at(entry), ctypes.c_float.from_address(entry + 1300).value)
-        return [values[name] for name in (b"Core clock", b"GPU temperature", b"GPU usage")]
+        state = [values[name] for name in (b"Core clock", b"GPU temperature", b"GPU usage")]
+        return state if max(state) < 1e5 else None  # a value it cannot read is FLT_MAX
     except KeyError:
         return None
     finally:
@@ -470,6 +471,8 @@ def compare(args):
             continue
         change = statistics.fmean(c) / statistics.fmean(b) - 1
         print(f"{key:<11}{' '.join(f'{v:.3f}' for v in b):>24}{' '.join(f'{v:.3f}' for v in c):>24}{change:>+9.1%}")
+    if len({r["gpu_mhz"] is None for r in base + cand}) > 1:
+        print("WARNING: gpu_ms comes from different sources, so it cannot be compared")
     if any(r["background_samples"] for r in base + cand):
         print("WARNING: the game was not in front for part of a run")
 

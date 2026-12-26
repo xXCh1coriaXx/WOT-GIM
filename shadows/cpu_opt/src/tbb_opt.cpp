@@ -98,6 +98,16 @@ static void __fastcall Hook_GlobalCtrlCreate(void* self) {
     g_origGlobalCtrlCreate(self);
 }
 
+// True if main, render and all workers leave a P core free, and E cores can run everything else.
+static constexpr bool HasFreePCore(const CpuTopology& topo, int threads, ULONG_PTR allowed) {
+    return topo.eCoreCount > 0 && threads + 1 < topo.pPhysicalCount && (allowed & topo.pCoreMask) == topo.pCoreMask;
+}
+static_assert(HasFreePCore({{}, 6, 6, 12, 0x3f, 0x3ffc0}, 4, 0x3ffff));   // 6 P + 12 E cores
+static_assert(!HasFreePCore({{}, 6, 6, 12, 0x3f, 0x3ffc0}, 5, 0x3ffff));  // every P core taken
+static_assert(!HasFreePCore({{}, 6, 6, 12, 0x3f, 0x3ffc0}, 4, 0x3));      // the game may use 2 of them only
+static_assert(!HasFreePCore({{}, 12, 6, 0, 0xfff, 0}, 4, 0xfff));         // 6 cores with SMT, no E cores
+static_assert(!HasFreePCore({}, 4, 0));                                   // nothing could be read
+
 static void PatchTbbSpinWindow(HMODULE hTbb) {
     if (!hTbb) return;
     auto* base = reinterpret_cast<uint8_t*>(hTbb);
@@ -116,13 +126,14 @@ static void PatchTbbSpinWindow(HMODULE hTbb) {
         OptLog(1, "Patched tbb.dll!0x18e3a spin window (1000 -> 2048 TSC cycles)");
     }
     // A thread without work, main included, starts calling SwitchToThread after 2 tries per other thread plus 2, and a worker
-    // leaves about 100 calls later. Let them look about 0.25 ms longer (500 tries), but only if main, render and all
-    // workers leave a P core free and E cores can run everything else. With every P core taken it costs 1-3% instead.
+    // leaves about 100 calls later. Let them look about 0.25 ms longer (500 tries), but only with a P core
+    // free. With every P core taken it costs 1-3% instead.
     // 0x18e6d: lea eax, [r14*2 + 2]
     static const uint8_t kFewTries[8] = {0x42, 0x8d, 0x04, 0x75, 0x02, 0x00, 0x00, 0x00};
     static const uint8_t kManyTries[8] = {0x42, 0x8d, 0x04, 0x75, 0xf4, 0x01, 0x00, 0x00};
-    const CpuTopology& topo = GetCpuTopology();
-    if (topo.eCoreCount > 0 && g_targetTbbThreads + 1 < topo.pPhysicalCount &&
+    DWORD_PTR allowed = 0, system = 0;
+    if (GetProcessAffinityMask(GetCurrentProcess(), &allowed, &system) &&
+        HasFreePCore(GetCpuTopology(), g_targetTbbThreads, allowed) &&
         PatchMemoryBytes(base + 0x18e6d, kFewTries, kManyTries, sizeof(kFewTries))) {
         OptLog(1, "Patched tbb.dll!0x18e6d tries before yielding (+2 -> +500)");
     }
