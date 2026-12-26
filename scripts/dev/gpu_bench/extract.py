@@ -209,7 +209,7 @@ class Export:
             not plain
             and (action.numIndices != 6 or action.indexOffset or action.baseVertex or ib.byteStride != 2)
             or label(state.GetPrimitiveTopology()) != "TriangleList"
-            or target.format.Name() != "B8G8R8A8_UNORM"
+            or target.format.Name() not in ("B8G8R8A8_UNORM", "R16G16B16A16_FLOAT", "R11G11B10_FLOAT")
             or vp.x
             or vp.y
             or (target.width, target.height) != (vp.width, vp.height)

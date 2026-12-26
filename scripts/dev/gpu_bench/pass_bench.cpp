@@ -85,6 +85,24 @@ DXGI_FORMAT fmt(std::string s) {
     if (s == "B8G8R8A8_UNORM") {
         return DXGI_FORMAT_B8G8R8A8_UNORM;
     }
+    if (s == "R16G16B16A16_FLOAT") {
+        return DXGI_FORMAT_R16G16B16A16_FLOAT;
+    }
+    if (s == "R11G11B10_FLOAT") {
+        return DXGI_FORMAT_R11G11B10_FLOAT;
+    }
+    if (s == "R10G10B10A2_UNORM") {
+        return DXGI_FORMAT_R10G10B10A2_UNORM;
+    }
+    if (s == "R8G8B8A8_UNORM") {
+        return DXGI_FORMAT_R8G8B8A8_UNORM;
+    }
+    if (s == "R8_UNORM") {
+        return DXGI_FORMAT_R8_UNORM;
+    }
+    if (s == "A8_UNORM") {
+        return DXGI_FORMAT_A8_UNORM;
+    }
     if (s == "R32G32B32_FLOAT") {
         return DXGI_FORMAT_R32G32B32_FLOAT;
     }
@@ -105,7 +123,10 @@ void pitch(std::string s, unsigned w, unsigned h, unsigned &row, size_t &size) {
         size = size_t(row) * std::max(1u, (h + 3) / 4);
         return;
     }
-    unsigned b = s.find("R32G32B32A32") == 0 ? 16 : s.find("R16_") == 0 ? 2 : 4;
+    unsigned b = s.find("R32G32B32A32") == 0 ? 16
+                 : s.find("R16G16B16A16") == 0 || s.find("R32G32_") == 0 ? 8
+                 : s.find("R16_") == 0 ? 2
+                 : s == "R8_UNORM" || s == "A8_UNORM" ? 1 : 4;
     row = w * b;
     size = size_t(row) * h;
 }
@@ -143,7 +164,7 @@ int main(int n, char **v) {
     ID3D11RasterizerState *rs;
     CHECK(d->CreateRasterizerState(&rd, &rs));
     std::ifstream m(base + ".txt");
-    std::string line, kind, stage;
+    std::string line, kind, stage, format;
     std::vector<D3D11_INPUT_ELEMENT_DESC> at;
     std::deque<std::string> names;
     UINT stride = 32, w = 0, h = 0, plain = 0;
@@ -304,9 +325,8 @@ int main(int n, char **v) {
                 return 4;
             }
         } else if (kind == "out") {
-            std::string format;
             s >> w >> h >> format;
-            if (!s || format != "B8G8R8A8_UNORM") {
+            if (!s) {
                 return 4;
             }
         }
@@ -330,8 +350,13 @@ int main(int n, char **v) {
     t.Height = h;
     t.MipLevels = t.ArraySize = 1;
     t.SampleDesc.Count = 1;
-    t.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    t.Format = fmt(format);
     t.BindFlags = D3D11_BIND_RENDER_TARGET;
+    const bool bgra = format == "B8G8R8A8_UNORM";  // other formats: only count pixels whose bytes differ
+    unsigned row;
+    size_t bytes;
+    pitch(format, w, h, row, bytes);
+    const unsigned bpp = row / w;
     ID3D11Texture2D *rt, *st;
     CHECK(d->CreateTexture2D(&t, 0, &rt));
     ID3D11RenderTargetView *rv;
@@ -402,9 +427,9 @@ int main(int n, char **v) {
         c->CopyResource(st, rt);
         D3D11_MAPPED_SUBRESOURCE q;
         CHECK(c->Map(st, 0, D3D11_MAP_READ, 0, &q));
-        std::vector<unsigned char> o(size_t(w) * h * 4);
+        std::vector<unsigned char> o(bytes);
         for (UINT y = 0; y < h; ++y) {
-            memcpy(&o[size_t(y) * w * 4], (char *)q.pData + size_t(y) * q.RowPitch, w * 4);
+            memcpy(&o[size_t(y) * row], (char *)q.pData + size_t(y) * q.RowPitch, row);
         }
         c->Unmap(st, 0);
         img.push_back(o);
@@ -443,11 +468,18 @@ int main(int n, char **v) {
             puts("Capture size mismatch");
             return 5;
         }
+        if (!bgra) {
+            size_t off = 0;
+            for (size_t i = 0; i < g.size(); i += bpp) {
+                off += memcmp(&g[i], &img[0][i], bpp) != 0;
+            }
+            printf("%s %s  baseline vs capture, pixels that differ: %zu of %zu\n", dir.c_str(), pass.c_str(), off, g.size() / bpp);
+        }
         size_t df[4]{};
-        for (size_t i = 0; i < g.size(); ++i) {
+        for (size_t i = 0; bgra && i < g.size(); ++i) {
             df[i % 4] += abs((int)(unsigned char)g[i] - img[0][i]) > 1;
         }
-        printf("%s %s  baseline vs capture, pixels off by >1 in BGRA: %zu %zu %zu %zu\n", dir.c_str(),
+        if (bgra) printf("%s %s  baseline vs capture, pixels off by >1 in BGRA: %zu %zu %zu %zu\n", dir.c_str(),
                pass.c_str(), df[0], df[1], df[2], df[3]);
     }
 
@@ -466,7 +498,11 @@ int main(int n, char **v) {
         }
         size_t df = 0;
         int mx = 0, over = 0;
-        for (size_t p = 0; p < img[i].size(); p += 4) {
+        for (size_t p = 0; p < img[i].size(); p += bpp) {
+            if (!bgra) {
+                df += memcmp(&img[i][p], &img[0][p], bpp) != 0;
+                continue;
+            }
             int q = 0;
             for (int k = 0; k < 4; ++k) {
                 q = std::max(q, abs((int)img[i][p + k] - img[0][p + k]));

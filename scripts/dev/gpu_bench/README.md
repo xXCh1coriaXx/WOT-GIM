@@ -44,7 +44,7 @@ These sums are aggregate replay event estimates. Missing values are null.
 
 The first shader is the baseline. Pass results report median GPU time per draw,
 p10/p90, percent change, differing pixel count, pixels differing by more than 8/255,
-and maximum per-channel error. The baseline-versus-captured-output line helps identify
+and maximum per-channel error. For HDR targets it only counts pixels whose bytes differ. The baseline-versus-captured-output line helps identify
 a replay mismatch. The replay starts with a cleared render target, so channels that
 the shader does not write can differ from a capture containing earlier passes.
 
