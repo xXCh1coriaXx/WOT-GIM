@@ -553,7 +553,7 @@ void Pass::DispatchFusedFilter(ID3D11DeviceContext* ctx, MipViews& views, bool i
     SafeRelease(savedDsv);
 
     // Interleave water tile coarse + packet after SSR filter mips when water was active.
-    if (isSsr && m_hadWaterLastFrame && m_tiledFine) {
+    if (isSsr && WaterStepsEarly() && m_tiledFine) {
         DispatchTileCoarse(ctx);
         DispatchPacket(ctx);
     }
@@ -580,7 +580,7 @@ void Pass::ObserveLitTarget(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rt
     }
 }
 
-bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stage) {
+bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stage, ID3D11Predicate* hiddenWater) {
     const bool surfaces = GetProxyConfig().ssrSurfaces;  // off: the game's trace, resolve and SSR filter run
     if (stage == Stage::HalfDepth) {
         if (!Wanted() || m_failed) return false;
@@ -648,7 +648,7 @@ bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stag
         if (GetProxyConfig().ssrWaterRec) PackCamera(ctx, cbs[0], cbs[2]);
         for (auto*& b : cbs) SafeRelease(b);
 
-        if (m_hadWaterLastFrame) {
+        if (WaterStepsEarly()) {
             DispatchTileFine(ctx);
         }
         if (m_historyLogged != (m_historyValid ? 1 : 0)) {
@@ -741,7 +741,9 @@ bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stag
                 res->Release();
                 if (!m_waterFilterDone) {
                     m_waterFilterDone = true;
+                    if (hiddenWater) ctx->SetPredication(hiddenWater, FALSE);
                     DispatchFusedFilter(ctx, m_waterViews, false);
+                    if (hiddenWater) ctx->SetPredication(nullptr, FALSE);
                 }
                 return true;  // SKIP native water filter draw
             }
@@ -785,10 +787,17 @@ bool Pass::BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stag
         m_hadWaterLastFrame = true;
 
         // Ensure tile/coarse/packet/receivers are up to date (first water frame runs tile/coarse/packet here).
+        m_waterCanHide = hiddenWater != nullptr;
+        if (hiddenWater) {
+            const float none[4] = {};  // what the receivers write without water, for the next frame's history
+            ctx->ClearRenderTargetView(m_kept[m_turn].rtv0, none);
+            ctx->SetPredication(hiddenWater, FALSE);
+        }
         DispatchTileFine(ctx);
         DispatchTileCoarse(ctx);
         DispatchPacket(ctx);
         DispatchReceivers(ctx);
+        if (hiddenWater) ctx->SetPredication(nullptr, FALSE);
 
         ctx->PSGetShader(&m_savedPs, nullptr, nullptr);
         ctx->PSGetShaderResources(11, 1, &m_savedMergeT11);

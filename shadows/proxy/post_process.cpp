@@ -29,10 +29,11 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateVertexShader(
         return hr;
     }
     const ProxyConfig& cfg = GetProxyConfig();
-    if ((cfg.frontCullVsCount == 0 && cfg.zoomCullVsCount == 0 && !cfg.foliageCull) || !cfg.enabled) {
+    if ((cfg.frontCullVsCount == 0 && cfg.zoomCullVsCount == 0 && !cfg.foliageCull && !cfg.losslessGpuOpt) || !cfg.enabled) {
         return hr;
     }
     const uint64_t hash = ShaderBytecodeHash(pShaderBytecode, BytecodeLength);
+    if (cfg.losslessGpuOpt) m_waterSkip.RegisterVertexShader(hash, *ppVertexShader);
     const int foliageKind = cfg.foliageCull ? foliage_cull::VsKind(hash) : 0;
     if (foliageKind) {
         AcquireSRWLockExclusive(&m_frontCullLock);
@@ -111,6 +112,7 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreatePixelShader(
         if (fast_surfaces::Replace(m_real, hash, ppPixelShader)) return hr;
         m_emptyPasses.RegisterShader(m_real, hash, *ppPixelShader);
         m_gradingCopy.RegisterShader(hash, *ppPixelShader);
+        m_waterSkip.RegisterPixelShader(hash, *ppPixelShader);
     }
     const fast_taa::Stage taa = fast_taa::IdentifyShader(pShaderBytecode, BytecodeLength);
     if (taa != fast_taa::Stage::None) {
@@ -175,6 +177,7 @@ void STDMETHODCALLTYPE ProxyContext::PSSetShader(
     m_real->PSSetShader(pPixelShader, ppClassInstances, NumClassInstances);
     if (m_isImmediate) m_device->EmptyPasses().BindShader(pPixelShader);
     if (m_isImmediate) m_device->GradingCopy().BindShader(pPixelShader);
+    if (m_isImmediate) m_device->WaterSkip().BindShader(pPixelShader);
     m_gradingBound = m_isImmediate && pPixelShader && m_device->IsGradingPS(pPixelShader);
     const bool pyramid = m_isImmediate && m_device->IsDepthPyramidPS(pPixelShader);
     // Mip 0 is complete when the mip builder first runs: read it once per run of pyramid draws.

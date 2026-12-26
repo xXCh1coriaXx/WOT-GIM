@@ -44,7 +44,8 @@ public:
 
     // Before a draw on the immediate context. Returns true to SKIP the game's draw (used when
     // fused compute filters replace the 12 native filter draws).
-    bool BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stage);
+    // hiddenWater: a predicate that skips the water's work if no water is on screen, or null (water_skip.h).
+    bool BeforeDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, Stage stage, ID3D11Predicate* hiddenWater);
     void AfterDraw(ID3D11DeviceContext* ctx, Stage stage);
     // Called on non-SSR draws to detect water_base (full-res lit scene capture before water).
     bool NeedsLitCapture() const { return m_resolveDone && !m_litSceneSrv && !m_failed; }
@@ -90,6 +91,8 @@ private:
 
     bool PackCamera(ID3D11DeviceContext* ctx, ID3D11Buffer* perFrame, ID3D11Buffer* perView);
     void DispatchFusedFilter(ID3D11DeviceContext* ctx, MipViews& views, bool isSsr);
+    // One step early, beside the reflections of solid surfaces. Not if the water may turn out to be hidden.
+    bool WaterStepsEarly() const { return m_hadWaterLastFrame && !m_waterCanHide; }
     void DispatchTileFine(ID3D11DeviceContext* ctx);
     void DispatchTileCoarse(ID3D11DeviceContext* ctx);
     void DispatchPacket(ID3D11DeviceContext* ctx);
@@ -166,6 +169,7 @@ private:
     bool m_waterFilterDone = false;
     bool m_hadWaterLastFrame = false;
     bool m_sawWaterThisFrame = false;
+    bool m_waterCanHide = false;  // the last water came with a predicate
 
     // Saved PS state around swapped draws.
     bool m_swappedTrace = false;

@@ -812,6 +812,7 @@ void STDMETHODCALLTYPE ProxyContext::ExecuteCommandList(
     if (!RestoreContextState) {
         if (m_isImmediate) m_device->EmptyPasses().EndFrame(m_real);
         if (m_isImmediate) m_device->GradingCopy().BindShader(nullptr);
+        if (m_isImmediate) m_device->WaterSkip().EndFrame(m_real);
         ResetTrackedState();
     }
 }
@@ -1116,6 +1117,7 @@ void STDMETHODCALLTYPE ProxyContext::ClearState() {
     }
     if (m_isImmediate) m_device->EmptyPasses().EndFrame(m_real);
     if (m_isImmediate) m_device->GradingCopy().BindShader(nullptr);
+    if (m_isImmediate) m_device->WaterSkip().EndFrame(m_real);
     m_real->ClearState();
 }
 

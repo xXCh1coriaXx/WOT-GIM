@@ -233,6 +233,10 @@ SHADERS = {
         ("kTankProbePs", "tank_probe.hlsl", "main", "ps_5_0", ()),
         ("kTankProbeCs", "../nvidia/kTankProbeCs.hlsl", "cs_main", "cs_5_0", ()),  # NVIDIA only: see sniper_focus.cpp
     ),
+    "water_box": (
+        ("kWaterBoxVs", "../nvidia/water_box.hlsl", "vs_main", "vs_5_0", ()),  # NVIDIA only: see water_skip.cpp
+        ("kWaterBoxGs", "../nvidia/water_box.hlsl", "gs_main", "gs_5_0", ()),
+    ),
     "own_tank_sss": (
         ("kOwnTankSssVs", "own_tank_sss.hlsl", "vs_main", "vs_5_0", ()),
         ("kOwnTankSssPs", "own_tank_sss.hlsl", "main", "ps_5_0", ()),
@@ -488,6 +492,7 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         PROXY_DIR / "fast_taa.cpp",
         PROXY_DIR / "ssr_v34.cpp",
         PROXY_DIR / "water_surface.cpp",
+        PROXY_DIR / "water_skip.cpp",
         PROXY_DIR / "foliage_cull.cpp",
         PROXY_DIR / "pass_checks.cpp",
         PROXY_DIR / "empty_pass.cpp",
@@ -965,6 +970,32 @@ def run_tank_probe_test(out_dll: Path, out_test: Path, client: Path) -> None:
     print("[PASS] tank probe: the compute version gives the drawn version's grid")
 
 
+def run_water_skip_test(out_dll: Path, out_test: Path, client: Path) -> None:
+    """The water's preparation may be left out only while no water is on screen. Runs as an NVIDIA card: only those use it."""
+    from shadows.effect import extract_stages  # noqa: PLC0415
+
+    print("--- Running hidden water test ---")
+    path = PROXY_DIR / "test_empty_pass.hlsl"
+    with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg:
+        stages = {}
+        for effect in ("make_stencil", "copy_back_buffer"):
+            with ZipFile(BytesIO(pkg.read(f"shaders/water/{effect}.10.dx11.fxo"))) as fxo:
+                stages[effect] = extract_stages(fxo.read("effect"))
+    codes = {"stencil_vs": stages["make_stencil"][0], "stencil_ps": stages["make_stencil"][1],
+             "copy_vs": compile_hlsl(path.read_bytes(), "vs_main", "vs_5_0", path), "copy_ps": stages["copy_back_buffer"][1]}
+    with TemporaryDirectory(prefix="eu_shadow_proxy_water_") as tmp_dir:
+        tmp = Path(tmp_dir)
+        shutil.copy2(out_dll, tmp / "d3d11.dll")
+        shutil.copy2(out_test, tmp / "test_proxy.exe")
+        for name, code in codes.items():
+            (tmp / f"{name}.dxbc").write_bytes(code)
+        (tmp / "eu_shadow_proxy.ini").write_text(
+            "[ShadowProxy]\nEnabled=1\nLosslessGpuOpt=1\nSniperShadowFocus=0\nLogLevel=2\n", encoding="ascii")
+        run_cmd([str(tmp / "test_proxy.exe"), "--check-water-skip", str(tmp), *vendor_option("nvidia")],
+                env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+    print("[PASS] hidden water: its preparation is left out only while no water is on screen")
+
+
 def run_foliage_cull_test(out_dll: Path, out_test: Path, client: Path) -> None:
     from shadows.effect import extract_stages  # noqa: PLC0415
 
@@ -1039,7 +1070,7 @@ def run_hardware_tests(out_dll: Path, out_test: Path, client: Path, wanted: str)
         vendor, name = card.stdout.strip().split(" ", 1)
         print(f"--- Picture tests on {name} ---")
         errors = []
-        for test in (run_empty_pass_test, run_fast_surfaces_test, run_tank_probe_test, lambda *a: run_vendor_picture_tests(*a, int(vendor))):
+        for test in (run_empty_pass_test, run_fast_surfaces_test, run_tank_probe_test, run_water_skip_test, lambda *a: run_vendor_picture_tests(*a, int(vendor))):
             try:
                 test(out_dll, out_test, client)
             except RuntimeError as err:
@@ -1063,6 +1094,7 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
     run_empty_pass_test(out_dll, out_test, client)
     run_fast_surfaces_test(out_dll, out_test, client)
     run_tank_probe_test(out_dll, out_test, client)
+    run_water_skip_test(out_dll, out_test, client)
     run_foliage_cull_test(out_dll, out_test, client)
     run_scenery_detail_test(out_test, client)
     stage7_dxbc = extract_patched_stage7_dxbc(client)
