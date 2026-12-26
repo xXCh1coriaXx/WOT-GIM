@@ -7,12 +7,14 @@
 #include <d3d11.h>
 #include <stdint.h>
 
-// Speeds up the core mod's scenery shadow filter (shadows/asm_soft.hlsl) where a pixel is in full shadow: there it reads
-// up to 20 blocks of texels to find what one could tell. This class keeps a small texture with the highest depth around
-// each place in the scenery atlas, and draws with a build of the same filter that asks it first. The game renews a few
-// tiles of the atlas every few frames; each such draw is repeated to mark the tiles it touches in a tiny texture.
-// In sunny scenes the question costs more than it saves, so now and then a count of the dark pixels decides which of the
-// two builds draws. NVIDIA only: untimed on other brands.
+// Draws the core mod's scenery shadows (shadows/asm_soft.hlsl) with a faster version of that filter,
+// shaders/nvidia/scenery_shadow.hlsl. It is built for the two sizes the atlas can have, so nothing is swapped until the
+// game's constants have told which one this is.
+// Where a pixel is in full shadow, the filter reads up to 20 blocks of texels to find what one could tell. This class keeps
+// a small texture with the highest depth around each place in the atlas, for a second build that asks it first. The game
+// renews a few tiles of the atlas every few frames; each such draw is repeated to mark the tiles it touches in a tiny
+// texture. In sunny scenes the question costs more than it saves, so now and then a count of the dark pixels decides which
+// of the two builds draws. NVIDIA only: untimed on other brands.
 namespace scenery_shadow {
 
 // Everything but RegisterShader and Disable runs on the immediate context's thread.
@@ -35,15 +37,16 @@ public:
     void Release();
 
 private:
-    static constexpr int kMaxShaders = 12;
+    static constexpr int kMaxShaders = 12, kDetails = 2;
     struct Entry {
         ID3D11PixelShader* game;
-        ID3D11PixelShader* ours;
+        ID3D11PixelShader* ours[kDetails][2];  // [atlas texels per stock texel - 1][asks for the highest depth]
         UINT atlasSlot;
     };
 
     bool Adopt(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* atlas);
     bool Update(ID3D11DeviceContext* ctx);
+    bool FindDetail(ID3D11DeviceContext* ctx);
     void ReleaseAtlas();
     void Count(ID3D11DeviceContext* ctx);
     void ReadCount(ID3D11DeviceContext* ctx);
@@ -64,6 +67,9 @@ private:
     ID3D11ShaderResourceView* m_drawn = nullptr;  // above 0 where the game drew since the last update
     ID3D11UnorderedAccessView* m_drawnUav = nullptr;
     UINT m_groupsX = 0, m_groupsY = 0;
+    UINT m_width = 0, m_height = 0;               // of the atlas
+    UINT m_detail = 0;                            // atlas texels per stock texel; 0: not known yet
+    ID3D11Buffer* m_constantsRead = nullptr;      // the game's constants on their way
     bool m_allStale = false;
     bool m_anyDrawn = false;
     bool m_drawsAtlas = false;
@@ -79,6 +85,7 @@ private:
 
     bool m_ourPass = false;
     bool m_swapped = false;
+    bool m_asked = false;  // with the highest depth bound
     ID3D11ShaderResourceView* m_savedView = nullptr;
     struct {  // the game's, during a mark
         ID3D11DepthStencilView* depth;

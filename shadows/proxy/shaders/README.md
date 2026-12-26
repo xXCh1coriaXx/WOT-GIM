@@ -28,6 +28,7 @@ The build test uses the software renderer. Run `build_proxy.py --hardware` on a 
 Some work is only done on NVIDIA, so its file has no partner in `main/`. It lets the proxy skip work whose result cannot be seen. Each one has its own picture test in `build_proxy.py`:
 
 - `water_box.hlsl`: finds out whether any water is on screen (`water_skip.cpp`).
+- `scenery_shadow.hlsl`: a faster version of the soft scenery shadow filter in the mod package, `shadows/asm_soft.hlsl`. Change the two together (`scenery_shadow.cpp`).
 - `scenery_shadow_highest.hlsl`: the farthest depth around each shadow texel, so that fully shadowed pixels skip the soft filter (`scenery_shadow.cpp`).
 - `clear_shapes.hlsl`: drops interface shapes that are fully transparent (`empty_pass.cpp`).
 - `used_tiles.hlsl`: marks the screen tiles near the tank outline, so that its smoothing skips the rest (`used_tiles.cpp`).

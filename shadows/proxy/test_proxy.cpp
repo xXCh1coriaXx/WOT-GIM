@@ -2903,7 +2903,7 @@ int CheckSkyLight(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder) {
 // between frames. Every frame must be what one of two other builds draws that the proxy does not know: the
 // filter alone, or the shortcut's own with a map that says light may be anywhere.
 int CheckSceneryShadow(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder) {
-    constexpr UINT kW = 256, kH = 144, kVariants = 6, kFrames = 240, kIndex = 64, kLevels = 4;
+    constexpr UINT kW = 256, kH = 144, kVariants = 6, kFrames = 240, kIndex = 64, kLevels = 4, kBuilds = 4;
     const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
     ID3D11Device* device = nullptr;
     ID3D11DeviceContext* ctx = nullptr;
@@ -2925,7 +2925,7 @@ int CheckSceneryShadow(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folde
     uint8_t* code = nullptr;
     size_t size = 0;
     ID3D11VertexShader *vs = nullptr, *tileVs = nullptr;
-    ID3D11PixelShader *tilePs = nullptr, *filter[kVariants][3] = {};  // the proxy's, alone, light anywhere
+    ID3D11PixelShader *tilePs = nullptr, *filter[kVariants][2 + 2 * 2] = {};  // the core mod's, the same unknown to the proxy; plain and light anywhere, twice
     CHECK(load(L"vs", &code, &size), "Failed to read a shader");
     CHECK_HR(device->CreateVertexShader(code, size, nullptr, &vs), "VS rejected");
     CHECK(load(L"tile_vs", &code, &size), "Failed to read a shader");
@@ -2933,8 +2933,8 @@ int CheckSceneryShadow(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folde
     CHECK(load(L"tile", &code, &size), "Failed to read a shader");
     CHECK_HR(device->CreatePixelShader(code, size, nullptr, &tilePs), "PS rejected");
     for (UINT v = 0; v < kVariants; ++v) {
-        const wchar_t* const names[3] = {L"filter%u", L"alone%u", L"anywhere%u"};
-        for (UINT i = 0; i < 3; ++i) {
+        const wchar_t* const names[6] = {L"filter%u", L"alone%u", L"plain%u_1", L"anywhere%u_1", L"plain%u_2", L"anywhere%u_2"};
+        for (UINT i = 0; i < 6; ++i) {
             wchar_t name[32];
             std::swprintf(name, 32, names[i], v);
             CHECK(load(name, &code, &size), "Failed to read a shader");
@@ -2943,9 +2943,9 @@ int CheckSceneryShadow(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folde
     }
     D3D11_TEXTURE2D_DESC desc{kW, kH, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT,
                               D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, 0};
-    ID3D11Texture2D *target[3] = {}, *read[3] = {}, *gbuffer = nullptr, *depth = nullptr, *index = nullptr, *one = nullptr;
-    ID3D11RenderTargetView* rtv[3] = {};
-    for (int i = 0; i < 3; ++i) {
+    ID3D11Texture2D *target[kBuilds] = {}, *read[kBuilds] = {}, *gbuffer = nullptr, *depth = nullptr, *index = nullptr, *one = nullptr;
+    ID3D11RenderTargetView* rtv[kBuilds] = {};
+    for (UINT i = 0; i < kBuilds; ++i) {
         CHECK_HR(device->CreateTexture2D(&desc, nullptr, &target[i]), "Texture failed");
         CHECK_HR(device->CreateRenderTargetView(target[i], nullptr, &rtv[i]), "RTV failed");
     }
@@ -3123,7 +3123,7 @@ int CheckSceneryShadow(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folde
                 m[5] = sunY / 160.0f;
                 m[6] = -1.0f / 6000.0f;
                 m[9] = 1.0f / 160.0f;
-                m[12] = 0.5f + 40.0f * m[4];
+                m[12] = 0.5f + 40.0f * m[4] + (at == 44 ? 5.0f / kIndex : 0.0f);  // another tile than the near one
                 m[13] = 0.5f + 40.0f * m[5];
                 m[14] = frame / 80 == 1 ? -1.0f : 0.01f;  // for a while the sun is everywhere
             }
@@ -3139,14 +3139,15 @@ int CheckSceneryShadow(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folde
                 clouds > 1 ? gbufferSrv : clouds ? depthSrv : atlasSrv, clouds > 1 ? depthSrv : clouds ? atlasSrv : nullptr,
                 clouds > 1 ? atlasSrv : nullptr};
             const D3D11_VIEWPORT full{0, 0, kW, kH, 0, 1};
-            for (int i = 0; i < 3; ++i) {
-                ID3D11ShaderResourceView* const map = i == 2 ? anywhereSrv : nullptr;
+            for (UINT i = 0; i < kBuilds; ++i) {
+                ID3D11PixelShader* const ps = filter[v][i < 2 ? i : 2 * (detail - 1) + i];
+                ID3D11ShaderResourceView* const map = i == 3 ? anywhereSrv : nullptr;
                 const FLOAT grey[4] = {0.5f, 0.5f, 0.5f, 0.5f};
                 ctx->OMSetRenderTargets(1, &rtv[i], nullptr);
                 ctx->ClearRenderTargetView(rtv[i], grey);
                 ctx->OMSetDepthStencilState(nullptr, 0);
                 ctx->RSSetViewports(1, &full);
-                ctx->PSSetShader(filter[v][i], nullptr, 0);
+                ctx->PSSetShader(ps, nullptr, 0);
                 ctx->PSSetShaderResources(0, 9, views);
                 ctx->PSSetShaderResources(15, 1, &map);
                 ctx->PSSetConstantBuffers(0, 3, cbs);
@@ -3157,36 +3158,37 @@ int CheckSceneryShadow(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folde
                 ctx->PSGetShader(&bound, nullptr, nullptr);
                 ctx->PSGetShaderResources(15, 1, &left);
                 ctx->OMGetRenderTargets(1, &boundTarget, nullptr);
-                CHECK(bound == filter[v][i] && left == map && boundTarget == rtv[i], "The shortcut did not put the game's state back");
+                CHECK(bound == ps && left == map && boundTarget == rtv[i], "The shortcut did not put the game's state back");
                 bound->Release();
                 SafeRelease(left);
                 SafeRelease(boundTarget);
                 ctx->CopyResource(read[i], target[i]);
             }
-            D3D11_MAPPED_SUBRESOURCE map[3];
-            for (int i = 0; i < 3; ++i) CHECK_HR(ctx->Map(read[i], 0, D3D11_MAP_READ, 0, &map[i]), "Map failed");
-            UINT64 offFilter = 0, offShortcut = 0;
+            D3D11_MAPPED_SUBRESOURCE map[kBuilds];
+            for (UINT i = 0; i < kBuilds; ++i) CHECK_HR(ctx->Map(read[i], 0, D3D11_MAP_READ, 0, &map[i]), "Map failed");
+            UINT64 off[kBuilds] = {};  // pixels unlike the one the proxy drew
             for (UINT y = 0; y < kH; ++y) {
-                const auto* a = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(map[0].pData) + y * map[0].RowPitch);
-                const auto* b = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(map[1].pData) + y * map[1].RowPitch);
-                const auto* c = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(map[2].pData) + y * map[2].RowPitch);
+                const uint32_t* row[kBuilds];
+                for (UINT i = 0; i < kBuilds; ++i) row[i] = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(map[i].pData) + y * map[i].RowPitch);
                 for (UINT x = 0; x < kW; ++x) {
-                    offFilter += a[x] != b[x];
-                    offShortcut += a[x] != c[x];
-                    dark += (b[x] & 0xff) == 0xff;
+                    for (UINT i = 1; i < kBuilds; ++i) off[i] += row[0][x] != row[i][x];
+                    dark += (row[1][x] & 0xff) == 0xff;
                 }
             }
-            for (int i = 0; i < 3; ++i) ctx->Unmap(read[i], 0);
-            different += offFilter;
-            wrong += offFilter < offShortcut ? offFilter : offShortcut;  // the proxy picks one of the two for the whole frame
+            for (UINT i = 0; i < kBuilds; ++i) ctx->Unmap(read[i], 0);
+            different += off[1];
+            wrong += *std::min_element(off + 1, off + kBuilds);  // the proxy picks one of them for the whole frame
         }
         const double pixels = static_cast<double>(kW) * kH * kFrames;
-        std::printf("Scenery shadow, detail %u: %.1f%% dark, of %.0f pixels %llu differ from the filter alone, %llu from both builds\n", detail,
+        std::printf("Scenery shadow, detail %u: %.1f%% dark, of %.0f pixels %llu differ from the filter alone, %llu from every build\n", detail,
                     100.0 * static_cast<double>(dark) / pixels, pixels, static_cast<unsigned long long>(different),
                     static_cast<unsigned long long>(wrong));
         CHECK(static_cast<double>(dark) > 0.1 * pixels && static_cast<double>(dark) < 0.9 * pixels, "The scenery test must have light and shadow");
-        // The software renderer rounds the two filters differently in a few places. NVIDIA's driver must not.
-        CHECK(wrong == 0 && static_cast<double>(different) <= (kDriver == D3D_DRIVER_TYPE_WARP ? 0.0005 * pixels : 0.0),
+        // The software renderer rounds the filters differently in a few places. Where only some of a 2x2 block have a near
+        // tile, their differences also take in what an earlier step left behind in the others. NVIDIA's driver must do neither.
+        const bool software = kDriver == D3D_DRIVER_TYPE_WARP;
+        CHECK(static_cast<double>(wrong) <= (software ? 0.00001 * pixels : 0.0) &&
+              static_cast<double>(different) <= (software ? 0.0005 * pixels : 0.0),
               "The scenery shadow shortcut changes the picture");
         ctx->PSSetShaderResources(0, 16, none);
         SafeRelease(anywhereSrv);

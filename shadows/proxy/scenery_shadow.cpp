@@ -6,6 +6,8 @@
 #include "scenery_shadow_filter_dxbc.h"
 #include "shader_override.h"
 
+#include <cstring>
+
 namespace scenery_shadow {
 
 using pass_checks::ResourceOf;
@@ -27,6 +29,7 @@ static_assert(sizeof(kSceneryShadowFilters) / sizeof(kSceneryShadowFilters[0]) =
 constexpr UINT kAtlasSlot = 6;      // plus one per cloud layer
 constexpr UINT kHighestSlot = 15;   // as in build_proxy.py; the game's filter ends at 8
 constexpr UINT kPerFrameSlot = 1;
+constexpr UINT kAsmParams = 25 * 16;  // bytes; 1 / the stock atlas's size
 constexpr UINT kCell = 4;           // texels per texel of ours on a stock atlas
 constexpr UINT kGroup = 8;          // cells per side, as in scenery_shadow_highest.hlsl
 constexpr UINT kDrawn = 256;        // texels per texel of m_drawn: the smallest tile, as in the shader
@@ -76,18 +79,27 @@ void Pass::RegisterShader(ID3D11Device* device, uint64_t hash, ID3D11PixelShader
     int i = 0;
     while (i < kVariantCount && kVariants[i].hash != hash) ++i;
     if (i == kVariantCount || shader_override::CardVendor(device) != shader_override::kNvidia) return;
-    ID3D11PixelShader* ours = nullptr;
-    if (FAILED(device->CreatePixelShader(kSceneryShadowFilters[i].data, kSceneryShadowFilters[i].size, nullptr, &ours))) return;
+    Entry entry = {shader, {}, kAtlasSlot + kVariants[i].clouds};
+    bool ok = true;
+    for (int detail = 0; detail < kDetails; ++detail) {
+        for (int asks = 0; asks < 2; ++asks) {
+            const auto& code = kSceneryShadowFilters[i][detail][asks];
+            ok = ok && SUCCEEDED(device->CreatePixelShader(code.data, code.size, nullptr, &entry.ours[detail][asks]));
+        }
+    }
     AcquireSRWLockExclusive(&m_lock);
     const LONG n = m_count;
-    if (n < kMaxShaders) {
+    ok = ok && n < kMaxShaders;
+    if (ok) {
         shader->AddRef();
-        m_entries[n] = {shader, ours, kAtlasSlot + kVariants[i].clouds};
-        ours = nullptr;
+        m_entries[n] = entry;
         InterlockedExchange(&m_count, n + 1);
     }
     ReleaseSRWLockExclusive(&m_lock);
-    SafeRelease(ours);
+    if (ok) return;
+    for (auto& builds : entry.ours) {
+        for (ID3D11PixelShader*& ours : builds) SafeRelease(ours);
+    }
 }
 
 void Pass::BindShader(ID3D11PixelShader* shader) {
@@ -171,11 +183,45 @@ bool Pass::Adopt(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* atlas) {
     m_atlas = resource;
     atlas->AddRef();
     m_atlasView = atlas;
+    m_width = desc.Width;
+    m_height = desc.Height;
     m_groupsX = desc.Width / (kCell * kGroup);
     m_groupsY = desc.Height / (kCell * kGroup);
     MarkAll();
-    ProxyLog(1, "Scenery shadow shortcut: on, atlas %ux%u", desc.Width, desc.Height);
     return true;
+}
+
+// Reads the stock atlas's size from the game's constants, without a wait. False until it is known.
+bool Pass::FindDetail(ID3D11DeviceContext* ctx) {
+    if (m_constantsRead) {
+        D3D11_MAPPED_SUBRESOURCE map;
+        if (FAILED(ctx->Map(m_constantsRead, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &map))) return false;  // not yet
+        float stock[2];
+        std::memcpy(stock, static_cast<const uint8_t*>(map.pData) + kAsmParams, sizeof(stock));
+        ctx->Unmap(m_constantsRead, 0);
+        SafeRelease(m_constantsRead);
+        const float x = static_cast<float>(m_width) * stock[0], y = static_cast<float>(m_height) * stock[1];
+        m_off = x != y || (x != 1.0f && x != 2.0f);
+        m_detail = static_cast<UINT>(m_off ? 0.0f : x);
+        ProxyLog(1, "Scenery shadow shortcut: %s, atlas %ux%u, detail %g", m_off ? "off" : "on", m_width, m_height, x);
+        return !m_off;
+    }
+    ID3D11Buffer* perFrame = nullptr;
+    ID3D11Device* device = nullptr;
+    ctx->PSGetConstantBuffers(kPerFrameSlot, 1, &perFrame);
+    if (!perFrame) return false;
+    D3D11_BUFFER_DESC desc = {};
+    perFrame->GetDesc(&desc);
+    const D3D11_BUFFER_DESC read = {desc.ByteWidth, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0, 0};
+    ctx->GetDevice(&device);
+    if (desc.ByteWidth < kAsmParams + 16 || FAILED(device->CreateBuffer(&read, nullptr, &m_constantsRead))) {
+        m_off = true;
+    } else {
+        ctx->CopyResource(m_constantsRead, perFrame);
+    }
+    SafeRelease(device);
+    SafeRelease(perFrame);
+    return false;
 }
 
 // Renews ours for the tiles that changed.
@@ -249,11 +295,15 @@ void Pass::Before(ID3D11DeviceContext* ctx) {
     if (m_off) return;
     m_ourPass = true;
     if (m_counted) ReadCount(ctx);
-    if (!m_worthIt || ((m_allStale || m_anyDrawn) && !Update(ctx))) return;
-    ctx->PSGetShaderResources(kHighestSlot, 1, &m_savedView);
-    ctx->PSSetShaderResources(kHighestSlot, 1, &m_highest);
-    ctx->PSSetShader(m_bound->ours, nullptr, 0);
+    if (!m_detail && !FindDetail(ctx)) return;
+    const bool ask = m_worthIt && (!(m_allStale || m_anyDrawn) || Update(ctx));
+    if (ask) {
+        ctx->PSGetShaderResources(kHighestSlot, 1, &m_savedView);
+        ctx->PSSetShaderResources(kHighestSlot, 1, &m_highest);
+    }
+    ctx->PSSetShader(m_bound->ours[m_detail - 1][ask], nullptr, 0);
     m_swapped = true;
+    m_asked = ask;
 }
 
 void Pass::After(ID3D11DeviceContext* ctx) {
@@ -263,6 +313,7 @@ void Pass::After(ID3D11DeviceContext* ctx) {
     if (!m_swapped) return;
     m_swapped = false;
     ctx->PSSetShader(m_bound->game, nullptr, 0);
+    if (!m_asked) return;
     ctx->PSSetShaderResources(kHighestSlot, 1, &m_savedView);
     SafeRelease(m_savedView);
 }
@@ -327,7 +378,9 @@ void Pass::ReleaseAtlas() {
     SafeRelease(m_highestUav);
     SafeRelease(m_drawn);
     SafeRelease(m_drawnUav);
+    SafeRelease(m_constantsRead);
     m_drawsAtlas = false;
+    m_detail = 0;
 }
 
 void Pass::Release() {
@@ -335,7 +388,9 @@ void Pass::Release() {
     m_bound = nullptr;
     for (LONG i = 0; i < m_count; ++i) {
         m_entries[i].game->Release();
-        m_entries[i].ours->Release();
+        for (auto& builds : m_entries[i].ours) {
+            for (ID3D11PixelShader* ours : builds) ours->Release();
+        }
     }
     m_count = 0;
     ReleaseAtlas();
