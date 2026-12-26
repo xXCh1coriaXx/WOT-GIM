@@ -20,6 +20,7 @@ Sharper tank textures, deeper shadows, cleaner reflections, smoother frame times
   <a href="#highlights">Highlights</a> ·
   <a href="#before--after">Before &amp; After</a> ·
   <a href="#quick-start">Quick Start</a> ·
+  <a href="docs/GUIDE.md">Picture Guide</a> ·
   <a href="#graphics--performance-options">Graphics Options</a> ·
   <a href="#safety-updates--uninstall">Safety & Updates</a> ·
   <a href="#troubleshooting--faq">FAQ</a> ·
@@ -105,7 +106,7 @@ Click any image to inspect at full resolution. Interactive split sliders for tex
 
 ## Quick Start
 
-Get your first sharpened tank in game in three steps:
+Get your first sharpened tank in game in three steps. Prefer pictures? Follow the **[picture guide](docs/GUIDE.md)**.
 
 1. **Install WOT G.I.M**
    - Download `WOT-GIM-Setup-<version>.exe` from the [Releases page](https://github.com/xXCh1coriaXx/WOT-GIM/releases) and run it (no admin rights required).
