@@ -726,7 +726,7 @@ import { openTextureComparison } from "../comparison.js";
 
     const nations = [...new Set(all.map((d) => d.entry.nation).filter(Boolean))]
       .sort((a, b) => nationLabel(a).localeCompare(nationLabel(b)));
-    const tiers = [...new Set(all.map((d) => d.info.tier).filter((t) => t > 0))].sort((a, b) => b - a);
+    const tiers = [...new Set(all.map((d) => d.info.tier).filter((t) => t > 0))].sort((a, b) => a - b);
     const classes = CLASS_ORDER.filter((c) => all.some((d) => d.info.cls === c));
     renderFilterGroup($("catalogNations"), "nations", nations.map((n) => ({
       value: n, label: nationLabel(n), title: nationLabel(n), art: gameArtUrl("nation", n) })), filters.nations);
