@@ -223,8 +223,12 @@ import { bindComparisonDialog } from "/static/comparison.js";
           : []
       );
       await restoreSettingsSection(boot.uiState || {});
-      // The startup tab is for launches; a reload goes back to the tab that was open.
-      if (reloaded || !applyStartupTab()) restoreLastTab(boot.uiState);
+      // A reload always lands on the main Garage page; normal launches follow startup_tab or last tab.
+      if (reloaded) {
+        if (state.page !== "tanks") showPage("tanks", { restoring: true, skipApplyRender: true });
+      } else if (!applyStartupTab()) {
+        restoreLastTab(boot.uiState);
+      }
       syncAmbience();
       renderSetup({ skipApply: true });
       renderAll();
