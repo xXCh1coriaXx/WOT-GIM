@@ -440,3 +440,19 @@
   padding: 4px 10px;
   min-height: 28px;
 }
+.catalog-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  margin: var(--space-4) 0 var(--space-2);
+}
+.catalog-pager .btn.is-current {
+  border-color: var(--gold);
+  color: var(--gold);
+  background: var(--gold-soft);
+}
+.pager-ellipsis { color: var(--text-dim); padding: 0 2px; }
+.pager-info { margin-left: var(--space-2); font-size: var(--text-xs); }
+.catalog-added-grid { margin-top: var(--space-3); }

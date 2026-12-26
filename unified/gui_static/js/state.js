@@ -17,7 +17,7 @@ export const state = {
   vehicleFacts: null,
   catalog: [],
   catalogLoaded: false,
-  catalogShown: PAGE_SIZE,
+  catalogPage: 1,
   catalogFilters: { nations: new Set(), tiers: new Set(), classes: new Set() },
   catalogGarageOnly: true,
   afterApplyRender: null, // the setup guide refreshes its hint here

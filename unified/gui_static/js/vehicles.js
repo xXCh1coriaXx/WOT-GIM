@@ -644,7 +644,7 @@ import { openTextureComparison } from "../comparison.js";
       if (request !== catalogRequest) return;
       state.catalog = data.vehicles || data.catalog || (Array.isArray(data) ? data : []);
       state.catalogLoaded = true;
-      state.catalogShown = PAGE_SIZE;
+      state.catalogPage = 1;
       renderCatalogPage();
     } catch (err) {
       if (request === catalogRequest) $("catalogSummary").textContent = `Could not load the tank list: ${err.message}`;
@@ -753,13 +753,12 @@ import { openTextureComparison } from "../comparison.js";
       garageDirs, onlyGarage: state.catalogGarageOnly,
     });
     const configuredByDir = new Map((state.config?.tanks || []).map((t) => [`${t.nation}:${t.vehicle_dir}`, t]));
-    const ordered = [
-      ...results.filter(({ entry: v }) => !configuredByDir.has(`${v.nation}:${v.vehicle_dir}`)),
-      ...results.filter(({ entry: v }) => configuredByDir.has(`${v.nation}:${v.vehicle_dir}`)),
-    ];
-    const shown = ordered.slice(0, state.catalogShown);
-    const unaddedShown = shown.filter(({ entry: v }) => !configuredByDir.has(`${v.nation}:${v.vehicle_dir}`));
-    const addedShown = shown.filter(({ entry: v }) => configuredByDir.has(`${v.nation}:${v.vehicle_dir}`));
+    const unaddedAll = results.filter(({ entry: v }) => !configuredByDir.has(`${v.nation}:${v.vehicle_dir}`));
+    const addedAll = results.filter(({ entry: v }) => configuredByDir.has(`${v.nation}:${v.vehicle_dir}`));
+    const totalPages = Math.max(1, Math.ceil(unaddedAll.length / PAGE_SIZE));
+    state.catalogPage = Math.max(1, Math.min(state.catalogPage || 1, totalPages));
+    const start = (state.catalogPage - 1) * PAGE_SIZE;
+    const unaddedShown = unaddedAll.slice(start, start + PAGE_SIZE);
     $("catalogSummary").textContent = !state.catalogLoaded ? "Loading tanks…"
       : `${results.length} ${results.length === 1 ? "tank" : "tanks"}${searching ? " found in all tanks" : ""}`;
 
@@ -802,24 +801,45 @@ import { openTextureComparison } from "../comparison.js";
         </article>`;
     };
 
-    const parts = [];
-    if (unaddedShown.length) parts.push(unaddedShown.map(renderCatalogCard).join(""));
-    if (addedShown.length) {
-      parts.push(`<div class="catalog-section-head"><span>Already added for upscaling (${addedShown.length})</span></div>`);
-      parts.push(addedShown.map(renderCatalogCard).join(""));
+    $("catalogGrid").innerHTML = unaddedShown.length
+      ? unaddedShown.map(renderCatalogCard).join("")
+      : !addedAll.length
+        ? `<p class="muted">${state.catalogLoaded ? "No tanks match." : ""}</p>`
+        : "";
+
+    const addedGrid = $("catalogAddedGrid");
+    if (addedGrid) {
+      addedGrid.hidden = addedAll.length === 0;
+      addedGrid.innerHTML = addedAll.length
+        ? `<div class="catalog-section-head"><span>Already added for upscaling (${addedAll.length})</span></div>`
+          + addedAll.map(renderCatalogCard).join("")
+        : "";
     }
-    $("catalogGrid").innerHTML = shown.length ? parts.join("") : `<p class="muted">${state.catalogLoaded ? "No tanks match." : ""}</p>`;
 
     for (const key of [...state.catalogPicked.keys()]) if (configuredByDir.has(key)) state.catalogPicked.delete(key);
     renderPickBar();
 
-    const more = $("btnCatalogMore");
-    const wasMoreFocused = document.activeElement === more;
-    more.hidden = results.length <= shown.length;
-    more.textContent = `Show more (${results.length - shown.length})`;
-    if (wasMoreFocused && more.hidden) {
-      const buttons = $("catalogGrid")?.querySelectorAll?.(".tank-card-add button") || [];
-      (buttons[buttons.length - 1] || $("catalogSearch"))?.focus?.();
+    const pager = $("catalogPager");
+    if (pager) {
+      pager.hidden = totalPages <= 1;
+      if (totalPages > 1) {
+        const cur = state.catalogPage;
+        const nums = new Set([1, totalPages]);
+        for (let p = Math.max(1, cur - 2); p <= Math.min(totalPages, cur + 2); p++) nums.add(p);
+        const sorted = [...nums].sort((a, b) => a - b);
+        const btns = [`<button type="button" class="btn btn-secondary btn-sm" data-catalog-page="${cur - 1}" ${cur <= 1 ? "disabled" : ""}>‹ Prev</button>`];
+        let prev = 0;
+        for (const p of sorted) {
+          if (prev && p - prev > 1) btns.push('<span class="pager-ellipsis" aria-hidden="true">…</span>');
+          btns.push(`<button type="button" class="btn btn-secondary btn-sm${p === cur ? " is-current" : ""}" data-catalog-page="${p}" ${p === cur ? 'aria-current="page"' : ""}>${p}</button>`);
+          prev = p;
+        }
+        btns.push(`<button type="button" class="btn btn-secondary btn-sm" data-catalog-page="${cur + 1}" ${cur >= totalPages ? "disabled" : ""}>Next ›</button>`);
+        btns.push(`<span class="muted pager-info">Page ${cur} of ${totalPages}</span>`);
+        pager.innerHTML = btns.join("");
+      } else {
+        pager.innerHTML = "";
+      }
     }
   }
 

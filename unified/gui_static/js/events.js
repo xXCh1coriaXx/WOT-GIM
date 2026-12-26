@@ -464,7 +464,7 @@ import { openTextureComparison } from "../comparison.js";
 
     // Add tank: the whole list is loaded once; every filter only re-renders it.
     const showFirstResults = () => {
-      state.catalogShown = PAGE_SIZE;
+      state.catalogPage = 1;
       renderCatalogPage();
     };
     $("catalogSearch").addEventListener("input", debounce(showFirstResults, 120));
@@ -485,15 +485,20 @@ import { openTextureComparison } from "../comparison.js";
       showFirstResults();
     });
     $("btnCatalogRescan").addEventListener("click", () => loadCatalog(true));
-    $("btnCatalogMore").addEventListener("click", () => {
-      const wasFocused = document.activeElement === $("btnCatalogMore");
-      const prevCount = state.catalogShown;
-      state.catalogShown += PAGE_SIZE;
+    $("catalogPager")?.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-catalog-page]");
+      if (!btn || btn.disabled) return;
+      const next = Number(btn.dataset.catalogPage);
+      if (!Number.isFinite(next) || next < 1 || next === state.catalogPage) return;
+      state.catalogPage = next;
       renderCatalogPage();
-      if (wasFocused && $("btnCatalogMore").hidden) {
-        const buttons = $("catalogGrid")?.querySelectorAll?.(".tank-card-add button") || [];
-        (buttons[prevCount] || buttons[buttons.length - 1] || $("catalogSearch"))?.focus?.();
-      }
+      $("vehiclesCatalog")?.scrollIntoView?.({ block: "start", behavior: "instant" });
+    });
+    $("catalogAddedGrid")?.addEventListener("click", (e) => {
+      const openBtn = e.target.closest("[data-open-added-tank]");
+      if (!openBtn) return;
+      state.activeVehicle = openBtn.dataset.openAddedTank;
+      switchVehicleView("mine");
     });
     const updateAttachmentSelection = (event) => {
       const id = Number(event.target.dataset.attachmentId);
@@ -614,7 +619,7 @@ import { openTextureComparison } from "../comparison.js";
         btn.disabled = false;
       }
       if (state.vehicleView === "catalog" && state.page === "vehicles") {
-        $("catalogGrid").querySelector(`[data-open-added-tank="${state.activeVehicle}"]`)?.focus();
+        $("catalogAddedGrid")?.querySelector(`[data-open-added-tank="${state.activeVehicle}"]`)?.focus();
       }
     });
 
