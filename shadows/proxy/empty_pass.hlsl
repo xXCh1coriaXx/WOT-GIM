@@ -19,5 +19,6 @@ float4 ps_lens(float4 v0 : SV_Position, float3 v1 : TEXCOORD0, float2 v2 : TEXCO
 float4 ps_interface(float4 v0 : SV_Position, float3 v1 : TEXCOORD0, float2 v2 : TEXCOORD1) : SV_Target0 {
     float4 c = saturate(t0.SampleLevel(s0, v2, 0));
     if (!any(c)) discard;
-    return float4(c.xyz / c.w, c.w);
+    precise float3 rgb = c.xyz / c.w;  // the game's shader rounds strictly too
+    return float4(rgb, c.w);
 }
