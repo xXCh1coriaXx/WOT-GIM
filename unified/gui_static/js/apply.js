@@ -510,6 +510,26 @@ export function computeApplyState(input) {
     };
   }
 
+  // A reinstall that kept its data has textures to build but not the tools for them, and the build would fail late.
+  // Edits can switch the tools off (Fast quality) or only touch graphics, so applying stays possible.
+  const wantsTextures = (status.tanks || []).some((t) => t.enabled !== false)
+    || Boolean(status.camos?.enabled) || Boolean(status.attachments?.selected_count);
+  if (pending && wantsTextures && pendingSetupSteps(setup).length) {
+    const missing = setup.items.filter((i) => i.state === "action" && i.action && i.action !== "set-game-dir");
+    const setupMsg = input.setupNote || (setupFailure ? lastOutcome.message : "");
+    return {
+      ...out, kind: "missing-tools", tone: "warn", title: "Get this PC ready",
+      text: `Sharper textures need ${joinNames(missing.map((i) => i.title), 3)}. Install first, then apply.`,
+      notes: setupMsg ? [...out.notes, setupMsg] : out.notes, pollGame: true,
+      buttons: [
+        button("setup", "Install what's missing", "primary", Boolean(input.setupRunning)),
+        ...(setupFailure ? [button("showLog", "Show log")] : []),
+        button("apply", "Apply anyway", "link", Boolean(gameRunning) || !planReady || Boolean(input.saving)),
+        ...details, ...dirtyButtons,
+      ],
+    };
+  }
+
   // A new edit supersedes the old failure: the user is already doing something else.
   if (!diff.hasChanges && isRealFailure(lastOutcome) && (pending || outcomeAction === "rebuild" || outcomeAction === "stock")) {
     let retryBtn = null;

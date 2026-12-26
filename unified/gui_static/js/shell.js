@@ -369,6 +369,10 @@ export function confirmDialog({ title, text, action = "OK", danger = false }) {
   });
 }
 
+// The dialogs' own "Apply to game" must not skip the missing tools step.
+const dialogApplyButton = (model) =>
+  model.kind === "missing-tools" ? undefined : model.buttons.find((button) => button.id === "apply");
+
 function renderReview(model) {
   const controls = reviewControls();
   const groups = [...model.groups];
@@ -386,7 +390,7 @@ function renderReview(model) {
       <h4>${escapeHtml(group.label)} <span class="muted">(${group.items.length})</span></h4>
       ${renderItems(group)}
     </section>`).join("") || '<p class="muted">Nothing to do.</p>';
-  const apply = model.buttons.find((button) => button.id === "apply");
+  const apply = dialogApplyButton(model);
   $("btnReviewApply").hidden = !apply;
   $("btnReviewApply").disabled = Boolean(apply?.disabled);
 }
@@ -633,7 +637,7 @@ export function renderApplyArea() {
   if ($("verifyDialog")?.open) {
     const repair = model.units.some((unit) => unit.id === "core");
     $("verifyRepair").hidden = !repair;
-    const apply = model.buttons.find((button) => button.id === "apply");
+    const apply = dialogApplyButton(model);
     $("verifyApply").disabled = !apply || apply.disabled || state.gameRunning !== false;
     $("verifyRepairNote").textContent = state.gameRunning
       ? "Close World of Tanks to apply."
