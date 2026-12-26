@@ -46,7 +46,7 @@ This step is optional. The default choices are fine for a first try.
 - **Everything stable** also turns on the options marked **Game program**. These change the game program itself, go beyond what Wargaming allows for mods, and are used at your own risk.
 - **Game default** turns everything off.
 
-[What every option does](../README.md#graphics--performance-options)
+[What every option does](../README.md#graphics-options)
 
 ## 5. Apply to the game
 
@@ -85,4 +85,4 @@ If the new game version is not supported yet, **Game program** options pause unt
 
 ## Still stuck?
 
-See the [FAQ](../README.md#troubleshooting--faq) or [report a problem](https://github.com/xXCh1coriaXx/WOT-GIM/issues) with your game version, graphics card and a screenshot.
+See the [FAQ](../README.md#faq) or [report a problem](https://github.com/xXCh1coriaXx/WOT-GIM/issues) with your game version, graphics card and a screenshot.
