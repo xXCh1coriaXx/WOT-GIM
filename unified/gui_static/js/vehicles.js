@@ -681,6 +681,12 @@ import { openTextureComparison } from "../comparison.js";
     const n = state.catalogPicked.size;
     $("catalogPickBar").hidden = !n;
     $("btnCatalogAddPicked").textContent = `Add ${n} ${n === 1 ? "tank" : "tanks"}`;
+    const selectAllBtn = $("btnCatalogSelectAll");
+    const boxes = [...($("catalogGrid")?.querySelectorAll?.(".tank-pick") || [])];
+    if (selectAllBtn && boxes.length >= 2) {
+      const allPicked = boxes.every((box) => box.checked);
+      selectAllBtn.textContent = allPicked ? `Deselect shown (${boxes.length})` : `Select all shown (${boxes.length})`;
+    }
   }
 
   export function pickTank(data, picked) {
@@ -760,7 +766,10 @@ import { openTextureComparison } from "../comparison.js";
     const selectAllBtn = $("btnCatalogSelectAll");
     if (selectAllBtn) {
       selectAllBtn.hidden = unaddedShown.length < 2;
-      selectAllBtn.textContent = `Select all shown (${unaddedShown.length})`;
+      const allPicked = unaddedShown.length > 0 && unaddedShown.every(({ entry: v }) => state.catalogPicked.has(`${v.nation}:${v.vehicle_dir}`));
+      selectAllBtn.textContent = allPicked
+        ? `Deselect shown (${unaddedShown.length})`
+        : `Select all shown (${unaddedShown.length})`;
     }
 
     const renderCatalogCard = ({ entry: v, info }) => {

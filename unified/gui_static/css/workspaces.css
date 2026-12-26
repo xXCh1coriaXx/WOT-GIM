@@ -365,8 +365,6 @@
 
 /* Add Tank: sticky pick bar, click-to-pick highlight, and compact green-highlighted already-added cards. */
 #catalogPickBar {
-  position: sticky;
-  top: 68px;
   z-index: 20;
   border-color: var(--gold);
   box-shadow: 0 6px 18px var(--shade-deep);
@@ -377,7 +375,6 @@
   box-shadow: 0 0 0 1px var(--gold), 0 6px 14px var(--shade);
   background: linear-gradient(165deg, color-mix(in srgb, var(--gold) 14%, var(--card-top)), var(--card-bottom) 85%);
 }
-.tank-card-add .tank-pick { width: 18px; height: 18px; cursor: pointer; }
 .catalog-section-head {
   grid-column: 1 / -1;
   display: flex;

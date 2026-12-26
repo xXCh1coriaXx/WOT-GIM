@@ -564,11 +564,15 @@ import { openTextureComparison } from "../comparison.js";
       pickTank(box.dataset, box.checked);
     });
     $("btnCatalogSelectAll")?.addEventListener("click", () => {
-      $("catalogGrid")?.querySelectorAll(".tank-pick:not(:checked)").forEach((box) => {
-        box.checked = true;
-        box.closest(".tank-card-add")?.classList.add("is-picked");
-        pickTank(box.dataset, true);
-      });
+      const boxes = [...($("catalogGrid")?.querySelectorAll(".tank-pick") || [])];
+      if (!boxes.length) return;
+      const anyUnchecked = boxes.some((box) => !box.checked);
+      for (const box of boxes) {
+        if (box.checked === anyUnchecked) continue;
+        box.checked = anyUnchecked;
+        box.closest(".tank-card-add")?.classList.toggle("is-picked", anyUnchecked);
+        pickTank(box.dataset, anyUnchecked);
+      }
     });
     $("btnCatalogAddPicked").addEventListener("click", async (e) => {
       const button = e.currentTarget;
@@ -822,6 +826,12 @@ import { openTextureComparison } from "../comparison.js";
         return;
       }
       if (typing) return;
+      if (event.key === "Escape" && state.page === "tanks" && isGarageSelecting()
+          && $("contextMenu")?.hidden !== false && $("garageBulkMenu")?.hidden !== false && $("toolsMenu")?.hidden !== false) {
+        event.preventDefault();
+        setGarageSelectMode(false);
+        return;
+      }
       if (event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey) {
         if (focusActiveSearch()) event.preventDefault();
         return;

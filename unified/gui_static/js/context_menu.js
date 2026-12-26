@@ -166,7 +166,20 @@ function registerDefaultProviders() {
 
     const items = [
       { header: name },
-      { label: "Open tank details", action: () => openBtn?.click(), disabled: !openBtn },
+      {
+        label: "Open tank details",
+        disabled: !openBtn && !key,
+        action: () => {
+          if (key && isGarageSelecting()) {
+            state.catalogReturnTo = "tanks";
+            state.activeVehicle = key;
+            state.vehicleView = "mine";
+            showPage("vehicles", { focusBack: true });
+          } else {
+            openBtn?.click();
+          }
+        },
+      },
     ];
     if (upscaleInput) {
       items.push({
