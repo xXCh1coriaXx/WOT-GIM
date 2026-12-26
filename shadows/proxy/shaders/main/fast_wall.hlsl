@@ -35,7 +35,8 @@ void main(float4 v0 : SV_Position, float4 v1 : TEXCOORD0, float4 v2 : TEXCOORD1,
     [branch] if (c0[76].z > 0)
         edge = saturate((t0.SampleGrad(s1, best.xy + shift * float2(0.01, -0.01), dx, dy).w - best.z) / c0[76].y);
     float q = m.z * 2 - 1, low = 1 - best.z;
-    float dirt = saturate((q * q - (saturate(q * 10) * (best.z - low) + low)) * (c0[80].w * 6) + q * q);
+    precise float strength = c0[80].w * 6;  // in this order, as the game does
+    float dirt = saturate((q * q - (saturate(q * 10) * (best.z - low) + low)) * strength + q * q);
     float4 d = t4.Sample(s5, v1.xy);
     dirt *= d.w;
     float4 gb = t2.SampleGrad(s2, best.xy, dx, dy), mao = t3.SampleGrad(s3, best.xy, dx, dy);

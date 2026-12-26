@@ -260,10 +260,10 @@ SHADERS = {
         ("kEmptyPassLens", "empty_pass.hlsl", "ps_lens", "ps_5_0", ()),
         ("kEmptyPassInterface", "empty_pass.hlsl", "ps_interface", "ps_5_0", ()),
     ),
-    "fast_surfaces": (
-        ("kFastGround", "fast_ground.hlsl", "main", "ps_5_0", ()),
-        ("kFastWall", "fast_wall.hlsl", "main", "ps_5_0", ()),
-        ("kFastLeaves", "fast_leaves.hlsl", "main", "ps_5_0", ()),
+    "fast_surfaces": (  # 4_0 like the game's: from 5_0 on a driver may reorder the maths, and AMD's then rounds differently
+        ("kFastGround", "fast_ground.hlsl", "main", "ps_4_0", ()),
+        ("kFastWall", "fast_wall.hlsl", "main", "ps_4_0", ()),
+        ("kFastLeaves", "fast_leaves.hlsl", "main", "ps_4_0", ()),
     ),
     "foliage_cull": (
         ("kFoliageGsPrepass", "foliage_cull.hlsl", "gs_prepass", "gs_5_0", ()),
@@ -676,18 +676,19 @@ def run_fast_taa_test(out_dll: Path, out_test: Path, client: Path, cases=TAA_CAS
 
 
 def vendor_option(brand: str) -> list[str]:
-    return ["--vendor", str(VENDORS[brand])] if brand else []
+    return ["--vendor", str(VENDORS.get(brand, 1))]  # 1: no brand, so the main shaders run on every card
 
 
 # Header group -> frames and log of a test that draws a detailed picture on a card of the given brand ("" = the main shaders).
 PICTURE_TESTS = {
     "fast_taa": lambda dll, test, client, brand: run_fast_taa_test(dll, test, client, ((5, brand),)),
+    "fast_surfaces": lambda dll, test, client, brand: draw_fast_surfaces(dll, test, client, 1, brand),
 }
 
 
-def run_vendor_picture_tests(out_dll: Path, out_test: Path, client: Path) -> None:
-    """Every NVIDIA and AMD version must run on its brand and draw exactly what the main shader draws."""
-    versions = vendor_shaders()
+def run_vendor_picture_tests(out_dll: Path, out_test: Path, client: Path, vendor: int | None = None) -> None:
+    """Every NVIDIA and AMD version (or those for one vendor ID) must run on its brand and draw what the main shader draws."""
+    versions = [v for v in vendor_shaders() if vendor in (None, VENDORS[v[0]])]
     for group, test in PICTURE_TESTS.items():
         symbols = {row[0] for row in SHADERS[group]}
         brands = {brand for brand, symbol, _ in versions if symbol in symbols}
@@ -876,56 +877,60 @@ def run_empty_pass_test(out_dll: Path, out_test: Path, client: Path) -> None:
         raise RuntimeError(f"The empty pass test never skipped {sorted(missing)}")
 
 
-# Game effect, pixel shader, test vertex shader, allowed difference in 8-bit steps. Same order as in CheckFastSurfaces.
+# Game effect, pixel shader, test vertex shader. Same order as in CheckFastSurfaces.
 FAST_SURFACES = (
-    ("terrain/terrain2_5_adaptive_mesh", 6, "vs_ground", 1),
-    ("std_effects/PBS_tiled_atlas_global", 2, "vs_wall", 0),
-    ("speedtree/wg_spt_leaves", 5, "vs_leaves", 0),
-    ("speedtree/wg_spt_facingleaves", 5, "vs_leaves", 0),
+    ("terrain/terrain2_5_adaptive_mesh", 6, "vs_ground"),
+    ("std_effects/PBS_tiled_atlas_global", 2, "vs_wall"),
+    ("speedtree/wg_spt_leaves", 5, "vs_leaves"),
+    ("speedtree/wg_spt_facingleaves", 5, "vs_leaves"),
 )
 
 
-def run_fast_surfaces_test(out_dll: Path, out_test: Path, client: Path) -> None:
-    """The replaced ground, wall and leaf shaders must draw what the game's draw (FAST_SURFACES)."""
+def draw_fast_surfaces(out_dll: Path, out_test: Path, client: Path, enabled: int, brand: str = "") -> tuple[bytes, str]:
+    """The test pictures and the log, with the game's ground, wall and leaf shaders or with ours."""
     from shadows.effect import extract_stages  # noqa: PLC0415
 
     shaders = []
     with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg:
-        for effect, stage, _, _ in FAST_SURFACES:
+        for effect, stage, _ in FAST_SURFACES:
             with ZipFile(BytesIO(pkg.read(f"shaders/{effect}.10.dx11.fxo"))) as fxo:
                 shaders.append(extract_stages(fxo.read("effect"))[stage])
     path = PROXY_DIR / "test_fast_surfaces.hlsl"
-    shaders += [compile_hlsl(path.read_bytes(), entry, "vs_5_0", path) for _, _, entry, _ in FAST_SURFACES]
-    print("--- Running WARP test: fast ground, wall and leaf shaders ---")
-    results = []
-    for enabled in (0, 1):
-        with TemporaryDirectory(prefix="eu_shadow_proxy_surfaces_") as tmp_dir:
-            tmp = Path(tmp_dir)
-            shutil.copy2(out_dll, tmp / "d3d11.dll")
-            shutil.copy2(out_test, tmp / "test_proxy.exe")
-            for index, code in enumerate(shaders):
-                (tmp / f"surface_{index}.dxbc").write_bytes(code)
-            (tmp / "eu_shadow_proxy.ini").write_text(
-                f"[ShadowProxy]\nEnabled=1\nLosslessGpuOpt={enabled}\nSniperShadowFocus=0\nLogLevel=2\n", encoding="ascii")
-            run_cmd([str(tmp / "test_proxy.exe"), "--check-fast-surfaces", str(tmp)],
-                    env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
-            replaced = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii").count("shader in use")
-            if replaced != len(FAST_SURFACES) * enabled:
-                raise RuntimeError(f"LosslessGpuOpt={enabled} replaced {replaced} surface shaders")
-            results.append((tmp / "result.bin").read_bytes())
-    stock, ours = results
-    image = 48 * 48 * 4
+    shaders += [compile_hlsl(path.read_bytes(), entry, "vs_5_0", path) for _, _, entry in FAST_SURFACES]
+    with TemporaryDirectory(prefix="eu_shadow_proxy_surfaces_") as tmp_dir:
+        tmp = Path(tmp_dir)
+        shutil.copy2(out_dll, tmp / "d3d11.dll")
+        shutil.copy2(out_test, tmp / "test_proxy.exe")
+        for index, code in enumerate(shaders):
+            (tmp / f"surface_{index}.dxbc").write_bytes(code)
+        (tmp / "eu_shadow_proxy.ini").write_text(
+            f"[ShadowProxy]\nEnabled=1\nLosslessGpuOpt={enabled}\nSniperShadowFocus=0\nLogLevel=2\n", encoding="ascii")
+        run_cmd([str(tmp / "test_proxy.exe"), "--check-fast-surfaces", str(tmp), *vendor_option(brand)],
+                env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+        log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
+        replaced = log.count("shader in use")
+        if replaced != len(FAST_SURFACES) * enabled:
+            raise RuntimeError(f"LosslessGpuOpt={enabled} replaced {replaced} surface shaders")
+        return (tmp / "result.bin").read_bytes(), log
+
+
+def run_fast_surfaces_test(out_dll: Path, out_test: Path, client: Path) -> None:
+    """The replaced ground, wall and leaf shaders must draw exactly what the game's draw."""
+    print("--- Running picture test: fast ground, wall and leaf shaders ---")
+    stock, ours = (draw_fast_surfaces(out_dll, out_test, client, enabled)[0] for enabled in (0, 1))
+    image, found = 48 * 48 * 4, {}
     for start in range(0, len(stock), image):
         a, b = stock[start:start + image], ours[start:start + image]
-        if a == b:
-            continue
-        draw, target = divmod(start // image, 4)
-        effect, stage, _, limit = FAST_SURFACES[draw % len(FAST_SURFACES)]
-        if target == 3:
-            limit = 0
-        worst = max(abs(x - y) for x, y in zip(a, b, strict=True))
-        if worst > limit:
-            raise RuntimeError(f"Fast {effect} #{stage}: draw {draw}, target {target} differs by {worst}")
+        if a != b:
+            draw, target = divmod(start // image, 4)
+            effect, stage, _ = FAST_SURFACES[draw % len(FAST_SURFACES)]
+            pixels = sum(a[i:i + 4] != b[i:i + 4] for i in range(0, image, 4))
+            worst = max(abs(x - y) for x, y in zip(a, b, strict=True))
+            count, most = found.get((effect, stage, target), (0, 0))
+            found[effect, stage, target] = count + pixels, max(most, worst)
+    if found:
+        raise RuntimeError("Fast surfaces differ from the game's: " + "; ".join(
+            f"{effect} #{stage}, target {target}: {count} pixels, by up to {most}" for (effect, stage, target), (count, most) in found.items()))
 
 
 def run_foliage_cull_test(out_dll: Path, out_test: Path, client: Path) -> None:
@@ -989,6 +994,27 @@ def run_query_poll_test(out_dll: Path, out_test: Path) -> None:
         print("--- Running WARP test: query polls ---")
         run_cmd([str(tmp / "test_proxy.exe"), "--check-query-polls"],
                 env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+
+
+def run_hardware_tests(out_dll: Path, out_test: Path, client: Path) -> None:
+    """The picture tests again on this PC's graphics card, whose driver may round differently from the software renderer."""
+    os.environ["EU_SHADOW_PROXY_TEST_HARDWARE"] = "1"
+    try:
+        card = subprocess.run([str(out_test), "--print-card"], capture_output=True, text=True, check=True, cwd=out_test.parent,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.strip()
+        vendor, name = card.split(" ", 1)
+        print(f"--- Picture tests on {name} ---")
+        errors = []
+        for test in (run_empty_pass_test, run_fast_surfaces_test, lambda *a: run_vendor_picture_tests(*a, int(vendor))):
+            try:
+                test(out_dll, out_test, client)
+            except RuntimeError as err:
+                errors.append(str(err))
+        if errors:
+            raise RuntimeError(f"On {name}: " + "\n".join(errors))
+        print(f"[PASS] Every test picture is the same on {name}")
+    finally:
+        del os.environ["EU_SHADOW_PROXY_TEST_HARDWARE"]
 
 
 def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
@@ -1267,6 +1293,7 @@ def main() -> None:
     parser.add_argument("--overwrite-ini", action="store_true", help="overwrite existing win64\\eu_shadow_proxy.ini")
     parser.add_argument("--uninstall", action="store_true", help="remove proxy files from <client>\\win64")
     parser.add_argument("--skip-tests", action="store_true", help="skip automated WARP tests")
+    parser.add_argument("--hardware", action="store_true", help="also compare the test pictures on this PC's graphics card")
     parser.add_argument("--shaders-only", type=Path, metavar="FOLDER", help="Export DXBC without building the DLL")
     args = parser.parse_args()
     if args.shaders_only and (args.install or args.uninstall or args.overwrite_ini):
@@ -1288,6 +1315,8 @@ def main() -> None:
 
         if not args.skip_tests:
             run_warp_tests(out_dll, out_test, client)
+        if args.hardware:
+            run_hardware_tests(out_dll, out_test, client)
 
         if args.install:
             install_proxy(client, out_dll, out_ini, overwrite_ini=args.overwrite_ini)

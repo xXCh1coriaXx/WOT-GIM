@@ -40,7 +40,7 @@ void main(float4 pos : SV_Position, float3 v1 : TEXCOORD0, float2 v2 : TEXCOORD1
         }
     }
     float2 t = nm.wy * 2 - 1;
-    float zz = 1 - t.x * t.x - t.y * t.y, z = sqrt(max(zz, 0.0001));
+    float zz = dot(float3(t, 1), float3(-t, 1)), z = sqrt(max(zz, 0.0001));
     float3 N = float3(z * t.x, zz, z * t.y) * 2 + float3(0, -1, 0);
     N *= rsqrt(dot(N, N));
     float3 G = cross(ddx(v3.xyz), ddy(v3.xyz));

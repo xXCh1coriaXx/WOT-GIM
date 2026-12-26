@@ -53,6 +53,9 @@ const GUID kIID_IDXGIFactory = {
 const GUID kIID_IDXGIAdapter = {
     0x2411e7e1, 0x12ac, 0x4ccf, {0xbd, 0x14, 0x97, 0x98, 0xe8, 0x53, 0x4d, 0xc0}
 };
+// The software renderer, or this PC's graphics card (build_proxy.py --hardware).
+const D3D_DRIVER_TYPE kDriver = std::getenv("EU_SHADOW_PROXY_TEST_HARDWARE") ? D3D_DRIVER_TYPE_HARDWARE : D3D_DRIVER_TYPE_WARP;
+
 const GUID kIID_IDXGIDevice = {
     0x54ec77fa, 0x1377, 0x44e6, {0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c}
 };
@@ -241,7 +244,7 @@ int CheckCinema(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile,
     const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
     ID3D11Device* device = nullptr;
     ID3D11DeviceContext* ctx = nullptr;
-    CHECK_HR(pCreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device,
+    CHECK_HR(pCreateDevice(nullptr, kDriver, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device,
                            nullptr, &ctx), "D3D11CreateDevice(WARP) failed");
     ID3D11PixelShader* gradingPs = nullptr;
     CHECK_HR(device->CreatePixelShader(grading, gradingSize, nullptr, &gradingPs), "Grading PS rejected");
@@ -605,7 +608,7 @@ bool ReplaceDeviceMethod(int slot, void* replacement, void** original, bool ofAd
     HMODULE system = LoadLibraryW(path);
     const auto create = system ? reinterpret_cast<PFN_D3D11CreateDevice>(GetProcAddress(system, "D3D11CreateDevice")) : nullptr;
     ID3D11Device* device = nullptr;
-    if (!create || FAILED(create(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, nullptr))) {
+    if (!create || FAILED(create(nullptr, kDriver, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, nullptr))) {
         return false;
     }
     IDXGIDevice* dxgi = nullptr;
@@ -648,7 +651,7 @@ int CheckFastTaa(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile
     const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
     ID3D11Device* device = nullptr;
     ID3D11DeviceContext* ctx = nullptr;
-    CHECK_HR(pCreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device,
+    CHECK_HR(pCreateDevice(nullptr, kDriver, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device,
                            nullptr, &ctx), "D3D11CreateDevice(WARP) failed");
     ID3D11PixelShader* ps[4] = {};
     for (int i = 0; i < 4; ++i) {
@@ -1047,7 +1050,7 @@ int CheckSsrV34(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile,
     const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
     ID3D11Device* device = nullptr;
     ID3D11DeviceContext* ctx = nullptr;
-    CHECK_HR(pCreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device,
+    CHECK_HR(pCreateDevice(nullptr, kDriver, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device,
                            nullptr, &ctx), "D3D11CreateDevice(WARP) failed");
 
     wchar_t path[MAX_PATH];
@@ -1371,7 +1374,7 @@ int CheckSsrV34(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile,
 int CheckWaterSurface(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder, int count) {
     const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
     ID3D11Device* device = nullptr;
-    CHECK_HR(pCreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device,
+    CHECK_HR(pCreateDevice(nullptr, kDriver, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device,
                            nullptr, nullptr), "D3D11CreateDevice(WARP) failed");
     for (int i = 0; i < count; ++i) {
         wchar_t path[MAX_PATH];
@@ -1399,7 +1402,7 @@ int CheckEmptyPasses(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder,
     const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
     ID3D11Device* device = nullptr;
     ID3D11DeviceContext *ctx = nullptr, *deferred = nullptr;
-    CHECK_HR(pCreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device,
+    CHECK_HR(pCreateDevice(nullptr, kDriver, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device,
                            nullptr, &ctx), "D3D11CreateDevice(WARP) failed");
     CHECK_HR(device->CreateDeferredContext(0, &deferred), "CreateDeferredContext failed");
     wchar_t path[MAX_PATH];
@@ -1694,7 +1697,7 @@ int CheckFastSurfaces(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder
     const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
     ID3D11Device* device = nullptr;
     ID3D11DeviceContext* ctx = nullptr;
-    CHECK_HR(pCreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device,
+    CHECK_HR(pCreateDevice(nullptr, kDriver, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device,
                            nullptr, &ctx), "D3D11CreateDevice(WARP) failed");
     wchar_t path[MAX_PATH];
     uint8_t* bytes = nullptr;
@@ -1872,7 +1875,7 @@ int CheckFoliageCull(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder,
     const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
     ID3D11Device* device = nullptr;
     ID3D11DeviceContext* ctx = nullptr;
-    CHECK_HR(pCreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device,
+    CHECK_HR(pCreateDevice(nullptr, kDriver, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device,
                            nullptr, &ctx), "D3D11CreateDevice(WARP) failed");
     wchar_t path[MAX_PATH];
     uint8_t* bytes = nullptr;
@@ -1988,7 +1991,7 @@ int CheckOwnTankSss(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DComp
 
     SssRig rig;
     const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
-    CHECK_HR(pCreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &rig.device,
+    CHECK_HR(pCreateDevice(nullptr, kDriver, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &rig.device,
                            nullptr, &rig.ctx), "D3D11CreateDevice(WARP) failed");
     ID3D11Device* device = rig.device;
 
@@ -2292,7 +2295,7 @@ static int CheckQueryPolls(PFN_D3D11CreateDevice createDevice) {
 
     ID3D11Device* device = nullptr;
     ID3D11DeviceContext* ctx = nullptr;
-    CHECK_HR(createDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION,
+    CHECK_HR(createDevice(nullptr, kDriver, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION,
                           &device, nullptr, &ctx), "Query test device failed");
     const D3D11_QUERY_DESC desc{D3D11_QUERY_EVENT, 0};
     ID3D11Query* query = nullptr;
@@ -2337,7 +2340,30 @@ static int CheckQueryPolls(PFN_D3D11CreateDevice createDevice) {
     return 0;
 }
 
+// On a laptop, --hardware should use the faster card.
+extern "C" {
+__declspec(dllexport) DWORD NvOptimusEnablement = 1;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
+
+int PrintCard(PFN_D3D11CreateDevice pCreateDevice) {
+    ID3D11Device* device = nullptr;
+    CHECK_HR(pCreateDevice(nullptr, kDriver, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, nullptr), "No device");
+    IDXGIDevice* dxgi = nullptr;
+    IDXGIAdapter* adapter = nullptr;
+    DXGI_ADAPTER_DESC desc{};
+    CHECK_HR(device->QueryInterface(kIID_IDXGIDevice, reinterpret_cast<void**>(&dxgi)), "No DXGI device");
+    CHECK_HR(dxgi->GetAdapter(&adapter), "No adapter");
+    CHECK_HR(adapter->GetDesc(&desc), "No description");
+    std::printf("%u %ls\n", desc.VendorId, desc.Description);
+    SafeRelease(adapter);
+    SafeRelease(dxgi);
+    SafeRelease(device);
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    bool printCard = false;
     UINT expectedScale = 2;
     UINT expectedTreeScale = 0;
     bool hasTreeScale = false;
@@ -2388,6 +2414,8 @@ int main(int argc, char** argv) {
             int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, fastTaaPathBuf, MAX_PATH);
             CHECK(n > 0, "Invalid --check-fast-taa folder");
             checkFastTaa = std::atoi(argv[++i]);
+        } else if (std::strcmp(argv[i], "--print-card") == 0) {
+            printCard = true;
         } else if (std::strcmp(argv[i], "--vendor") == 0 && i + 1 < argc) {
             g_vendor = static_cast<UINT>(std::strtoul(argv[++i], nullptr, 0));
         } else if (std::strcmp(argv[i], "--check-ssr-v34") == 0 && i + 2 < argc) {
@@ -2483,6 +2511,7 @@ int main(int argc, char** argv) {
     CHECK(pCreateDevice != nullptr, "Missing D3D11CreateDevice export");
     CHECK(pCreateDeviceAndSwapChain != nullptr, "Missing D3D11CreateDeviceAndSwapChain export");
 
+    if (printCard) return PrintCard(pCreateDevice);
     if (g_vendor) {  // 8 = IDXGIAdapter::GetDesc
         CHECK(ReplaceDeviceMethod(8, reinterpret_cast<void*>(VendorAdapterDesc), reinterpret_cast<void**>(&g_getAdapterDesc), true),
               "Could not pose as another brand's card");
@@ -2524,7 +2553,7 @@ int main(int argc, char** argv) {
         const D3D_FEATURE_LEVEL requested = D3D_FEATURE_LEVEL_10_0;
         D3D_FEATURE_LEVEL actual{};
         ID3D11Device* device = nullptr;
-        CHECK_HR(pCreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &requested, 1,
+        CHECK_HR(pCreateDevice(nullptr, kDriver, nullptr, 0, &requested, 1,
                                D3D11_SDK_VERSION, &device, &actual, nullptr),
                  "Could not create feature-level 10 WARP device");
         CHECK(actual == requested, "Expected a feature-level 10 device");
@@ -2569,7 +2598,7 @@ int main(int argc, char** argv) {
     for (int probe = 0; probe < 2; ++probe) {  // the game creates two probe devices first
         ID3D11Device* probeDevice = nullptr;
         ID3D11DeviceContext* probeContext = nullptr;
-        CHECK_HR(pCreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, fls, 2, D3D11_SDK_VERSION,
+        CHECK_HR(pCreateDevice(nullptr, kDriver, nullptr, 0, fls, 2, D3D11_SDK_VERSION,
                                &probeDevice, &actualFl, &probeContext),
                  "Probe D3D11CreateDevice(WARP) failed");
         SafeRelease(probeContext);
@@ -2577,7 +2606,7 @@ int main(int argc, char** argv) {
     }
     ID3D11Device* origDevice = nullptr;
     ID3D11DeviceContext* origImmCtx = nullptr;
-    CHECK_HR(pCreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0,
+    CHECK_HR(pCreateDevice(nullptr, kDriver, nullptr, 0,
                            fls, 2, D3D11_SDK_VERSION,
                            &origDevice, &actualFl, &origImmCtx),
              "D3D11CreateDevice(WARP) failed");
