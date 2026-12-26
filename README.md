@@ -34,8 +34,8 @@ Everything is built on your PC from your own game files, and one button removes 
 <img src="docs/images/compare-texture.jpg" alt="E 50 Ausf. M hull: original 2K game texture beside the WOT G.I.M 4x 8K upscale" width="100%" />
 <sub>Tank texture: original 2K and upscaled 8K, zoomed in.</sub>
 
-<img src="docs/images/compare-shadows-steppes.jpg" alt="The same tank shadow on Steppes: blurred on the stock client, sharper with WOT G.I.M" width="100%" />
-<sub>Shadows on Steppes: the same replay moment, enlarged 1.3×, with 3× shadow detail and every graphics option of the test setup on.</sub>
+<img src="docs/images/compare-shadows-super-pershing.jpg" alt="A Super Pershing on Airfield, stock game and with WOT G.I.M: with the mod the wheels and tracks sit in shadow and the shadow edges are clearer" width="100%" />
+<sub>Shadows on Airfield: a Super Pershing in two runs of the same replay, a moment apart, with 3× shadow detail and the full graphics pack on.</sub>
 
 <img src="docs/images/compare-ssr-v35.jpg" alt="Water on Cliff: stock beside WOT G.I.M reflections with finer waves and sharper foam" width="100%" />
 <sub>Water on Cliff: rendered offline from a captured frame. The new water surface is off by default.</sub>
