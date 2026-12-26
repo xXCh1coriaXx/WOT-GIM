@@ -1928,6 +1928,137 @@ int CheckFastSurfaces(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder
     SafeRelease(device);
     return 0;
 }
+// Tank probe: the NVIDIA compute pass must give the two drawn passes' grid, bit for bit. The shaders come from the
+// folder; cells of 8 x 8 to 16 x 16 pixels, with dynamic resolution and all material flags.
+int CheckTankProbe(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder) {
+    constexpr UINT kGridW = 160, kGridH = 90, kMaxCell = 16, kW = kGridW * kMaxCell, kH = kGridH * kMaxCell;
+    const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    ID3D11Device* device = nullptr;
+    ID3D11DeviceContext* ctx = nullptr;
+    CHECK_HR(pCreateDevice(TestAdapter(), kDriver, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device, nullptr, &ctx),
+             "D3D11CreateDevice failed");
+    uint8_t* code[4] = {};
+    size_t size[4] = {};
+    const wchar_t* names[4] = {L"vs", L"sum", L"grid", L"cs"};
+    for (int i = 0; i < 4; ++i) {
+        wchar_t path[MAX_PATH];
+        std::swprintf(path, MAX_PATH, L"%ls\\%ls.dxbc", folder, names[i]);
+        CHECK(ReadFileBytes(path, &code[i], &size[i]), "Failed to read a probe shader");
+    }
+    ID3D11VertexShader* vs = nullptr;
+    ID3D11PixelShader *sum = nullptr, *finish = nullptr;
+    ID3D11ComputeShader* cs = nullptr;
+    CHECK_HR(device->CreateVertexShader(code[0], size[0], nullptr, &vs), "VS rejected");
+    CHECK_HR(device->CreatePixelShader(code[1], size[1], nullptr, &sum), "Sum shader rejected");
+    CHECK_HR(device->CreatePixelShader(code[2], size[2], nullptr, &finish), "Grid shader rejected");
+    CHECK_HR(device->CreateComputeShader(code[3], size[3], nullptr, &cs), "Compute shader rejected");
+
+    static uint32_t depth[kW * kH], flags[kW * kH];
+    uint32_t state = 777;
+    auto random = [&](uint32_t n) {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        return state % n;
+    };
+    for (UINT i = 0; i < kW * kH; ++i) {
+        const UINT object = (i % kW / 23 * 7 + i / kW / 17 * 13) % 41;  // blocks of like depth, some of them tanks or sky
+        float metres = random(97) == 0 ? 0.1f : 0.3f + static_cast<float>(object * object) + static_cast<float>(random(1000)) / 500;
+        if (object == 40) metres = 25000.0f;
+        reinterpret_cast<float&>(depth[i]) = (random(50) ? 1.0f : -1.0f) * metres / 25000.0f;
+        flags[i] = (object % 4 ? random(256) : 5u | random(8) << 5) << 24 | random(0x1000000);
+    }
+    D3D11_TEXTURE2D_DESC desc{kW, kH, 1, 1, DXGI_FORMAT_R32_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0};
+    ID3D11ShaderResourceView *inputs[2] = {}, *sumsSrv = nullptr;
+    for (int i = 0; i < 2; ++i) {
+        const D3D11_SUBRESOURCE_DATA init{i ? flags : depth, kW * 4, 0};
+        ID3D11Texture2D* tex = nullptr;
+        desc.Format = i ? DXGI_FORMAT_B8G8R8A8_UNORM : DXGI_FORMAT_R32_FLOAT;
+        CHECK_HR(device->CreateTexture2D(&desc, &init, &tex), "Input failed");
+        CHECK_HR(device->CreateShaderResourceView(tex, nullptr, &inputs[i]), "SRV failed");
+        SafeRelease(tex);
+    }
+    desc.Width = kGridW;
+    desc.Height = kGridH;
+    desc.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+    ID3D11Texture2D* grids[3] = {};  // sums, drawn grid, computed grid
+    ID3D11RenderTargetView* rtvs[2] = {};
+    ID3D11UnorderedAccessView *uav = nullptr, *noUav = nullptr;
+    for (auto& grid : grids) CHECK_HR(device->CreateTexture2D(&desc, nullptr, &grid), "Grid failed");
+    CHECK_HR(device->CreateRenderTargetView(grids[0], nullptr, &rtvs[0]), "RTV failed");
+    CHECK_HR(device->CreateRenderTargetView(grids[1], nullptr, &rtvs[1]), "RTV failed");
+    CHECK_HR(device->CreateShaderResourceView(grids[0], nullptr, &sumsSrv), "SRV failed");
+    CHECK_HR(device->CreateUnorderedAccessView(grids[2], nullptr, &uav), "UAV failed");
+    desc.BindFlags = 0;
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ID3D11Texture2D* staging[2] = {};
+    for (auto& s : staging) CHECK_HR(device->CreateTexture2D(&desc, nullptr, &s), "Staging texture failed");
+    D3D11_BLEND_DESC add{};
+    add.RenderTarget[0] = {TRUE, D3D11_BLEND_ONE, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD,
+                           D3D11_BLEND_ONE, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, D3D11_COLOR_WRITE_ENABLE_ALL};
+    ID3D11BlendState* blend = nullptr;
+    CHECK_HR(device->CreateBlendState(&add, &blend), "Blend state failed");
+    const D3D11_BUFFER_DESC bd{16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
+    ID3D11Buffer* cb = nullptr;
+    CHECK_HR(device->CreateBuffer(&bd, nullptr, &cb), "Constants failed");
+    const D3D11_VIEWPORT vp{0, 0, kGridW, kGridH, 0, 1};
+    ctx->RSSetViewports(1, &vp);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    const UINT used[][2] = {{1920, 1080}, {2560, 1440}, {1280, 720}, {1366, 768}, {1613, 907}, {1600, 1200}};
+    for (const auto& u : used) {
+        const UINT params[4] = {(u[0] + kGridW - 1) / kGridW, (u[1] + kGridH - 1) / kGridH, u[0], u[1]};
+        const FLOAT zero[4] = {};
+        ID3D11ShaderResourceView* none[3] = {};
+        ctx->UpdateSubresource(cb, 0, nullptr, params, 0, 0);
+        ctx->ClearRenderTargetView(rtvs[0], zero);
+        ctx->OMSetRenderTargets(1, &rtvs[0], nullptr);
+        ctx->OMSetBlendState(blend, nullptr, ~0u);
+        ctx->VSSetShader(vs, nullptr, 0);
+        ctx->PSSetShader(sum, nullptr, 0);
+        ctx->PSSetShaderResources(0, 2, inputs);
+        ctx->PSSetConstantBuffers(0, 1, &cb);
+        ctx->DrawInstanced(3, ((params[0] + 15) / 16) * ((params[1] + 7) / 8), 0, 0);
+        ctx->OMSetRenderTargets(1, &rtvs[1], nullptr);
+        ctx->OMSetBlendState(nullptr, nullptr, ~0u);
+        ctx->PSSetShader(finish, nullptr, 0);
+        ctx->PSSetShaderResources(2, 1, &sumsSrv);
+        ctx->Draw(3, 0);
+        ctx->PSSetShaderResources(0, 3, none);
+        ctx->CSSetShader(cs, nullptr, 0);
+        ctx->CSSetShaderResources(0, 2, inputs);
+        ctx->CSSetConstantBuffers(0, 1, &cb);
+        ctx->CSSetUnorderedAccessViews(0, 1, &uav, nullptr);
+        ctx->Dispatch(kGridW, kGridH, 1);
+        ctx->CSSetUnorderedAccessViews(0, 1, &noUav, nullptr);
+        D3D11_MAPPED_SUBRESOURCE map[2];
+        UINT different = 0, tanks = 0;
+        float worst = 0.0f;
+        for (int i = 0; i < 2; ++i) {
+            ctx->CopyResource(staging[i], grids[i + 1]);
+            CHECK_HR(ctx->Map(staging[i], 0, D3D11_MAP_READ, 0, &map[i]), "Map failed");
+        }
+        for (UINT y = 0; y < kGridH; ++y) {
+            const float* a = reinterpret_cast<const float*>(static_cast<const uint8_t*>(map[0].pData) + y * map[0].RowPitch);
+            const float* b = reinterpret_cast<const float*>(static_cast<const uint8_t*>(map[1].pData) + y * map[1].RowPitch);
+            for (UINT x = 0; x < 4 * kGridW; ++x) {
+                different += a[x] != b[x];
+                worst = std::max(worst, std::fabs(a[x] - b[x]) / std::max(std::fabs(a[x]), 1e-6f));
+                tanks += x % 4 == 0 && a[x] > 0.0f;
+            }
+        }
+        for (int i = 0; i < 2; ++i) ctx->Unmap(staging[i], 0);
+        std::printf("Tank probe %ux%u: %u different values, worst %.2g, %u cells with a tank\n", u[0], u[1], different,
+                    static_cast<double>(worst), tanks);
+        CHECK(tanks > 100, "The probe test must contain tanks");
+        CHECK(worst <= 1e-5f, "The compute probe does not match the drawn one");
+    }
+    SafeRelease(ctx);
+    SafeRelease(device);
+    return 0;
+}
+
 // Foliage cull: the game's leaf pre-pass VS (wg_spt_leaves #4) and depth pyramid PS (hierarchical_z #8),
 // real bytecode from the client, through the proxy. A leaf draw before any pyramid draws stock; after a
 // pyramid draw it gets the culling GS, and the game's GS state comes back unchanged. The second pyramid draw has no
@@ -2438,7 +2569,7 @@ int main(int argc, char** argv) {
     int checkOwnTankSss = -1;
     int checkFoliageCull = -1;
     int checkEmptyPasses = -1;
-    bool checkFastSurfaces = false;
+    bool checkFastSurfaces = false, checkTankProbe = false;
     wchar_t emptyPassPathBuf[MAX_PATH]{};
     wchar_t foliagePathBuf[MAX_PATH]{};
     int checkFastTaa = -1;
@@ -2492,6 +2623,10 @@ int main(int argc, char** argv) {
             int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, emptyPassPathBuf, MAX_PATH);
             CHECK(n > 0, "Invalid --check-fast-surfaces folder");
             checkFastSurfaces = true;
+        } else if (std::strcmp(argv[i], "--check-tank-probe") == 0 && i + 1 < argc) {
+            int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, emptyPassPathBuf, MAX_PATH);
+            CHECK(n > 0, "Invalid --check-tank-probe folder");
+            checkTankProbe = true;
         } else if (std::strcmp(argv[i], "--check-empty-passes") == 0 && i + 2 < argc) {
             int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, emptyPassPathBuf, MAX_PATH);
             CHECK(n > 0, "Invalid --check-empty-passes folder");
@@ -2596,6 +2731,7 @@ int main(int argc, char** argv) {
     }
 
     if (checkFastSurfaces) return CheckFastSurfaces(pCreateDevice, emptyPassPathBuf);
+    if (checkTankProbe) return CheckTankProbe(pCreateDevice, emptyPassPathBuf);
     if (checkEmptyPasses >= 0) {
         return CheckEmptyPasses(pCreateDevice, emptyPassPathBuf, static_cast<uint32_t>(checkEmptyPasses));
     }

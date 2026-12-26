@@ -231,6 +231,7 @@ SHADERS = {
         ("kTankProbeVs", "tank_probe.hlsl", "vs_main", "vs_5_0", ()),
         ("kTankProbeSumPs", "tank_probe.hlsl", "sum_main", "ps_5_0", ()),
         ("kTankProbePs", "tank_probe.hlsl", "main", "ps_5_0", ()),
+        ("kTankProbeCs", "../nvidia/kTankProbeCs.hlsl", "cs_main", "cs_5_0", ()),  # NVIDIA only: see sniper_focus.cpp
     ),
     "own_tank_sss": (
         ("kOwnTankSssVs", "own_tank_sss.hlsl", "vs_main", "vs_5_0", ()),
@@ -286,7 +287,9 @@ NOT_DRAWN = {"kFastTaaResolve", "kFastTaaOutput"}
 def vendor_shaders() -> list[tuple[str, str, Path]]:
     """(brand, name of the main shader it replaces, file) for everything in shaders/nvidia and shaders/amd."""
     groups = {row[0]: group for group, rows in SHADERS.items() for row in rows}
-    found = [(brand, path.stem, path) for brand in VENDORS for path in sorted((SHADER_DIR / brand).glob("*.hlsl"))]
+    own = {(SHADER_DIR / "main" / row[1]).resolve() for rows in SHADERS.values() for row in rows}  # not versions
+    found = [(brand, path.stem, path) for brand in VENDORS for path in sorted((SHADER_DIR / brand).glob("*.hlsl"))
+             if path.resolve() not in own]
     for brand, symbol, path in found:
         if symbol not in groups:
             raise RuntimeError(f"{brand}/{path.name} is not named after a main shader in SHADERS")
@@ -947,6 +950,21 @@ def run_fast_surfaces_test(out_dll: Path, out_test: Path, client: Path) -> None:
             f"{effect} #{stage}, target {target}: {count} pixels, by up to {most}" for (effect, stage, target), (count, most) in found.items()))
 
 
+def run_tank_probe_test(out_dll: Path, out_test: Path, client: Path) -> None:
+    """The NVIDIA compute probe must give the same grid as the drawn one."""
+    print("--- Running tank probe test ---")
+    with TemporaryDirectory(prefix="eu_shadow_proxy_probe_") as tmp_dir:
+        tmp = Path(tmp_dir)
+        shutil.copy2(out_dll, tmp / "d3d11.dll")
+        shutil.copy2(out_test, tmp / "test_proxy.exe")
+        for (_, filename, entry, profile, _), name in zip(SHADERS["tank_probe"], ("vs", "sum", "grid", "cs"), strict=True):
+            path = SHADER_DIR / "main" / filename
+            (tmp / f"{name}.dxbc").write_bytes(compile_hlsl(path.read_bytes(), entry, profile, path))
+        run_cmd([str(tmp / "test_proxy.exe"), "--check-tank-probe", str(tmp)],
+                env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+    print("[PASS] tank probe: the compute version gives the drawn version's grid")
+
+
 def run_foliage_cull_test(out_dll: Path, out_test: Path, client: Path) -> None:
     from shadows.effect import extract_stages  # noqa: PLC0415
 
@@ -1021,7 +1039,7 @@ def run_hardware_tests(out_dll: Path, out_test: Path, client: Path, wanted: str)
         vendor, name = card.stdout.strip().split(" ", 1)
         print(f"--- Picture tests on {name} ---")
         errors = []
-        for test in (run_empty_pass_test, run_fast_surfaces_test, lambda *a: run_vendor_picture_tests(*a, int(vendor))):
+        for test in (run_empty_pass_test, run_fast_surfaces_test, run_tank_probe_test, lambda *a: run_vendor_picture_tests(*a, int(vendor))):
             try:
                 test(out_dll, out_test, client)
             except RuntimeError as err:
@@ -1044,6 +1062,7 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
     run_water_surface_test(out_dll, out_test, client)
     run_empty_pass_test(out_dll, out_test, client)
     run_fast_surfaces_test(out_dll, out_test, client)
+    run_tank_probe_test(out_dll, out_test, client)
     run_foliage_cull_test(out_dll, out_test, client)
     run_scenery_detail_test(out_test, client)
     stage7_dxbc = extract_patched_stage7_dxbc(client)

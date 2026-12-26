@@ -63,16 +63,20 @@ public:
     static constexpr UINT kGridH = 90;
     static constexpr UINT kBlockW = 16;  // pixels one instance of the sum pass covers (tank_probe.hlsl kBlock)
     static constexpr UINT kBlockH = 8;
+    static constexpr UINT kComputeCell = 16;  // largest cell side in pixels that kTankProbeCs.hlsl covers
 
 private:
     bool EnsurePipeline(ID3D11Device* device);
     void Reduce(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* depth, UINT usedW, UINT usedH);
+    void ReduceCompute(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* depth);
 
     static constexpr UINT kRing = 3;
     bool m_failed = false;
     ID3D11VertexShader* m_vs = nullptr;
     ID3D11PixelShader* m_sumPs = nullptr;
     ID3D11PixelShader* m_ps = nullptr;
+    ID3D11ComputeShader* m_cs = nullptr;  // both pixel passes in one; NVIDIA only, null elsewhere
+    ID3D11UnorderedAccessView* m_gridUav = nullptr;
     ID3D11Buffer* m_cb = nullptr;
     ID3D11DepthStencilState* m_noDepth = nullptr;
     ID3D11BlendState* m_addBlend = nullptr;
