@@ -818,6 +818,32 @@ int CheckFastTaa(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile
     }
     ID3D11Texture2D* scratch = nullptr;
     CHECK_HR(device->CreateTexture2D(&desc, nullptr, &scratch), "Scratch failed");
+    // The game clears its outline mask before TAA and overlays it after. Our TAA in between must not make the
+    // skipper forget that the mask is empty: build_proxy.py expects a skip in the log.
+    ID3D11Texture2D* maskTex = nullptr;
+    ID3D11RenderTargetView* maskRtv = nullptr;
+    ID3D11ShaderResourceView* maskSrv = nullptr;
+    ID3D11PixelShader* overlayPs = nullptr;
+    ID3D11BlendState* overlayBlend = nullptr;
+    if (mode == 1) {
+        D3D11_TEXTURE2D_DESC mask = desc;
+        mask.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        CHECK_HR(device->CreateTexture2D(&mask, nullptr, &maskTex), "Outline mask failed");
+        CHECK_HR(device->CreateRenderTargetView(maskTex, nullptr, &maskRtv), "Outline mask RTV failed");
+        CHECK_HR(device->CreateShaderResourceView(maskTex, nullptr, &maskSrv), "Outline mask SRV failed");
+        wchar_t path[MAX_PATH];
+        std::swprintf(path, MAX_PATH, L"%ls\\outline.dxbc", folder);
+        uint8_t* bytes = nullptr;
+        size_t size = 0;
+        CHECK(ReadFileBytes(path, &bytes, &size), "Failed to read the outline overlay");
+        CHECK_HR(device->CreatePixelShader(bytes, size, nullptr, &overlayPs), "Outline overlay rejected");
+        std::free(bytes);
+        D3D11_BLEND_DESC overlay = bd;
+        overlay.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
+        overlay.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+        overlay.RenderTarget[0].DestBlend = overlay.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_INV_SRC_ALPHA;
+        CHECK_HR(device->CreateBlendState(&overlay, &overlayBlend), "Overlay blend state failed");
+    }
     D3D11_SAMPLER_DESC sd{};
     sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
     sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
@@ -903,6 +929,8 @@ int CheckFastTaa(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile
         ctx->PSSetShaderResources(0, 5, none);
         ctx->OMSetBlendState(nullptr, nullptr, 0xffffffffu);
         ctx->PSSetConstantBuffers(0, 4, cb);
+        const float empty[4] = {};
+        if (maskRtv) ctx->ClearRenderTargetView(maskRtv, empty);
         ctx->OMSetRenderTargets(1, &rtv[1], nullptr);  // #9: HDR -> TAA space
         ID3D11ShaderResourceView* pre[2] = {srv[0], luminance};
         ctx->PSSetShaderResources(0, 2, pre);
@@ -970,6 +998,14 @@ int CheckFastTaa(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile
         SafeRelease(bound);
         SafeRelease(t0);
         ctx->PSSetShaderResources(0, 5, none);
+        if (maskSrv) {
+            ctx->PSSetShaderResources(0, 1, &maskSrv);
+            ctx->PSSetShader(overlayPs, nullptr, 0);
+            ctx->OMSetBlendState(overlayBlend, nullptr, 0xffffffffu);
+            ctx->Draw(3, 0);
+            ctx->OMSetBlendState(nullptr, nullptr, 0xffffffffu);
+            ctx->PSSetShaderResources(0, 5, none);
+        }
         if (detailed) {
             D3D11_TEXTURE2D_DESC copy = desc;
             copy.BindFlags = 0;

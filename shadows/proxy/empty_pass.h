@@ -26,6 +26,7 @@ public:
     // Around every draw. Before returns false if the draw must be left out.
     bool Before(ID3D11DeviceContext* ctx);
     void After(ID3D11DeviceContext* ctx);
+    void DrawLeftOut(ID3D11DeviceContext* ctx);  // our pass stood in for this draw and wrote its targets
     void DropFrame(ID3D11DeviceContext* ctx);  // forgets all but the interface layer
     void DropAll(ID3D11DeviceContext* ctx);
     void EndFrame(ID3D11DeviceContext* ctx);   // ClearState: nothing stays bound

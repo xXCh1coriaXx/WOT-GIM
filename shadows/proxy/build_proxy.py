@@ -646,6 +646,9 @@ def run_fast_taa_test(out_dll: Path, out_test: Path, client: Path, cases=TAA_CAS
     with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg, \
          ZipFile(BytesIO(pkg.read("shaders/gpu_particles/resolve_oit.10.dx11.fxo"))) as fxo:
         particle_composite = extract_stages(fxo.read("effect"))[4]
+    with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg, \
+         ZipFile(BytesIO(pkg.read("shaders/edgeDetect/transfer.10.dx11.fxo"))) as fxo:
+        outline_overlay = extract_stages(fxo.read("effect"))[21]
     for mode, brand in cases:
         fast = int(mode > 0)
         with TemporaryDirectory(prefix="eu_shadow_proxy_taa_") as tmp_dir:
@@ -655,6 +658,7 @@ def run_fast_taa_test(out_dll: Path, out_test: Path, client: Path, cases=TAA_CAS
             for name, index in (("pre", 9), ("resolve", 1), ("output", 10)):
                 (tmp / f"{name}.dxbc").write_bytes(stages[index])
             (tmp / "particles.dxbc").write_bytes(particle_composite)
+            (tmp / "outline.dxbc").write_bytes(outline_overlay)
             (tmp / "eu_shadow_proxy.ini").write_text(
                 f"[ShadowProxy]\nEnabled=1\nFastTAA={fast}\nTAAJitter={16 if mode in (1, 3, 4, 5) else 4}\nLogLevel=2\n",
                 encoding="ascii")
@@ -677,6 +681,8 @@ def run_fast_taa_test(out_dll: Path, out_test: Path, client: Path, cases=TAA_CAS
                 raise RuntimeError("Proxy drew a skipped #9 at the wrong time")
             if ("TAA jitter: 16 positions" in log) != (mode in (1, 3, 4, 5)):
                 raise RuntimeError("TAAJitter did not take the offset table as set")
+            if mode == 1 and "Empty pass b5308a060ce08689: first skip" not in log:
+                raise RuntimeError("Fast TAA made the proxy forget that the tank outline is empty")
             frames = (tmp / "result.bin").read_bytes() if mode == 5 else b""
     return frames, log
 

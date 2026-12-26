@@ -140,6 +140,11 @@ void Skipper::CloseCount(ID3D11DeviceContext* ctx) {
     m_open = kNone;
 }
 
+void Skipper::DrawLeftOut(ID3D11DeviceContext* ctx) {
+    CloseCount(ctx);
+    for (UINT i = 0; i < m_targetCount; ++i) Written(m_targets[i]);
+}
+
 void Skipper::DropFrame(ID3D11DeviceContext* ctx) {
     CloseCount(ctx);
     for (Zero& z : m_zeros) {

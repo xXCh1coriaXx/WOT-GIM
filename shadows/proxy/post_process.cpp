@@ -201,7 +201,7 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
         if (!m_device->BeforeTaaDraw(m_real, m_taaStage)) {
             DrawUnlessEmpty([&] { m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation); });
         } else {
-            m_device->EmptyPasses().DropFrame(m_real);  // ours wrote the game's targets
+            m_device->EmptyPasses().DrawLeftOut(m_real);
         }
         m_device->AfterTaaDraw(m_real, m_taaStage);
         return;
@@ -212,7 +212,7 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
         if (!m_device->BeforeSsrDraw(m_real, m_ssrStage)) {
             DrawUnlessEmpty([&] { m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation); });
         } else {
-            m_device->EmptyPasses().DropFrame(m_real);  // ours wrote the game's targets
+            m_device->SsrDrawLeftOut(m_real);
         }
         m_device->AfterSsrDraw(m_real, m_ssrStage);
         return;
@@ -249,7 +249,7 @@ void STDMETHODCALLTYPE ProxyContext::Draw(UINT VertexCount, UINT StartVertexLoca
         if (!m_device->BeforeTaaDraw(m_real, m_taaStage)) {
             DrawUnlessEmpty([&] { m_real->Draw(VertexCount, StartVertexLocation); });
         } else {
-            m_device->EmptyPasses().DropFrame(m_real);  // ours wrote the game's targets
+            m_device->EmptyPasses().DrawLeftOut(m_real);
         }
         m_device->AfterTaaDraw(m_real, m_taaStage);
         return;
@@ -260,7 +260,7 @@ void STDMETHODCALLTYPE ProxyContext::Draw(UINT VertexCount, UINT StartVertexLoca
         if (!m_device->BeforeSsrDraw(m_real, m_ssrStage)) {
             DrawUnlessEmpty([&] { m_real->Draw(VertexCount, StartVertexLocation); });
         } else {
-            m_device->EmptyPasses().DropFrame(m_real);  // ours wrote the game's targets
+            m_device->SsrDrawLeftOut(m_real);
         }
         m_device->AfterSsrDraw(m_real, m_ssrStage);
         return;

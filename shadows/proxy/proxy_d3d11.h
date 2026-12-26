@@ -208,6 +208,12 @@ public:
         return ssr_v34::Stage::None;
     }
     bool BeforeSsrDraw(ID3D11DeviceContext* ctx, ssr_v34::Stage stage) { return m_ssrV34.BeforeDraw(m_real, ctx, stage); }
+    // Our reflection filters stood in for a draw: they wrote these two.
+    void SsrDrawLeftOut(ID3D11DeviceContext* ctx) {
+        EmptyPasses().DrawLeftOut(ctx);
+        EmptyPasses().Written(m_ssrV34.SsrTarget());
+        EmptyPasses().Written(m_ssrV34.WaterTarget());
+    }
     void AfterSsrDraw(ID3D11DeviceContext* ctx, ssr_v34::Stage stage) { m_ssrV34.AfterDraw(ctx, stage); }
     void ObserveSsrLitTarget(ID3D11DeviceContext* ctx) {
         if (!m_ssrV34.NeedsLitCapture()) return;
