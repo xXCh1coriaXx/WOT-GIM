@@ -9,6 +9,7 @@
 #include "ui_pacer.h"
 
 #include <stdint.h>
+#include <initializer_list>
 #include <string.h>
 
 namespace {
@@ -83,6 +84,11 @@ static void __fastcall Hook_GfxNodeChanges(void* hal, void* context, uint8_t** p
 }
 
 static uint8_t* g_optRebuildTail = nullptr;
+using PFN_GfxNode = void(__fastcall*)(uint8_t* node);
+static PFN_GfxNode g_fnUpdateText = nullptr;
+static PFN_GfxNode g_origChildrenOpt = nullptr;
+static playlist::WalkOrder g_playOrders[4], g_textOrders[4];
+static unsigned g_oldestPlayOrder = 0, g_oldestTextOrder = 0;
 static unsigned long long g_sfOptFastLinks = 0;
 static unsigned long long g_sfOptFallbacks = 0;
 static unsigned long long g_sfMarkCalls = 0;
@@ -296,6 +302,25 @@ static void __fastcall Hook_RemoveFromOptPlayList(void* node) {
     g_origRemoveFromOptPlayList(node);
 }
 
+static void __fastcall UpdateChangedText(uint8_t* movie) {
+    auto* order = GetCurrentThreadId() == g_uiMainTid
+        ? &playlist::WalkOrder::Begin(g_textOrders, g_oldestTextOrder, movie) : nullptr;
+    playlist::UpdateChangedText(movie, order, g_fnUpdateText);
+}
+
+// Refreshes the play-list state of every child, reading each one. Fetch them together instead of one by one.
+static void __fastcall Hook_GfxChildrenOpt(uint8_t* node) {
+    auto* child = *reinterpret_cast<uint8_t* const* const*>(node + 0xd8);
+    const uint64_t count = *reinterpret_cast<const uint64_t*>(node + 0xe0);
+    for (uint64_t i = 0; i < count && i < 32; ++i) {
+        const uint8_t* c = child[i * 2];
+        playlist::Prefetch(c);
+        playlist::Prefetch(c + 0x6a);
+        playlist::Prefetch(c + 0xb8);
+    }
+    g_origChildrenOpt(node);
+}
+
 static void __fastcall Hook_GfxAdvancePlayList(void* rawMovieImpl, uint8_t nextFrame, float frameCatchUp) {
     if (GetCurrentThreadId() != g_uiMainTid || !g_battleUi)
         return g_origAdvance(rawMovieImpl, nextFrame, frameCatchUp);
@@ -405,18 +430,16 @@ static void __fastcall Hook_GfxAdvancePlayList(void* rawMovieImpl, uint8_t nextF
         return;
     }
 
+    auto& order = playlist::WalkOrder::Begin(g_playOrders, g_oldestPlayOrder, movieImpl);
     uint8_t* node = *reinterpret_cast<uint8_t* const*>(movieImpl + 0x5330);
     while (node != nullptr) {
         uint8_t* next = *reinterpret_cast<uint8_t* const*>(node + 0xa0);
-        if (next != nullptr) {
-            _mm_prefetch(reinterpret_cast<const char*>(next), _MM_HINT_T0);
-            _mm_prefetch(reinterpret_cast<const char*>(next + 0x40), _MM_HINT_T0);
-            _mm_prefetch(reinterpret_cast<const char*>(next + 0x80), _MM_HINT_T0);
-            _mm_prefetch(reinterpret_cast<const char*>(next + 0xc0), _MM_HINT_T0);
-            uint8_t* next2 = *reinterpret_cast<uint8_t* const*>(next + 0xa0);
-            if (next2 != nullptr) {
-                _mm_prefetch(reinterpret_cast<const char*>(next2 + 0x80), _MM_HINT_T0);
-            }
+        for (const uint8_t* soon : {order.Visit(node), static_cast<const uint8_t*>(next)}) {
+            if (!soon) continue;
+            playlist::Prefetch(soon);
+            playlist::Prefetch(soon + 0x40);
+            playlist::Prefetch(soon + 0x80);
+            playlist::Prefetch(soon + 0xc0);
         }
         uint16_t w6a = *reinterpret_cast<const uint16_t*>(node + 0x6a);
         if (!(w6a & 0x10u)) {
@@ -561,6 +584,34 @@ void InitUiPacer(DWORD mainThreadId) {
     }
 
     // V12/V13: OcclusionQuery 0x32cef20 left stock (early abort causes 0xffff overdraw).
+
+    // The text list walk sits inside a larger function: r13 must end up 0, rbx and rdi are dead after it.
+    static const uint8_t kTextWalk[] = {
+        0x49,0x8b,0x9f,0x78,0x53,0x00,0x00, 0x49,0x8d,0x87,0x70,0x53,0x00,0x00, 0x48,0x85,0xc0, 0x48,0x8d,0x78,0xf0,
+        0x41,0xbd,0x00,0x00,0x00,0x00, 0x49,0x0f,0x44,0xfd, 0x48,0x3b,0xdf, 0x74,0x17, 0x44,0x38,0xab,0xd0,0x00,0x00,0x00,
+        0x7d,0x08, 0x48,0x8b,0xcb, 0xe8,0xd3,0x6a,0x07,0x00, 0x48,0x8b,0x5b,0x18, 0xeb,0xe4
+    };
+    uint8_t textCall[] = {
+        0x45,0x33,0xed, 0x49,0x8b,0xcf, 0x48,0xb8,0,0,0,0,0,0,0,0, 0xff,0xd0, 0xeb,0x27 // xor r13d,r13d; rcx = movie; call; skip the rest
+    };
+    static_assert(sizeof(kTextWalk) == sizeof(textCall) + 0x27, "text walk length");
+    PFN_GfxNode updateChangedText = &UpdateChangedText;
+    memcpy(textCall + 8, &updateChangedText, sizeof(updateChangedText));
+    g_fnUpdateText = reinterpret_cast<PFN_GfxNode>(imgBase + RVA_CPU_GFX_TEXT_UPDATE);
+    auto* textWalk = reinterpret_cast<uint8_t*>(imgBase + RVA_CPU_GFX_TEXT_LIST_WALK);
+    const bool textOk = memcmp(textWalk, kTextWalk, sizeof(kTextWalk)) == 0 &&
+                        PatchMemoryBytes(textWalk, nullptr, textCall, sizeof(textCall));
+
+    static const uint8_t kChildrenPrologue[17] = {
+        0x40,0x55, 0x41,0x56, 0x41,0x57, 0x48,0x83,0xec,0x20, 0x44,0x8b,0xb1,0xb8,0x00,0x00,0x00
+    };
+    auto* childrenOpt = reinterpret_cast<uint8_t*>(imgBase + RVA_CPU_GFX_CHILDREN_OPT);
+    void* tChildren = nullptr;
+    const bool childrenOk = memcmp(childrenOpt, kChildrenPrologue, sizeof(kChildrenPrologue)) == 0 &&
+                            InstallDetour64(childrenOpt, reinterpret_cast<void*>(&Hook_GfxChildrenOpt),
+                                            sizeof(kChildrenPrologue), &tChildren);
+    g_origChildrenOpt = reinterpret_cast<PFN_GfxNode>(tChildren);
+    OptLog(1, "GFx list prefetch: text=%d children=%d", textOk, childrenOk);
 
     // V11 #3a: Scaleform GFx O(N) playlist rebuild (0x17e9d70 + 0x184ca80 + 0x184cb90)
     static const uint8_t kAdvListPrologue[15] = {
