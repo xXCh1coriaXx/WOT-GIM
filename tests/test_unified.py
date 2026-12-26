@@ -320,7 +320,7 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 mock.patch.object(core_planner, "resolve_attachment_assets", return_value=resolved),
                 mock.patch.object(attachment_textures, "upscaled_top", side_effect=upscale) as encode,
             ):
-                assets = unified_core.resolve_selected_attachment_textures(str(game), [25, 30])
+                assets = unified_core.resolve_selected_attachment_textures(str(game), {"attachment_ids": [25, 30]})
                 built_path = attachment_textures.build_attachment_wotmod(
                     str(game), str(out), assets,
                     upscale_mode="ai", compute_mode="auto",
@@ -334,6 +334,15 @@ class TestUnifiedWebGUI(unittest.TestCase):
                 installed = mods / attachment_textures.ATTACHMENT_WOTMOD
                 self.assertTrue(attachment_textures.is_attachment_archive(installed))
                 self.assertEqual(unified_core.attachment_package_status(str(game), str(out), str(mods), config)["action"], "")
+                # A tank's 3D style is listed as an attachment too; the enabled tank's own package holds those files.
+                tank = {"nation": "german", "vehicle_dir": "G73_E50_Ausf_M", "enabled": True}
+                asset["entry"] = "vehicles/german/G73_E50_Ausf_M/_skin/Style/Style_AM_hd.dds"
+                owned = {**config, "tanks": [tank]}
+                self.assertEqual(unified_core.resolve_selected_attachment_textures(str(game), owned), [])
+                self.assertEqual(unified_core.attachment_package_status(str(game), str(out), str(mods), owned)["action"], "remove")
+                off = {**config, "tanks": [{**tank, "enabled": False}]}
+                self.assertEqual(len(unified_core.resolve_selected_attachment_textures(str(game), off)), 1)
+                asset["entry"] = entry
                 deselected = {**config, "attachment_ids": []}
                 plan = unified_core.plan_sync(str(game), str(out), deselected)
                 self.assertEqual(plan["attachments_action"], "remove")

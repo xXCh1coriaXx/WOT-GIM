@@ -305,6 +305,7 @@ async function checkGameRunning() {
     if (Boolean(running) !== state.gameRunning) {
       state.gameRunning = Boolean(running);
       if (state.gameRunning) markOutcomePlayed();
+      syncAmbience();
       renderGameStatus();
       renderApplyArea();
     }

@@ -359,8 +359,19 @@ def _selected_attachment_textures(ids: Sequence[int], items: dict) -> list[dict]
     return [unique[key] for key in sorted(unique)]
 
 
-def resolve_selected_attachment_textures(game_dir: str, ids: Sequence[int]) -> list[dict]:
-    return _selected_attachment_textures(ids, resolve_attachment_assets(game_dir, ids))
+def _without_tank_textures(assets: list[dict], config: dict[str, Any]) -> list[dict]:
+    """Drop textures in an enabled tank's folder: its own package holds them, and the game rejects a package
+    that shares a file with another one. A tank's 3D style is listed among its attachments."""
+    owned = tuple(
+        f"vehicles/{tank.get('nation')}/{tank.get('vehicle_dir')}/".casefold()
+        for tank in config.get("tanks") or () if tank.get("enabled", True)
+    )
+    return [asset for asset in assets if not asset["entry"].casefold().startswith(owned)]
+
+
+def resolve_selected_attachment_textures(game_dir: str, config: dict[str, Any]) -> list[dict]:
+    ids = selected_attachment_ids(config)
+    return _without_tank_textures(_selected_attachment_textures(ids, resolve_attachment_assets(game_dir, ids)), config)
 
 
 def attachment_package_status(game_dir: str, out_dir: str, mods_dir: str, config: dict[str, Any],
@@ -388,7 +399,10 @@ def attachment_package_status(game_dir: str, out_dir: str, mods_dir: str, config
         status["items"] = [{"id": item_id, "name": item["name"], "textures": [
             {key: tex.get(key) for key in ("entry", "width", "height", "format")} for tex in item.get("textures") or []
         ]} for item_id, item in selected.items()]
-        assets = _selected_attachment_textures(ids, selected)
+        assets = _without_tank_textures(_selected_attachment_textures(ids, selected), config)
+        if not assets:
+            status["action"] = "remove" if status["installed"] else ""
+            return status
         status["built"] = local.is_file() and attachment_archive_matches(
             local, assets, upscale_mode=config.get("upscale_mode", "ai"), scale=effective_attachment_scale(config), verify_members=verify_members)[0]
         if not status["built"]:

@@ -1264,7 +1264,7 @@ fn handle_get(
                 .unwrap_or(Value::Null);
             let mut reply = Map::new();
             reply.insert("tab".into(), tab);
-            for key in ["interface_mode", "welcome_done"] {
+            for key in ["interface_mode", "welcome_done", "declined_customization"] {
                 if let Some(value) = st.get(key) {
                     reply.insert(key.into(), value.clone());
                 }
@@ -2348,7 +2348,7 @@ fn handle_mutating(
             };
             if !obj.contains_key("tab") && !obj.contains_key("dirty") && !obj.contains_key("settings_section")
                 && !obj.contains_key("interface_mode") && !obj.contains_key("welcome_done") && !obj.contains_key("audio")
-                && !obj.contains_key("favorite_vehicles") {
+                && !obj.contains_key("favorite_vehicles") && !obj.contains_key("declined_customization") {
                 return send_json(stream, 400, &json!({"error": "Invalid ui-state data"}), false, close);
             }
             let mut changes = Map::new();
@@ -2421,6 +2421,18 @@ fn handle_mutating(
                     }
                 }
                 changes.insert("favorite_vehicles".into(), Value::Array(clean));
+            }
+            if let Some(declined) = obj.get("declined_customization") {
+                let valid = declined.as_array().is_some_and(|items| {
+                    items.len() <= 5000
+                        && items.iter().all(|v| {
+                            v.as_str().is_some_and(|s| !s.is_empty() && s.len() <= 260 && !s.chars().any(char::is_control))
+                        })
+                });
+                if !valid {
+                    return send_json(stream, 400, &json!({"error": "Invalid declined_customization"}), false, close);
+                }
+                changes.insert("declined_customization".into(), declined.clone());
             }
             if let Some(sec) = obj.get("settings_section") {
                 let Some(ss) = sec.as_str().filter(|s| valid_ui_tab(s)) else {

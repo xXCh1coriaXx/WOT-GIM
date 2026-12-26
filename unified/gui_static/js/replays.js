@@ -1,5 +1,6 @@
 import { $, debounce, escapeHtml, formatBytes, state, toast } from "./state.js";
 import { apiFetch } from "./api.js";
+import { syncAmbience } from "./audio.js";
 import { triggerAction } from "./core.js";
 import {
   filterReplays, formatThousands, groupByDay, modeNote, replayDate, replayModeView, replayRowLabel, replayTank,
@@ -357,6 +358,7 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
     if (state.f10Starting) return;
     state.f10Starting = true;
     state.replayOpening = path;
+    syncAmbience();
     setReplayStatus("Starting the replay for F10. Loading RenderDoc takes a little longer.");
     renderReplayList();
     let started = false;
@@ -377,6 +379,7 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
         replayOpeningTimer = null;
         if (state.replayOpening === path) {
           state.replayOpening = "";
+          syncAmbience();
           renderReplayList();
         }
       }, started ? 10000 : 0);
@@ -433,6 +436,7 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
     if (state.replayOpening || state.gameRunning === true || state.modeSaving) return;
     if (state.developerMode && state.replayF10 && state.f10Info?.renderdoc === true) return startF10Capture(path);
     state.replayOpening = path;
+    syncAmbience();
     setReplayStatus("Starting World of Tanks…");
     renderReplayList();
     let started = false;
@@ -451,6 +455,7 @@ import { confirmDialog, pollGameRunning } from "./shell.js";
     // A started game needs a moment before it shows as running; keep the row busy until then.
     setTimeout(() => {
       state.replayOpening = "";
+      syncAmbience();
       renderReplayList();
     }, started ? 10000 : 0);
   }

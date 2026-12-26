@@ -1579,6 +1579,9 @@ pub fn get_unified_status(
     // Attachments
     let att_ids = selected_attachment_ids(cfg);
     let att_assets = resolve_attachment_assets(game_dir, &att_ids);
+    let att_packed = without_tank_textures(&att_assets, cfg);
+    // Everything picked is already in a tank package: there is nothing to put in this one.
+    let att_all_owned = !att_assets.is_empty() && att_packed.values().all(|a| a.textures.is_empty());
     let want_att_scale = cfg
         .get("defaults")
         .and_then(|d| d.get("attachment_scale"))
@@ -1588,9 +1591,9 @@ pub fn get_unified_status(
     let (att_built, att_synced, att_client_exists, att_size) = inspect_pkg(ATTACHMENT_WOTMOD);
     let att_built = att_built
         && read_wotmod_meta(&Path::new(out_dir).join(ATTACHMENT_WOTMOD))
-            .is_some_and(|m| mode_matches(&m.meta_xml) && attachments_entries_match(&m, &att_assets, want_att_scale));
+            .is_some_and(|m| mode_matches(&m.meta_xml) && attachments_entries_match(&m, &att_packed, want_att_scale));
     let att_synced = att_built && att_synced;
-    let att_action = if !att_ids.is_empty() {
+    let att_action = if !att_ids.is_empty() && !att_all_owned {
         if !att_built {
             "build"
         } else if !att_synced {
@@ -2024,6 +2027,9 @@ pub fn bootstrap_payload_result(
             .map(|s| Value::String(s.to_string()))
             .collect();
         ui_state.insert("favorite_vehicles".into(), Value::Array(clean));
+    }
+    if let Some(declined) = gui_state.get("declined_customization").filter(|v| v.is_array()) {
+        ui_state.insert("declined_customization".into(), declined.clone());
     }
     if let Some(sec) = gui_state
         .get("settings_section")
@@ -2527,6 +2533,30 @@ fn camos_entries_match(meta: &WotmodMeta, camo_paths: &[String]) -> bool {
     expected.len() == actual.len() && expected.iter().all(|e| actual.contains(e.as_str()))
 }
 
+/// Mirrors `_without_tank_textures` in planner.py: an enabled tank's own package holds the textures in its folder,
+/// and the game rejects a package that shares a file with another one.
+fn without_tank_textures(
+    assets: &HashMap<i64, crate::pkg_index::AttachmentAsset>,
+    cfg: &Value,
+) -> HashMap<i64, crate::pkg_index::AttachmentAsset> {
+    let owned: Vec<String> = cfg
+        .get("tanks")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|t| t.get("enabled").and_then(Value::as_bool).unwrap_or(true))
+        .filter_map(|t| Some(norm_res_dds(&format!("vehicles/{}/{}/", t.get("nation")?.as_str()?, t.get("vehicle_dir")?.as_str()?))))
+        .collect();
+    let mut packed = assets.clone();
+    for asset in packed.values_mut() {
+        asset.textures.retain(|t| {
+            let entry = norm_res_dds(&t.entry);
+            !owned.iter().any(|dir| entry.starts_with(dir.as_str()))
+        });
+    }
+    packed
+}
+
 fn attachments_entries_match(
     meta: &WotmodMeta,
     att_assets: &HashMap<i64, crate::pkg_index::AttachmentAsset>,
@@ -2572,6 +2602,25 @@ fn attachments_entries_match(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attachments_leave_out_textures_of_enabled_tanks() {
+        let tex = |entry: &str| json!({"entry": entry, "package": "p.pkg", "kind": "AM"});
+        let assets: HashMap<i64, crate::pkg_index::AttachmentAsset> = HashMap::from([(
+            139,
+            serde_json::from_value(json!({"id": 139, "name": "style", "model": "", "textures": [
+                tex("vehicles/german/G73_E50_Ausf_M/_skin/a_AM_hd.dds"),
+                tex("vehicles/german/G73_E50_Ausf_M2/_skin/a_AM_hd.dds"),
+                tex("content/3D_Customization/lamp_AM_hd.dds"),
+            ]}))
+            .unwrap(),
+        )]);
+        let count = |enabled: bool| {
+            let cfg = json!({"tanks": [{"nation": "german", "vehicle_dir": "G73_E50_Ausf_M", "enabled": enabled}]});
+            without_tank_textures(&assets, &cfg)[&139].textures.len()
+        };
+        assert_eq!((count(true), count(false)), (2, 3));
+    }
 
     #[test]
     fn bounded_cache_preserves_other_entries_at_capacity() {

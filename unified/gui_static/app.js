@@ -222,6 +222,7 @@ import { bindComparisonDialog } from "/static/comparison.js";
           ? boot.uiState.favorite_vehicles.map((v) => String(v || "").trim()).filter(Boolean)
           : []
       );
+      state.declinedCustom = new Set(boot.uiState?.declined_customization || []);
       await restoreSettingsSection(boot.uiState || {});
       // A reload always lands on the main Garage page; normal launches follow startup_tab or last tab.
       if (reloaded) {
