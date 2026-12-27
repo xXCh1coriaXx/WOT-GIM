@@ -65,6 +65,7 @@ from textures.scripts.dds_pipeline import (
 )
 from textures.scripts import dml_upscaler
 from textures.scripts.wot_lock import BUILD_WORK_DIR_PREFIX
+from textures.scripts.dml_upscaler import tile_progress
 from textures.scripts.upscale_runner import _upscale_rgb
 
 
@@ -411,6 +412,14 @@ def build_texture_wotmod(
     from textures.scripts.dds_pipeline import TextureProgress
     stats = TextureProgress(len(textures))
     completed_count = 0
+    # Large textures take most of the time, so the bar weighs each one by its pixels.
+    weights = {i: item[4] * item[5] for i, item in enumerate(textures, start=1)}
+    done_share: dict[int, float] = {}
+
+    def _advance(idx: int, share: float) -> float:
+        """Overall 0..1 fraction; call under progress_lock. A retried upscale never moves it back."""
+        done_share[idx] = max(share, done_share.get(idx, 0.0))
+        return sum(weights[i] * part for i, part in done_share.items()) / max(1, sum(weights.values()))
 
     def _process_one(idx: int, item: tuple[Any, ...], work_dir: str) -> tuple[int, str, bytes, str, bytes]:
         nonlocal completed_count
@@ -421,34 +430,44 @@ def build_texture_wotmod(
         work_tag = f"{idx:03d}_{base_name}"
         print(f"  [{idx:02d}/{len(textures):02d}] Processing {rel_base_no_ext} ({target_w}x{target_h}, {fourcc})...")
 
-        im = get_source_rgba(
-            rel_base_no_ext=rel_base_no_ext,
-            pkg_name=pkg_name,
-            nation=nation,
-            vehicle_dir=vehicle_dir,
-            target_w=target_w,
-            target_h=target_h,
-            tex_type=tex_type,
-            cache_dir=cache_dir,
-            game_dir=game_dir,
-            pkg_zips=pkg_zips,
-            texconv_path=texconv_path,
-            rebuild_cache=rebuild_cache,
-            work_dir=work_dir,
-            am_model=am_model,
-            anm_model=anm_model,
-            gpu_id=gpu_id,
-            src_textures_dir=src_textures_dir,
-            fourcc=fourcc,
-            e_cores_only=e_cores_only,
-            upscale_mode=upscale_mode,
-            compute_mode=compute_mode,
-            work_tag=work_tag,
-            pkg_lock=pkg_lock,
-            cancel_event=cancel_event,
-        )
+        def _report(share: float) -> None:
+            with progress_lock:
+                _emit_progress(progress_cb, {
+                    "phase": "upscale", "tank": tank_key, "current": completed_count, "total": len(textures),
+                    "fraction": _advance(idx, share), "message": f"{tank_key}: {base_name} ({target_w}x{target_h})",
+                })
+
+        _report(0.0)
+        with tile_progress(lambda part: _report(0.7 * part)):
+            im = get_source_rgba(
+                rel_base_no_ext=rel_base_no_ext,
+                pkg_name=pkg_name,
+                nation=nation,
+                vehicle_dir=vehicle_dir,
+                target_w=target_w,
+                target_h=target_h,
+                tex_type=tex_type,
+                cache_dir=cache_dir,
+                game_dir=game_dir,
+                pkg_zips=pkg_zips,
+                texconv_path=texconv_path,
+                rebuild_cache=rebuild_cache,
+                work_dir=work_dir,
+                am_model=am_model,
+                anm_model=anm_model,
+                gpu_id=gpu_id,
+                src_textures_dir=src_textures_dir,
+                fourcc=fourcc,
+                e_cores_only=e_cores_only,
+                upscale_mode=upscale_mode,
+                compute_mode=compute_mode,
+                work_tag=work_tag,
+                pkg_lock=pkg_lock,
+                cancel_event=cancel_event,
+            )
 
         _check_cancel(cancel_event)
+        _report(0.7)
         total_mips = int(math.log2(max(target_w, target_h))) + 1
         bc7 = fourcc == "DX10"
         offset = dds_payload_offset(fourcc)
@@ -530,6 +549,7 @@ def build_texture_wotmod(
                     "tank": tank_key,
                     "current": completed_count,
                     "total": len(textures),
+                    "fraction": _advance(idx, 1.0),
                     **stats.completed(completed_count, f"{tank_key}: {base_name} ({target_w}x{target_h})", im.info.get("gim_cache_hit") is True),
                 },
             )

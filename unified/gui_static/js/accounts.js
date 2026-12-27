@@ -64,7 +64,7 @@ export async function syncAccounts({ notify = false } = {}) {
       } else if (id?.reason) {
         toast(id.reason, "warn");
       } else {
-        toast("No EU Garage snapshot found yet.", "warn");
+        toast("No Garage snapshot yet. Press Apply once, then open the game and wait for the Garage.", "warn");
       }
     }
   } catch (err) {
