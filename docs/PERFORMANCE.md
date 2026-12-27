@@ -24,8 +24,11 @@ The same laptop at 1080p, everything against the stock game. "All on" is every o
 | Without the last four | Great Wall | 135.3 → 143.3 (+5.9%) | +17.3% | +29.9% | -5.6% |
 | Without the last four | Steppes | 148.2 → 154.6 (+4.4%) | +16.1% | +15.7% | -3.9% |
 | All on | Great Wall, fast mouse | 142.3 → 146.6 (+3.0%) | +12.8% | +34.4% | -3.1% |
+| All on, culling off on NVIDIA | Great Wall | 135.5 → 142.2 (+5.0%) | +14.5% | +21.9% | -5.0% |
+| All on, culling off on NVIDIA | Steppes | 148.7 → 152.8 (+2.7%) | +10.9% | +20.5% | -2.4% |
 
-- Foliage culling costs this card more than it saves: about 0.05 ms per frame in timed replays. All on without it: 135.7 → 142.3 on Great Wall (+4.9%) and 148.8 → 152.5 on Steppes (+2.5%), one pair each. The RX 9070 XT gains from it. The proxy now leaves it off on NVIDIA cards even when the option is on; the table above was measured with it running.
+- Foliage culling costs this card more than it saves: about 0.05 ms per frame in timed replays. All on without it: 135.7 → 142.3 on Great Wall (+4.9%) and 148.8 → 152.5 on Steppes (+2.5%), one pair each. The RX 9070 XT gains from it. The proxy now leaves it off on NVIDIA cards even when the option is on; the last two rows of the table show that, the others had it running.
+- On Steppes, own-tank shadows, the water shader or sharpness switched off one at a time gave 150.8 to 152.0 FPS, against 152.3 and 151.4 with everything on: they cost too little to measure.
 - Two stock and two "all on" runs each, but one run each for "without the last four" and for the fast mouse.
 
 ### Reading these
@@ -119,6 +122,7 @@ Full AI on an RTX 2070 (laptop, 8 GB), game closed, empty cache. Seconds for a w
 | Merging every step of the vehicle shadow maths (RTX 2070) | Changed rare pixels, so only some steps are merged |
 | Smoke particles, tank paint layers and distant trees with fewer reads (RTX 2070) | Slower than the game's shaders |
 | Copying the view matrix for foliage culling instead of a small compute pass (RTX 2070) | Capture and leaves together 0.241 → 0.258 ms on Great Wall |
+| Packing the reflection camera later, beside the filters (RTX 2070) | Nothing saved: the 0.1 ms booked to it was the game's own reflection trace |
 | 3 worker threads instead of 4 on 6 cores | 9% less total processor time, but Steppes frames took 2% longer to prepare |
 
 ## Adding a result
