@@ -1264,6 +1264,7 @@ fn handle_get(
                 .unwrap_or(Value::Null);
             let mut reply = Map::new();
             reply.insert("tab".into(), tab);
+            reply.insert("release_seen".into(), json!(st.get("release_seen").and_then(Value::as_str) == Some(env!("CARGO_PKG_VERSION"))));
             for key in ["interface_mode", "welcome_done", "declined_customization"] {
                 if let Some(value) = st.get(key) {
                     reply.insert(key.into(), value.clone());
@@ -2346,12 +2347,18 @@ fn handle_mutating(
             let Some(obj) = payload.as_object() else {
                 return send_json(stream, 400, &json!({"error": "Invalid ui-state data"}), false, close);
             };
-            if !obj.contains_key("tab") && !obj.contains_key("dirty") && !obj.contains_key("settings_section")
+            if !obj.contains_key("release_seen") && !obj.contains_key("tab") && !obj.contains_key("dirty") && !obj.contains_key("settings_section")
                 && !obj.contains_key("interface_mode") && !obj.contains_key("welcome_done") && !obj.contains_key("audio")
                 && !obj.contains_key("favorite_vehicles") && !obj.contains_key("declined_customization") {
                 return send_json(stream, 400, &json!({"error": "Invalid ui-state data"}), false, close);
             }
             let mut changes = Map::new();
+            if let Some(seen) = obj.get("release_seen") {
+                if seen != &Value::Bool(true) {
+                    return send_json(stream, 400, &json!({"error": "Invalid release flag"}), false, close);
+                }
+                changes.insert("release_seen".into(), json!(env!("CARGO_PKG_VERSION")));
+            }
             if let Some(t) = obj.get("tab") {
                 let Some(ts) = t.as_str().filter(|s| valid_ui_tab(s)) else {
                     return send_json(stream, 400, &json!({"error": "Invalid tab"}), false, close);
@@ -2949,7 +2956,20 @@ fn handle_mutating(
         }
 
         ("POST", "/api/diagnostics/export") => {
-            match run_worker_sync(&state.app_root, &state.config_path, &["diagnostics-export"]) {
+            // Pass only the outcome category, never worker messages or player data.
+            let jobs = state.job_mgr.state();
+            let result = if jobs["running"] == true {
+                "running"
+            } else if jobs["last_outcome"]["cancelled"] == true {
+                "cancelled"
+            } else {
+                match jobs["last_outcome"]["ok"].as_bool() {
+                    Some(true) => "succeeded",
+                    Some(false) => "failed",
+                    None => "unknown",
+                }
+            };
+            match run_worker_sync(&state.app_root, &state.config_path, &["diagnostics-export", "--last-job", result]) {
                 Ok(res) => send_json(stream, 200, &res["data"], gzip, close),
                 Err(err) => send_error(stream, &err, close),
             }

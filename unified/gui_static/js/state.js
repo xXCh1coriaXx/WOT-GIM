@@ -41,6 +41,7 @@ export const state = {
   savedCamoScaleOverride: null,
   savingAll: false,
   jobRunning: false,
+  jobElapsedMs: undefined,
   jobs: [],
   activeBuild: null,
   drawerCollapsed: true,

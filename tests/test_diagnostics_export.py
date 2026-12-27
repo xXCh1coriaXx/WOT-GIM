@@ -28,6 +28,11 @@ class SanitizeTests(unittest.TestCase):
         self.assertEqual(self.clean("c:/users/tester/x"), "%USERPROFILE%/x")
         self.assertEqual(self.clean("C:\\\\Users\\\\Tester\\\\x"), "%USERPROFILE%\\\\x")
 
+    def test_private_fields(self):
+        for value in ('Authorization: Bearer abc123', 'accountDBID=abc123', '"token": "abc123"', 'password=abc123'):
+            self.assertNotIn("abc123", self.clean(value))
+        self.assertEqual(diagnostics.sanitize_config({"accounts": [{"id": 43}], "api_key": "test"}, self.clean), {})
+
     def test_username_replaced(self):
         self.assertEqual(self.clean("hello tester!"), "hello <user>!")
         self.assertEqual(self.clean("Testers testerA tester_1"), "Testers testerA <user>_1")
@@ -80,9 +85,12 @@ class ExportTests(unittest.TestCase):
             self.assertTrue(all(i.compress_type == zipfile.ZIP_DEFLATED for i in archive.infolist()))
             self.assertEqual(archive.read("studio.log").decode(), "error at %USERPROFILE%\\file by <user>")
             config = json.loads(archive.read("config.json"))
+            self.assertEqual(config["game_dir"], "%GAME%")
             self.assertNotIn("secret_key", config)
             self.assertEqual(config["note"], "%USERPROFILE%\\mods")
             verify = archive.read("verify.txt").decode()
+            self.assertIn("Latest job status: unknown", verify)
+            self.assertIn("WOT G.I.M.", verify)
             self.assertIn("[FAIL] Core: %USERPROFILE%\\x", verify)
 
     def test_logs_truncated_to_last_mib(self):

@@ -2011,6 +2011,7 @@ pub fn bootstrap_payload_result(
         .unwrap_or(Value::Null);
     let mut ui_state = Map::new();
     ui_state.insert("tab".into(), tab);
+    ui_state.insert("release_seen".into(), json!(gui_state.get("release_seen").and_then(Value::as_str) == Some(env!("CARGO_PKG_VERSION"))));
     ui_state.insert("first_launch".into(), json!(!config_path.is_file() && gui_state.get("welcome_done") != Some(&Value::Bool(true))));
     if let Some(mode) = gui_state.get("interface_mode").and_then(Value::as_str) {
         ui_state.insert("interface_mode".into(), Value::String(mode.into()));

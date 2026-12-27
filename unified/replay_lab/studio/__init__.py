@@ -260,6 +260,9 @@ class _Studio(Tabs):
         self.tank_status = self.audio_status = None
         self.volume_start = {}  # the game's volumes as this replay found them
         self.last = _clock()
+        self.custom_motion = None
+        self.back_step = 5
+        self.rewind_ready = self.last
         self.await_warp = False
         self.callback = self.camera_state = self.time_state = self.fly_default = None
         self.last_time_state = None

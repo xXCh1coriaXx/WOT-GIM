@@ -459,7 +459,7 @@ function needsVerifiedCoreRepair() {
 
 function currentApplyState() {
   // Job progress only needs the live queue, never a full diff or a new plan.
-  if (state.jobRunning) return computeApplyState({ status: state.status, jobs: state.jobs, jobRunning: true });
+  if (state.jobRunning) return computeApplyState({ status: state.status, jobs: state.jobs, jobRunning: true, elapsedMs: state.jobElapsedMs });
   const diff = computeConfigDiff(state.savedConfig, state.draft);
   let { plan, error } = currentSyncPlan(diff);
   if (needsVerifiedCoreRepair() && plan?.valid && !plan.package_errors?.length) {
@@ -477,7 +477,7 @@ function currentApplyState() {
   for (const t of state.draft?.tanks || []) addTankName(t);
   const model = computeApplyState({
     status: state.status, plan, planError: error, diff, jobs: state.jobs, jobRunning: state.jobRunning,
-    gameRunning: state.gameRunning, lastOutcome: state.lastOutcome, setup: state.setup, setupNote: state.setupNote,
+    elapsedMs: state.jobElapsedMs, gameRunning: state.gameRunning, lastOutcome: state.lastOutcome, setup: state.setup, setupNote: state.setupNote,
     setupRunning: state.setupRunning, firstStart: state.firstStart,
     saving: state.savingAll, tankNames, shadows: state.draft?.shadows,
     graphicsSchema: state.graphicsSchema,

@@ -135,7 +135,15 @@ export function bindWorkspaces(ui) {
   mode.addEventListener("mode-synced", () => { mode.disabled = false; });
   $("stab-advanced").addEventListener("click", sync);
   $("tab-settings").addEventListener("click", sync);
-  if (!ui.first_launch) return;
+  const news = $("releaseNews");
+  $("btnReleaseNews").onclick = () => news.showModal();
+  if (!ui.first_launch) {
+    if (ui.release_seen === false && !document.querySelector("dialog[open]")) {
+      news.addEventListener("close", () => saveView({ release_seen: true }), { once: true });
+      news.showModal();
+    }
+    return;
+  }
   const welcome = $("welcome");
   // Three steps to a first result. The guide only moves between pages; it never changes or applies anything.
   const steps = [
@@ -185,7 +193,7 @@ export function bindWorkspaces(ui) {
   });
   welcome.addEventListener("close", async () => {
     await changeMode(standard); // Simple on a first launch; Settings has the switch.
-    await saveView({ welcome_done: true });
+    await saveView({ welcome_done: true, release_seen: true });
     if (welcome.returnValue === "guide") advance();
     else showPage(welcome.returnValue || "tanks");
   }, { once: true });

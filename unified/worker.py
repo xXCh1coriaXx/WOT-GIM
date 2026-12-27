@@ -875,7 +875,7 @@ def _run_clear_tank_cache(args: argparse.Namespace, emitter: _JsonLineEmitter) -
 def _run_diagnostics_export(args: argparse.Namespace, emitter: _JsonLineEmitter) -> int:
     from unified.diagnostics import export_diagnostics
 
-    body = export_diagnostics(args.config)
+    body = export_diagnostics(args.config, args.last_job)
     emitter.emit("result", ok=True, message="Diagnostics exported", data=body)
     return 0
 
@@ -1102,7 +1102,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_clear_tank = sub.add_parser("clear-tank-cache", help="Clear upscaled cache for a tank")
     p_clear_tank.add_argument("--tank", required=True)
 
-    sub.add_parser("diagnostics-export", help="Export sanitized diagnostics zip")
+    report = sub.add_parser("diagnostics-export", help="Export sanitized diagnostics zip")
+    report.add_argument("--last-job", choices=("unknown", "running", "cancelled", "succeeded", "failed"), default="unknown")
 
     p_insp_pic = sub.add_parser("inspector-picture", help="Extract .rdc capture thumbnail")
     p_insp_pic.add_argument("--name", required=True)

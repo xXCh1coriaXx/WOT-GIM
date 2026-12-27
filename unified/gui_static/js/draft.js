@@ -197,9 +197,24 @@ let dirtySyncSeq = 0;
     }
   }
 
+  let jobTimer = null;
+  let observedStart = 0;
+
   export function setJobRunning(running) {
     const changed = state.jobRunning !== running;
     state.jobRunning = running;
+    if (changed && running) {
+      observedStart = performance.now();
+      state.jobElapsedMs = 0;
+      jobTimer = setInterval(() => {
+        state.jobElapsedMs = performance.now() - observedStart;
+        if (!document.hidden) renderApplyArea();
+      }, 1000);
+    } else if (!running && jobTimer !== null) {
+      clearInterval(jobTimer);
+      jobTimer = null;
+      state.jobElapsedMs = performance.now() - observedStart;
+    }
     if (!running) state.activeBuild = null;
     $("btnRebuildAll").disabled = running;
     $("btnVerifyAll").disabled = running;

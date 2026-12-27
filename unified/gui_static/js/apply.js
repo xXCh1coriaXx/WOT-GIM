@@ -403,6 +403,9 @@ export function computeApplyState(input) {
     return { ...out, kind: "loading", title: "Checking your game…" };
   }
 
+  const seconds = Math.floor(input.elapsedMs / 1000);
+  const duration = Number.isFinite(seconds) && seconds >= 0
+    ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}` : "";
   const active = jobs.filter((j) => j.status === "running" || j.status === "queued");
   if (input.jobRunning || active.length) {
     const job = currentJob(jobs);
@@ -413,7 +416,8 @@ export function computeApplyState(input) {
       ? `Step ${Math.min(done + 1, jobs.length)} of ${jobs.length} · ${jobPartName(job) || "Starting…"}${counter ? ` · ${counter}` : ""}`
       : percent != null ? `${percent}% done${counter ? ` · ${counter}` : ""}` : "Starting…";
     return {
-      ...out, kind: "working", tone: "busy", title: jobTitle(job, jobs.length), text,
+      ...out, kind: "working", tone: "busy", title: jobTitle(job, jobs.length),
+      text: duration ? `${text} · ${duration} elapsed` : text,
       progress: { percent, label: percent != null ? `${percent}%` : "" },
       notes: [jobs.some((j) => GAME_WRITING_JOBS.test(j.target || ""))
         ? "You can keep using the app. Keep World of Tanks closed until this finishes." : "You can keep using the app."],
@@ -614,7 +618,7 @@ export function computeApplyState(input) {
   // After the first apply of a first start, one line says what to do next.
   return {
     ...out, kind: "up-to-date", tone: "ok", title: applied ? "Your changes are in the game" : "Your game is up to date",
-    text: applied ? "Start World of Tanks to see them."
+    text: applied ? (duration ? `Finished in ${duration}. Start World of Tanks to see your changes.` : "Start World of Tanks to see them.")
       : `${enabled} ${enabled === 1 ? "tank" : "tanks"} · ${graphics} graphics ${graphics === 1 ? "option" : "options"} on`,
     notes: firstApplyNote ? [...out.notes, firstApplyNote] : out.notes, firstApply, applied,
   };
