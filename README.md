@@ -51,6 +51,9 @@ Everything is built on your PC from your own game files, and one button removes 
 
 ## Frame rate
 
+<img src="docs/images/stock-vs-gim-fps.jpg" alt="Stock game against WoT G.I.M over four replays: average 246 and 250 FPS, 1% low 132 and 150, 0.1% low 75 and 107" width="100%" />
+<sub>The stock game against the whole mod. Four replays, one run each, on the same PC as below. Average FPS is about the same overall and was lower with the mod on one replay; the lows are higher with the mod. Your numbers will differ.</sub>
+
 <img src="docs/images/cpu-optimizer-fps.jpg" alt="CPU optimizer off and on over four replays: average 212 and 250 FPS, 1% low 116 and 150, 0.1% low 73 and 107" width="100%" />
 <sub>The CPU optimizer off and on, with the graphics mod installed both times. Four replays, one run each, on one PC (RX 9070 XT, Core Ultra 5 250K Plus, 2560×1440, VSync off). Your numbers will differ.</sub>
 
