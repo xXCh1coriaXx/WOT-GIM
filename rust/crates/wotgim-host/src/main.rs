@@ -318,6 +318,19 @@ fn create_webview_window(
 
     let webview = WebViewBuilder::new()
         .with_background_color((23, 23, 23, 255))
+        .with_new_window_req_handler(|req_url| {
+            if req_url.starts_with("https://") {
+                let _ = wotgim_core::win32::open_external_url(&req_url);
+            }
+            false
+        })
+        .with_navigation_handler(|nav_url| {
+            if nav_url.starts_with("https://") {
+                let _ = wotgim_core::win32::open_external_url(&nav_url);
+                return false;
+            }
+            true
+        })
         .with_url(url)
         .build(&window)
         .map_err(|e| format!("Failed to initialize WebView2: {e}"))?;

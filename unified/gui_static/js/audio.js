@@ -19,6 +19,9 @@ let ambienceLoading = false;
 let ambienceStopTimer = null;
 let ambienceStartedAt = 0;
 let ambienceOffset = 0; // where the track was when it faded out
+let pendingResume = null;
+const RESUME_KEY = "wotgim_ambience_resume";
+const RESUME_MAX_AGE_MS = 120000;
 const GAME_AUDIO_RETRY_COOLDOWN_MS = 30000;
 const gameBuffers = new Map();
 const gameAudioRetryAfter = new Map();
@@ -81,9 +84,42 @@ async function loadGameBuffer(kind) {
   return promise;
 }
 
-// The app is in front and neither the game nor a replay is running or starting.
+function saveAmbienceResume() {
+  if (typeof sessionStorage === "undefined" || !audioPrefs.ambience || audioPrefs.muted) return;
+  let offset = ambienceOffset;
+  if (ambienceSource && ctx && ambienceSource.buffer && ambienceSource.buffer.duration > 0) {
+    offset = (ctx.currentTime - ambienceStartedAt) % ambienceSource.buffer.duration;
+  }
+  if (!Number.isFinite(offset) || offset < 0) return;
+  try {
+    sessionStorage.setItem(RESUME_KEY, JSON.stringify({ offset, savedAt: Date.now() }));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function loadAmbienceResume() {
+  if (typeof sessionStorage === "undefined") return null;
+  try {
+    const raw = sessionStorage.getItem(RESUME_KEY);
+    sessionStorage.removeItem(RESUME_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    const offset = Number(parsed?.offset);
+    const savedAt = Number(parsed?.savedAt);
+    if (!Number.isFinite(offset) || offset < 0 || !Number.isFinite(savedAt)) return null;
+    if (Date.now() - savedAt > RESUME_MAX_AGE_MS) return null;
+    return { offset, savedAt };
+  } catch {
+    return null;
+  }
+}
+
+// The app is in front (or reloading) and neither the game nor a replay is running or starting.
 function ambienceSilenced() {
-  return document.hidden || !document.hasFocus() || state.gameRunning === true || Boolean(state.replayOpening);
+  if (state.gameRunning === true || Boolean(state.replayOpening)) return true;
+  if (state.restarting) return false;
+  return document.hidden || !document.hasFocus();
 }
 
 // Plays on every page; the settings and ambienceSilenced() stop it.
@@ -152,6 +188,11 @@ export function syncAmbience() {
       gain.gain.setTargetAtTime(Math.min(1, Math.max(0, audioPrefs.ambience_volume)) * 0.45, ac.currentTime, 0.35);
       src.connect(gain);
       gain.connect(ac.destination);
+      if (pendingResume && decoded.duration > 0) {
+        const elapsed = Math.max(0, (Date.now() - pendingResume.savedAt) / 1000);
+        ambienceOffset = (pendingResume.offset + elapsed) % decoded.duration;
+        pendingResume = null;
+      }
       src.start(0, ambienceOffset);
       ambienceStartedAt = ac.currentTime - ambienceOffset;
       ambienceSource = src;
@@ -194,6 +235,7 @@ export function renderAudioControls() {
 
 export function bindAudio(initialRaw) {
   audioPrefs = normalizeAudioPrefs(initialRaw);
+  pendingResume = loadAmbienceResume();
   renderAudioControls();
 
   const update = (patch) => {
@@ -214,4 +256,5 @@ export function bindAudio(initialRaw) {
   document.addEventListener("visibilitychange", () => syncAmbience());
   window.addEventListener("focus", () => syncAmbience());
   window.addEventListener("blur", () => syncAmbience());
+  window.addEventListener("pagehide", saveAmbienceResume);
 }

@@ -12,9 +12,10 @@
   <img alt="Windows 10 / 11 64-bit" src="https://img.shields.io/badge/platform-Windows_10%2F11_64--bit-5294e2?style=flat-square&labelColor=1d1e20" />
   <a href="https://github.com/xXCh1coriaXx/WOT-GIM/actions/workflows/check.yml"><img alt="CI status" src="https://img.shields.io/github/actions/workflow/status/xXCh1coriaXx/WOT-GIM/check.yml?branch=main&style=flat-square&label=CI&labelColor=1d1e20" /></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-b1cc83?style=flat-square&labelColor=1d1e20" /></a>
+  <a href="https://ko-fi.com/xxch1coriaxx"><img alt="Support on Ko-fi" src="https://img.shields.io/badge/support-Ko--fi-ff5e5b?style=flat-square&logo=ko-fi&logoColor=white&labelColor=1d1e20" /></a>
 </p>
 
-### [⬇️ Download](https://github.com/xXCh1coriaXx/WOT-GIM/releases) &nbsp;·&nbsp; [📖 Picture guide](docs/GUIDE.md)
+### [⬇️ Download](https://github.com/xXCh1coriaXx/WOT-GIM/releases) &nbsp;·&nbsp; [📖 Picture guide](docs/GUIDE.md) &nbsp;·&nbsp; [☕ Support on Ko-fi](https://ko-fi.com/xxch1coriaxx)
 
 <img src="docs/images/garage.jpg" alt="WOT G.I.M Garage showing 23 upscaled tanks" width="100%" />
 
@@ -147,7 +148,7 @@ Something else? [Report a problem](https://github.com/xXCh1coriaXx/WOT-GIM/issue
 
 <sub>
   WOT G.I.M is an independent fan project, not affiliated with or endorsed by Wargaming.net. No game assets are distributed; everything is built locally from your own installation.<br />
-  Licensed under the <a href="LICENSE">MIT License</a> with no warranty · <a href="THIRD_PARTY_NOTICES.md">Third-Party Notices</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://github.com/xXCh1coriaXx/WOT-GIM/releases">Releases</a>
+  Licensed under the <a href="LICENSE">MIT License</a> with no warranty · <a href="THIRD_PARTY_NOTICES.md">Third-Party Notices</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="https://github.com/xXCh1coriaXx/WOT-GIM/releases">Releases</a> · <a href="https://ko-fi.com/xxch1coriaxx">Support on Ko-fi</a>
 </sub>
 
 </div>

@@ -102,6 +102,13 @@
   --stop-bottom: #1a100f;
   --stop-hover-top: #a3322b;
   --stop-hover-bottom: #641a16;
+  --btn-support-top: #2f6eb5;
+  --btn-support-bottom: #183d6e;
+  --btn-support-hover: #3c82cf;
+  --btn-support-edge: #081322;
+  --btn-support-line: #6bb2ff;
+  --btn-support-bevel: rgba(210, 234, 255, 0.38);
+  --on-support: #eef6ff;
   --font-sans: "Roboto", Tahoma, Arial, sans-serif;
   --font-heading: "Roboto Condensed", "Arial Narrow", "Bahnschrift", var(--font-sans);
   --font-mono: "Cascadia Code", Consolas, "Courier New", monospace;

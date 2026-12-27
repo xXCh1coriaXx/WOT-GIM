@@ -289,6 +289,28 @@ mod imp {
         Ok(())
     }
 
+    pub fn open_external_url(url: &str) -> Result<(), String> {
+        if !url.starts_with("https://") || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+            return Err("Only plain https:// URLs can be opened externally".into());
+        }
+        let verb = to_wide_null("open");
+        let target = to_wide_null(url);
+        unsafe {
+            let rc = ShellExecuteW(
+                std::ptr::null_mut(),
+                verb.as_ptr(),
+                target.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                SW_SHOWNORMAL,
+            ) as isize;
+            if rc <= 32 {
+                return Err(format!("ShellExecuteW failed with code {rc}"));
+            }
+        }
+        Ok(())
+    }
+
     pub fn confirm_yes_no_warning(hwnd: isize, title: &str, message: &str) -> bool {
         let w_title = to_wide_null(title);
         let w_msg = to_wide_null(message);
@@ -567,6 +589,9 @@ mod imp {
     pub fn open_folder_in_explorer(_path: &Path) -> Result<(), String> {
         Err("Not supported on non-Windows platforms".into())
     }
+    pub fn open_external_url(_url: &str) -> Result<(), String> {
+        Err("Not supported on non-Windows platforms".into())
+    }
     pub fn confirm_yes_no_warning(_hwnd: isize, _title: &str, _message: &str) -> bool {
         true
     }
@@ -590,8 +615,9 @@ mod imp {
 
 pub use imp::{
     allow_any_foreground_window, confirm_yes_no_warning, current_process_memory, disk_free_bytes,
-    enumerate_dxgi_adapters, get_window_placement, is_process_running, open_folder_in_explorer,
-    proxy_ini_int, registry_wot_install_locations, set_window_placement, show_window, SingleInstanceGuard,
+    enumerate_dxgi_adapters, get_window_placement, is_process_running, open_external_url,
+    open_folder_in_explorer, proxy_ini_int, registry_wot_install_locations, set_window_placement,
+    show_window, SingleInstanceGuard,
 };
 
 pub fn is_wot_running() -> bool {

@@ -1,4 +1,6 @@
 .top-header { padding-inline: var(--gutter); min-height: 64px; column-gap: 12px; }
+.brand h1 { white-space: nowrap; }
+.btn-support { flex: none; }
 .brand-badge { display: none; }
 .tab-btn { padding: 3px clamp(12px,1.55vw,34px) 0; letter-spacing: .055em; }
 .tab-btn[aria-selected="true"] { box-shadow: inset 0 -12px 23px -24px var(--accent); }
@@ -111,15 +113,15 @@
 .apply-bar .apply-main { min-width:168px; }
 .apply-bar .apply-notes:empty { display:none; }
 html { scroll-padding-block: 120px 190px; }
-@media (max-width: 1180px) {
-  .top-header { grid-template-columns:auto 1fr auto; padding-inline:16px; }
-  .tab-btn { font-size:16px; padding-inline:10px; }
+@media (max-width: 1400px) {
+  .top-header { grid-template-columns:1fr auto; gap:4px; padding-block:8px 0; padding-inline:16px; }
+  .tab-nav { grid-column:1/-1; order:3; justify-content:center; }
+  .tab-btn { min-height:40px; font-size:16px; padding-inline:14px; }
+  .header-actions { gap:8px; }
+  .btn-support { padding-inline:12px; font-size:13px; }
   .game-status { font-size:12px; }
 }
 @media (max-width: 1050px) {
-  .top-header { grid-template-columns:1fr auto; gap:4px; padding-block:8px 0; }
-  .tab-nav { grid-column:1/-1; order:3; justify-content:center; }
-  .tab-btn { min-height:40px; }
   .garage-scene .tile-grid { grid-template-columns:repeat(4,minmax(0,1fr)); }
 }
 @media (max-width: 900px) {
