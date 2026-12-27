@@ -81,7 +81,7 @@
 - **Extended scenery detail** (in a replay on Cliff the picture looked the same with it on and off) costs less processor time: the shadow index it enlarges is filled with a faster loop, with identical shadows. In two replays each way on one PC, a frame took 5.05 ms instead of 5.32 ms to prepare (4.42 ms with the option off).
 - **Development:** the spike profiler (`Profile=1`) also samples the TBB worker threads, and `ProfileFromFrame` lets it record the start of a battle.
 - **Shader fixes and speed** (pictures checked in replays on nine maps; times measured on one saved frame at 2560×1440):
-  - **Faster bushes** skipped no leaves in that frame, because the game builds its depth picture twice and the second build threw the result away. It now keeps the result.
+  - **Faster bushes** skipped no leaves in that frame, because the game builds its depth picture twice and the second build threw the result away. It now keeps the result. It stays off on NVIDIA cards, where it costs more than it saves (about 0.05 ms per frame on an RTX 2070).
   - **Crisp own-tank shadows** are drawn only around the tank: with a test tank over a ninth of the screen, 0.137 to 0.077 ms on an RTX 2070 and 0.044 to 0.024 ms on an RX 9070 XT, with the same picture.
   - **Realistic soft shadows** take 4% less time on an RTX 2070 (0.613 to 0.588 ms) and 0.6% more on an RX 9070 XT, with the same picture.
 - **Weaker PCs** (not yet tried on one): on processors without efficient cores, **Efficient cores only** now lowers the priority of the texture threads instead of doing nothing. The app's status reports the same processor layout and worker count the builder uses. The status call no longer re-reads the shadow proxy and its sources every time.

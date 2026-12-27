@@ -15,6 +15,7 @@
 // a triangle is reprojected with exactly the view that made the pyramid. Anything uncertain is kept.
 // Only the four leaf vertex shaders below and only the main G-buffer depth target: shadow maps,
 // reflections and other views draw unchanged.
+// Off on NVIDIA cards: on an RTX 2070 it costs about 0.05 ms per frame more than it saves (docs/PERFORMANCE.md).
 namespace foliage_cull {
 
 // FNV-1a 64 of speedtree/wg_spt_leaves.10 vertex shaders (EU 2.4.2 F10 captures 2026-12-17).

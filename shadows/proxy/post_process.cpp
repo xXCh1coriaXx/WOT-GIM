@@ -2,6 +2,7 @@
 #include "fast_surfaces.h"
 #include "config.h"
 #include "proxy_shared.h"
+#include "shader_override.h"
 #include "water_surface.h"
 
 #include <math.h>
@@ -37,7 +38,11 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateVertexShader(
         m_waterSkip.RegisterVertexShader(hash, *ppVertexShader);
         m_emptyPasses.RegisterVertexShader(m_real, hash, *ppVertexShader);
     }
-    const int foliageKind = cfg.foliageCull ? foliage_cull::VsKind(hash) : 0;
+    int foliageKind = cfg.foliageCull ? foliage_cull::VsKind(hash) : 0;
+    if (foliageKind && shader_override::CardVendor(m_real) == shader_override::kNvidia) {
+        foliageKind = 0;  // without its leaf shaders the cull does nothing
+        ProxyLog(1, "Foliage cull: off on NVIDIA cards, where it costs more than it saves");
+    }
     if (foliageKind) {
         AcquireSRWLockExclusive(&m_frontCullLock);
         const LONG n = m_foliageVsCount;

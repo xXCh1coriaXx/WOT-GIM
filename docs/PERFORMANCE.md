@@ -25,7 +25,7 @@ The same laptop at 1080p, everything against the stock game. "All on" is every o
 | Without the last four | Steppes | 148.2 → 154.6 (+4.4%) | +16.1% | +15.7% | -3.9% |
 | All on | Great Wall, fast mouse | 142.3 → 146.6 (+3.0%) | +12.8% | +34.4% | -3.1% |
 
-- Foliage culling costs this card more than it saves: about 0.05 ms per frame in timed replays. All on without it: 135.7 → 142.3 on Great Wall (+4.9%) and 148.8 → 152.5 on Steppes (+2.5%), one pair each. The RX 9070 XT gains from it.
+- Foliage culling costs this card more than it saves: about 0.05 ms per frame in timed replays. All on without it: 135.7 → 142.3 on Great Wall (+4.9%) and 148.8 → 152.5 on Steppes (+2.5%), one pair each. The RX 9070 XT gains from it. The proxy now leaves it off on NVIDIA cards even when the option is on; the table above was measured with it running.
 - Two stock and two "all on" runs each, but one run each for "without the last four" and for the fast mouse.
 
 ### Reading these

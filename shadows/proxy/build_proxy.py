@@ -1358,7 +1358,8 @@ def run_foliage_cull_test(out_dll: Path, out_test: Path, client: Path) -> None:
             leaf_vs = extract_stages(fxo.read("effect"))[4]
         with ZipFile(BytesIO(pkg.read("shaders/auxiliary/hierarchical_z.10.dx11.fxo"))) as fxo:
             pyramid_ps = extract_stages(fxo.read("effect"))[8]
-    for enabled in (1, 0):
+    for enabled, brand in ((1, "amd"), (1, "nvidia"), (0, "amd")):
+        runs = bool(enabled) and brand != "nvidia"  # it costs NVIDIA cards more than it saves
         with TemporaryDirectory(prefix="eu_shadow_proxy_foliage_") as tmp_dir:
             tmp = Path(tmp_dir)
             shutil.copy2(out_dll, tmp / "d3d11.dll")
@@ -1368,8 +1369,8 @@ def run_foliage_cull_test(out_dll: Path, out_test: Path, client: Path) -> None:
             (tmp / "eu_shadow_proxy.ini").write_text(
                 f"[ShadowProxy]\nEnabled=1\nFoliageOcclusionCull={enabled}\nSniperShadowFocus=0\nLogLevel=2\n",
                 encoding="ascii")
-            print(f"--- Running WARP test: foliage occlusion cull (FoliageOcclusionCull={enabled}) ---")
-            run_cmd([str(tmp / "test_proxy.exe"), "--check-foliage-cull", str(tmp), str(enabled)],
+            print(f"--- Running WARP test: foliage occlusion cull (FoliageOcclusionCull={enabled}, {brand}) ---")
+            run_cmd([str(tmp / "test_proxy.exe"), "--check-foliage-cull", str(tmp), str(enabled), *vendor_option(brand)],
                     env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
             log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
             expected = ("Foliage cull leaf VS b5ff76de0506ac02 registered", "Depth pyramid PS registered",
@@ -1377,8 +1378,11 @@ def run_foliage_cull_test(out_dll: Path, out_test: Path, client: Path) -> None:
             if f"FoliageOcclusionCull={enabled}" not in log:
                 raise RuntimeError("Proxy did not log the FoliageOcclusionCull setting")
             for line in expected:
-                if (line in log) != bool(enabled):
-                    raise RuntimeError(f"Foliage cull log {'lacks' if enabled else 'has'}: {line}")
+                # The pyramid shader is noted whenever the option is on.
+                if (line in log) != (bool(enabled) if line.startswith("Depth pyramid") else runs):
+                    raise RuntimeError(f"Foliage cull log is wrong about: {line}")
+            if ("Foliage cull: off on NVIDIA cards" in log) != (bool(enabled) and not runs):
+                raise RuntimeError("Foliage cull did not follow the graphics card")
 
 
 def run_own_tank_sss_test(out_dll: Path, out_test: Path) -> None:
