@@ -66,6 +66,21 @@ class TestGarageSync(unittest.TestCase):
         scope['_collect_vehicle_record'](vehicle, SimpleNamespace())
         self.assertEqual(calls, [outfit, style_outfit])
 
+    def test_exporter_asks_again_while_the_item_cache_syncs(self):
+        source = (REPO_ROOT / 'unified' / 'garage_sync' / 'mod_wotgim_garage.py').read_text(encoding='utf-8')
+        func = next(n for n in ast.parse(source).body if isinstance(n, ast.FunctionDef) and n.name == '_export_garage')
+        calls, warnings = [], []
+        cache = SimpleNamespace(isSynced=lambda: False)
+        scope = {'dependency': SimpleNamespace(instance=lambda _: cache), 'IItemsCache': object,
+                 'BigWorld': SimpleNamespace(callback=lambda delay, fn: calls.append((delay, fn)) or 7),
+                 'LOG_WARNING': warnings.append, '_pending_cb': None, '_retries': 0,
+                 '_MAX_RETRIES': 2, '_RETRY_SEC': 2.0}
+        exec(compile(ast.Module(body=[func], type_ignores=[]), '<exporter>', 'exec'), scope)
+        for _ in range(3):
+            scope['_export_garage']()
+        self.assertEqual([delay for delay, _ in calls], [2.0, 2.0])
+        self.assertEqual(len(warnings), 1)
+
     def test_attachment_resolution_and_snapshot_compatibility(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

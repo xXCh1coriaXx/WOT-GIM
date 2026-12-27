@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+from contextlib import contextmanager
 import time
 import traceback
 from pathlib import Path
@@ -412,6 +413,20 @@ def _infer(sess: Any, inp: "np.ndarray", cpu_fallback: Any) -> tuple["np.ndarray
     return res, (elapsed if warm else None)
 
 
+_PROGRESS = threading.local()
+
+
+@contextmanager
+def tile_progress(callback):
+    """Report this thread's upscales as callback(fraction of tiles done)."""
+    previous = getattr(_PROGRESS, "callback", None)
+    _PROGRESS.callback = callback
+    try:
+        yield
+    finally:
+        _PROGRESS.callback = previous
+
+
 def _run_tiles(
     sess: Any,
     padded: "np.ndarray",
@@ -443,6 +458,9 @@ def _run_tiles(
             out_arr[y * SCALE : (y + vh) * SCALE, x * SCALE : (x + vw) * SCALE] = res[i, p : p + vh * SCALE, p : p + vw * SCALE]
         # Release this batch before allocating the next input and 4x output.
         del res, inp
+        callback = getattr(_PROGRESS, "callback", None)
+        if callback is not None:
+            callback((start + len(chunk)) / len(tasks))
     return slowest
 
 

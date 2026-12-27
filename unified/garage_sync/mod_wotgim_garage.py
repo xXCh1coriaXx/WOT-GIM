@@ -15,6 +15,10 @@ from items.components.c11n_constants import SeasonType
 from skeletons.gui.shared import IItemsCache
 
 _DEBOUNCE_SEC = 1.5
+# The Hangar event fires while the item cache is still syncing (8.5 s seen), so ask again.
+_RETRY_SEC = 2.0
+_MAX_RETRIES = 90
+_retries = 0
 _pending_cb = None
 _hooked = False
 
@@ -219,11 +223,16 @@ def _collect_account_identity():
 
 
 def _export_garage():
-    global _pending_cb
+    global _pending_cb, _retries
     _pending_cb = None
     try:
         items_cache = dependency.instance(IItemsCache)
         if items_cache is None or not getattr(items_cache, 'isSynced', lambda: True)():
+            if _retries < _MAX_RETRIES:
+                _retries += 1
+                _pending_cb = BigWorld.callback(_RETRY_SEC, _export_garage)
+            else:
+                LOG_WARNING('[WOT-GIM] Garage export gave up: the item cache never synced')
             return
         vehicles = items_cache.items.getVehicles(REQ_CRITERIA.INVENTORY)
         records = []
@@ -266,7 +275,8 @@ def _export_garage():
 
 
 def _schedule_export(*_args, **_kwargs):
-    global _pending_cb
+    global _pending_cb, _retries
+    _retries = 0
     try:
         if _pending_cb is not None:
             try:
