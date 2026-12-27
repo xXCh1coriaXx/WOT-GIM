@@ -860,6 +860,32 @@ class TestReplayCamModAndPackaging(unittest.TestCase):
             sys.modules.pop("unified.replay_lab.mod_wotgim_replay_cam", None)
             env["cleanup"]()
 
+    def test_free_camera_tells_the_effects_it_is_the_arcade_camera(self):
+        env = _install_fake_wot_modules()
+        try:
+            sys.modules.pop("unified.replay_lab.mod_wotgim_replay_cam", None)
+            mod = importlib.import_module("unified.replay_lab.mod_wotgim_replay_cam")
+            modes = ("arcade", "strategic", "arty", "sniper", "postmortem", "debug", "video")
+
+            def game_object():
+                status = SimpleNamespace(mode=modes.index("video"))
+                return SimpleNamespace(status=status, findWrite=lambda _component: status)
+
+            own, tank = game_object(), game_object()
+            player = env["bw"].player()
+            player.entityGameObject = own
+            player.getVehicleAttached = lambda: SimpleNamespace(appearance=SimpleNamespace(gameObject=tank))
+            game = {
+                "aih_constants": SimpleNamespace(CTRL_MODES=modes),
+                "GenericComponents": SimpleNamespace(ControlModeStatus=object()),
+            }
+            with mock.patch.dict(sys.modules, game):
+                self.assertTrue(mod._switch_to_video_mode(env["aih"]))
+            self.assertEqual((own.status.mode, tank.status.mode), (0, 0))
+        finally:
+            sys.modules.pop("unified.replay_lab.mod_wotgim_replay_cam", None)
+            env["cleanup"]()
+
     def test_mouse_scroll_fov_zoom_and_alt_speed_and_live_gate(self):
         env = _install_fake_wot_modules()
         try:

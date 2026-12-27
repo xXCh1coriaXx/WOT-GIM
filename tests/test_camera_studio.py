@@ -121,9 +121,6 @@ class StudioTests(unittest.TestCase):
             name: record(name) for name in ("setDOFenabled", "setDOFparams", "setMotionBlurAmount", "setMotionBlurEnabled")})
         settings = SimpleNamespace(getVignetteSettings=lambda: (1.0, 2.0, 3.0, 0.25), setVignetteSettings=record("vignette"))
         bw.WGRenderSettings = lambda: settings
-        self.graphics, self.graphics_commits = {"EFFECTS_QUALITY": 0, "SNIPER_MODE_EFFECTS_QUALITY": 3}, []
-        bw.getGraphicsSetting, bw.setGraphicsSetting = self.graphics.__getitem__, self.graphics.__setitem__
-        bw.commitPendingGraphicsSettings = lambda: self.graphics_commits.append(dict(self.graphics))
         for name in ("Brightness", "Contrast", "Saturation"):
             setattr(bw, "getColor" + name, lambda: 0.8)
             setattr(bw, "setColor" + name, record(name))
@@ -1390,42 +1387,6 @@ class StudioTests(unittest.TestCase):
             self.tick()
             self.assertEqual(self.game_volume[key], 0.8, name)  # back to what the replay found
         self.assertEqual(self.problems(), "")
-
-    def test_the_free_camera_plays_effects_at_the_normal_quality(self):
-        sniper = "SNIPER_MODE_EFFECTS_QUALITY"
-        self.open("Camera")
-        self.frames(0.5)
-        self.assertEqual((self.graphics[sniper], len(self.graphics_commits)), (0, 1))
-        events = self.env["replay_events"]
-        events.onTimeWarpStart.fire()
-        events.onTimeWarpFinish.fire()
-        self.frames(0.5)
-        self.assertEqual((self.graphics[sniper], len(self.graphics_commits)), (0, 1))  # a rewind changes nothing
-        self.env["aih"].ctrlModeName = "arcade"
-        self.frames(0.5)
-        self.assertEqual((self.graphics[sniper], len(self.graphics_commits)), (3, 2))
-        self.env["aih"].ctrlModeName = "video"
-        self.frames(0.5)
-        self.assertEqual(self.graphics[sniper], 0)
-        self.studio.sleep(ending=True)
-        self.assertEqual(self.graphics[sniper], 3)
-        self.assertEqual(self.problems(), "")
-
-    def test_sniper_effects_as_good_as_the_normal_ones_are_left_alone(self):
-        self.graphics["SNIPER_MODE_EFFECTS_QUALITY"] = 0
-        self.open("Camera")
-        self.frames(0.5)
-        self.studio.sleep(ending=True)
-        self.assertEqual(self.graphics_commits, [])
-
-    def test_a_crashed_game_leaves_no_effects_quality_behind(self):
-        sniper, kept = "SNIPER_MODE_EFFECTS_QUALITY", self.log.parent / "sniper_effects.json"
-        for found, after in ((0, 3), (1, 1)):  # still replaced, and changed by the player since
-            kept.write_text(json.dumps({"was": 3, "now": 0}))
-            self.graphics[sniper] = found
-            self.studio.init(self.mod)
-            self.assertEqual(self.graphics[sniper], after)
-            self.assertEqual(json.loads(kept.read_text()), {})
 
     @with_tank_audio
     def test_tank_audio_and_ground_rumble_never_share_a_frame(self):

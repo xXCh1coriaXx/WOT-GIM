@@ -55,7 +55,7 @@ The **Audio** tab sets the game's own volumes while you watch: **Everything**, *
 
 ## Effects
 
-While the free camera is on, the game's **Effects quality in sniper mode** follows your normal **Effects quality**, so a low sniper setting doesn't thin out muzzle flash and smoke in your shots. Your setting comes back when you leave the free camera or the replay ends.
+The game picks the parts of an effect by the camera mode, and has none for the free camera. Camera Studio tells it to use the normal third-person ones, so your shots show their full muzzle flash and smoke there.
 
 ## Keep your settings
 

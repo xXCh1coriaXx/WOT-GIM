@@ -344,7 +344,31 @@ def _switch_to_video_mode(aih, cam_matrix=None, prev_mode=None):
     finally:
         if had_started and not orig_started:
             aih._AvatarInputHandler__isArenaStarted = orig_started
-    return bool(getattr(aih, 'ctrlModeName', None) == video_mode)
+    if getattr(aih, 'ctrlModeName', None) != video_mode:
+        return False
+    _show_arcade_effects()
+    return True
+
+
+def _show_arcade_effects():
+    """The engine shows the parts of an effect by the camera mode it was last told (ControlModeStatus). No
+    effect has a setting for the video camera, and our own shots kept only sniper view's small flame. So tell it
+    arcade. The game writes the real mode again when it leaves the video camera."""
+    try:
+        import aih_constants
+        import GenericComponents
+        player = BigWorld.player()
+        vehicle = player.getVehicleAttached() or BigWorld.entities.get(player.playerVehicleID)
+        arcade = aih_constants.CTRL_MODES.index(CTRL_MODE_NAME.ARCADE)
+        objects = [player.entityGameObject]
+        if vehicle is not None and vehicle.appearance is not None:
+            objects.append(vehicle.appearance.gameObject)
+        for game_object in objects:
+            status = game_object.findWrite(GenericComponents.ControlModeStatus)
+            if status is not None:
+                status.mode = arcade
+    except Exception as error:
+        LOG_WARNING('[WOT-GIM Replay] Free camera effects stay as they were: %s' % error)
 
 
 def _in_video_mode():
