@@ -2286,6 +2286,23 @@ class StudioTests(unittest.TestCase):
         self.studio.on_shot(8, (0.0, 0.0, motion.SHAKE_FAR + 1.0), (0.0, 0.0, -1.0), 150.0)
         self.assertEqual(impulse.queue, [])
 
+    def test_bigger_calibres_shake_longer_and_carry_farther(self):
+        self.open("Camera")
+        self.camera_at(0.0, 0.0, 0.0)
+        impulse = self.studio._studio.impulse
+
+        def lasts(caliber, distance):
+            impulse.clear()
+            self.studio.on_shot(8, (0.0, 0.0, distance), (0.0, 0.0, -1.0), caliber)
+            moving = [i for i in range(600) if max(map(abs, impulse.step(1.0 / 120)[1])) > 0.001]
+            return (moving[-1] - moving[0]) / 120.0 if moving else 0.0
+
+        small, medium, big = lasts(37.0, 10.0), lasts(100.0, 10.0), lasts(152.0, 10.0)
+        self.assertLess(small, 0.5 * medium)
+        self.assertLess(medium, 0.8 * big)
+        self.assertEqual(lasts(37.0, 80.0), 0.0)
+        self.assertGreater(lasts(152.0, 80.0), 0.0)
+
     def test_ground_blast_thumps_through_the_ground_before_the_air_arrives(self):
         self.open("Camera")
         self.camera_at(0.0, 0.0, 0.0)

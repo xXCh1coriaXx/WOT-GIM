@@ -227,9 +227,24 @@ TRANSIENT, CONCUSSION, WEIGHT = 0, 1, 2
 SHAKE_NEAR, SHAKE_FAR = 15.0, 120.0  # metres: a blast is felt in full up to the first, not at all from the second
 
 
-def distance_fade(dist):
+def bore(caliber):
+    """A shell's size next to a 100 mm one."""
+    return min(220.0, max(20.0, float(caliber))) / 100.0
+
+
+def lasting(caliber):
+    """How long this calibre shakes next to 100 mm: a blast lasts about as long as its charge is wide."""
+    return min(1.8, max(0.4, bore(caliber)))
+
+
+def reach(caliber):
+    """The metres from which a calibre is not felt at all. A big gun carries the whole way, a small one does not."""
+    return SHAKE_FAR * min(1.0, bore(caliber) / 1.22) ** 0.5
+
+
+def distance_fade(dist, far=SHAKE_FAR):
     """What is left of a shot or a blast `dist` metres away, on top of its own falloff."""
-    return min(1.0, max(0.0, (SHAKE_FAR - dist) / (SHAKE_FAR - SHAKE_NEAR))) ** 2
+    return min(1.0, max(0.0, (far - dist) / (far - SHAKE_NEAR))) ** 2
 
 
 def _spring_step(x, v, omega, zeta, dt):
@@ -276,7 +291,7 @@ class _Layer(object):
 
 class Impulse(object):
     """The camera's reaction to the battle: three layers of 6-DOF springs, a delay queue for sound and ground
-    waves, and a ground rumble. Everything runs on the time it is given, so it is the same at any frame rate.
+    waves, the trembling a heavy blast leaves behind, and a ground rumble. Everything runs on the time it is given, so it is the same at any frame rate.
 
     TRANSIENT rings fast and dies in a few frames, CONCUSSION is the blast wave, WEIGHT the slow heave that
     `kick` drives by default (with its own `omega` and `zeta`)."""
@@ -284,6 +299,7 @@ class Impulse(object):
     MAX_POS = 0.45
     MAX_ANG = 0.08  # ~4.6 deg
     RUMBLE_POS, RUMBLE_ANG = 0.006, math.radians(0.12)  # at full rumble
+    TAIL_POS, TAIL_ANG = 0.02, math.radians(0.45)  # at the start of the heaviest blast's trembling
 
     def __init__(self):
         self.layers = [_Layer(TRANSIENT_HZ, 0.16), _Layer(CONCUSSION_HZ, 0.3), _Layer(WEIGHT_HZ, 0.38)]
@@ -293,6 +309,7 @@ class Impulse(object):
         for layer in self.layers:
             layer.clear()
         self.queue = []
+        self.tails = []  # [seconds since it began (negative while on its way), strength, seconds to fade to 37%]
         self.ground = self.seconds = 0.0
 
     # The weight layer, as the studio has always used it.
@@ -305,13 +322,19 @@ class Impulse(object):
 
     @property
     def idle(self):
-        return not self.queue and not self.ground and all(layer.idle for layer in self.layers)
+        return not self.queue and not self.tails and not self.ground and all(layer.idle for layer in self.layers)
 
     def kick(self, pos_vel, ypr_vel, delay=0.0, omega=20.0, zeta=0.38, layer=WEIGHT):
         if delay > 1e-3:
             self.queue.append([float(delay), list(pos_vel), list(ypr_vel), float(omega), float(zeta), layer])
             return
         self.layers[layer].push(pos_vel, ypr_vel, omega, zeta)
+
+    def tremble(self, amp, caliber, delay=0.0):
+        """What a heavy blast `amp` strong leaves behind: a shudder that dies away, longer for a bigger shell."""
+        strength = min(1.0, 0.7 * amp) * min(1.0, max(0.0, bore(caliber) - 0.4))
+        if strength > 0.02:
+            self.tails.append([-max(0.0, float(delay)), strength, 0.38 * lasting(caliber)])
 
     def rumble(self, level):
         """A steady trembling of the ground from 0 to 1, until it is set again."""
@@ -333,6 +356,9 @@ class Impulse(object):
         if self.idle:
             return (0.0, 0.0, 0.0), (0.0, 0.0, 0.0)
         self.seconds += dt
+        for tail in self.tails:
+            tail[0] += dt
+        self.tails = [tail for tail in self.tails if tail[0] < 0.0 or tail[1] * math.exp(-tail[0] / tail[2]) > 0.02]
         for layer in self.layers:
             layer.step(dt)
         return self._shown()
@@ -345,6 +371,13 @@ class Impulse(object):
             position[1] += self.RUMBLE_POS * self.ground * drift(t, 4.5, 11, 3)
             angles[1] += self.RUMBLE_ANG * self.ground * drift(t, 3.7, 12, 3)
             angles[2] += self.RUMBLE_ANG * 0.6 * self.ground * drift(t, 5.1, 13, 3)
+        level = min(1.0, sum(strength * math.exp(-age / fade) for age, strength, fade in self.tails if age >= 0.0))
+        if level:
+            t = self.seconds
+            position[1] += self.TAIL_POS * level * drift(t, 11.0, 21, 2)
+            angles[0] += self.TAIL_ANG * 0.6 * level * drift(t, 9.0, 22, 2)
+            angles[1] += self.TAIL_ANG * level * drift(t, 10.0, 23, 2)
+            angles[2] += self.TAIL_ANG * level * drift(t, 8.0, 24, 2)
         return (tuple(max(-self.MAX_POS, min(self.MAX_POS, value)) for value in position),
                 tuple(max(-self.MAX_ANG, min(self.MAX_ANG, value)) for value in angles))
 

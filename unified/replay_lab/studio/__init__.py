@@ -672,8 +672,13 @@ class _Studio(Tabs):
         self.flora_times.append(now)
         _host._spawn_flora('small' if caliber < 60.0 else 'medium' if caliber < 130.0 else 'large', pos)
 
-    def kick(self, position, angles, omega, zeta, delay=0.0, layer=motion.WEIGHT):
-        """A hand-held camera sways with the blast. A fixed mount (hull or tripod) rattles and flexes instead."""
+    def kick(self, position, angles, omega, zeta, delay=0.0, layer=motion.WEIGHT, lasting=1.0):
+        """A hand-held camera sways with the blast. A fixed mount (hull or tripod) rattles and flexes instead.
+
+        `lasting` stretches the movement in time and keeps how far it goes."""
+        stretch = math.sqrt(lasting)
+        position, angles = (tuple(value / stretch for value in values) for values in (position, angles))
+        omega, zeta = omega / stretch, zeta / stretch
         if settings['fixed']:
             if layer == motion.WEIGHT:
                 position = tuple(value * 0.8 for value in position)
@@ -689,19 +694,22 @@ class _Studio(Tabs):
             position = tuple(value * 0.7 for value in position)  # arms take the sharpest part
         self.impulse.kick(position, angles, delay, omega, zeta, layer)
 
-    def _blast_layers(self, amp, toward, side, delay_ground, delay_air, close):
+    def tremble(self, amp, caliber, delay=0.0):
+        self.impulse.tremble(amp * (0.6 if settings['fixed'] else 1.0), caliber, delay)
+
+    def _blast_layers(self, amp, toward, side, delay_ground, delay_air, close, lasting=1.0):
         """The fast layers of a blast `amp` strong: a thump through the ground, then the push of the air."""
         rx, ry, rz = toward
         hz = 2.0 * math.pi
         if delay_ground is not None:
             self.kick((0.0, 0.9 * amp, 0.0), (0.0, -0.5 * amp, 0.25 * side * amp),
-                      hz * motion.CONCUSSION_HZ * 1.2, 0.3, delay_ground, motion.CONCUSSION)
+                      hz * motion.CONCUSSION_HZ * 1.2, 0.3, delay_ground, motion.CONCUSSION, lasting)
         self.kick((rx * 1.2 * amp, (0.2 + 0.4 * ry) * amp, rz * 1.2 * amp), (0.3 * side * amp, -0.35 * amp, 0.9 * side * amp),
-                  hz * motion.CONCUSSION_HZ, 0.3, delay_air, motion.CONCUSSION)
+                  hz * motion.CONCUSSION_HZ, 0.3, delay_air, motion.CONCUSSION, lasting)
         if close:
             snap = min(1.5, amp) * close
             self.kick((rx * 0.8 * snap, 0.5 * snap, rz * 0.8 * snap), (0.9 * side * snap, -0.6 * snap, 1.1 * side * snap),
-                      hz * motion.TRANSIENT_HZ, 0.16, delay_air, motion.TRANSIENT)
+                      hz * motion.TRANSIENT_HZ, 0.16, delay_air, motion.TRANSIENT, lasting)
 
     def _startle(self, amount, widest_degrees, delay=0.0):
         """The operator flinches and the lens punches a little wider, then springs back."""
@@ -731,29 +739,33 @@ class _Studio(Tabs):
             return
         dist = motion.length(cpos, pos)
         mounted = self.tank.mode in ('Ride', 'Cupola') and self.tank.number == veh_id
-        scale = (min(220.0, max(20.0, float(caliber))) / 100.0) ** 1.2 * settings['impact'] * 1.4
+        scale = motion.bore(caliber) ** 1.2 * settings['impact'] * 1.4
+        lasting, far = motion.lasting(caliber), motion.reach(caliber)
         yaw = float(cam._ypr.x)
         if mounted:
             dx, dy, dz = direction
             side = dx * math.cos(yaw) - dz * math.sin(yaw)
             forward = dx * math.sin(yaw) + dz * math.cos(yaw)
             self.kick((-dx * 2.3 * scale, (0.48 - dy * 2.3) * scale, -dz * 2.3 * scale),
-                      (-0.45 * side * scale, -1.15 * forward * scale, 0.7 * side * scale), omega=23.0, zeta=0.4)
+                      (-0.45 * side * scale, -1.15 * forward * scale, 0.7 * side * scale), omega=23.0, zeta=0.4,
+                      lasting=lasting)
             # The breech slams back: a crisp snap on top of the heavy squat of the suspension.
             self.kick((-dx * 0.9 * scale, 0.5 * scale, -dz * 0.9 * scale), (0.4 * side * scale, -1.2 * scale, 0.8 * side * scale),
-                      2.0 * math.pi * motion.TRANSIENT_HZ, 0.16, layer=motion.TRANSIENT)
+                      2.0 * math.pi * motion.TRANSIENT_HZ, 0.16, layer=motion.TRANSIENT, lasting=lasting)
+            self.tremble(0.6 * scale, caliber)
             self._startle(0.35 * scale, 0.9)
-        elif dist < motion.SHAKE_FAR:
-            falloff = motion.distance_fade(dist) / (1.0 + (dist / 32.0) ** 1.6)
+        elif dist < far:
+            falloff = motion.distance_fade(dist, far) / (1.0 + (dist / 32.0) ** 1.6)
             delay = 0.0 if dist < 8.0 else dist / motion.AIR_WAVE
             rx, ry, rz = ((cpos[i] - pos[i]) / max(0.5, dist) for i in range(3))
             forward = max(0.0, rx * direction[0] + ry * direction[1] + rz * direction[2])
             amp = scale * falloff * (0.8 + 0.45 * forward)
             side = rx * math.cos(yaw) - rz * math.sin(yaw)
             self.kick((rx * 1.8 * amp, (0.8 * ry + 0.48) * amp, rz * 1.8 * amp),
-                      (0.35 * side * amp, -0.78 * amp, 0.5 * side * amp), delay=delay, omega=18.0, zeta=0.44)
+                      (0.35 * side * amp, -0.78 * amp, 0.5 * side * amp), delay=delay, omega=18.0, zeta=0.44, lasting=lasting)
             # A muzzle blast travels through the air only.
-            self._blast_layers(0.6 * amp, (rx, ry, rz), side, None, delay, max(0.0, 1.0 - dist / 30.0))
+            self._blast_layers(0.6 * amp, (rx, ry, rz), side, None, delay, max(0.0, 1.0 - dist / 30.0), lasting)
+            self.tremble(amp, caliber, delay)
             if dist < 40.0:
                 self._startle(amp * (1.0 - dist / 40.0), 1.2, delay)
 
@@ -774,11 +786,12 @@ class _Studio(Tabs):
         away = [(c - n) / max(0.01, miss) for c, n in zip(cpos, nearest)]
         yaw = float(cam._ypr.x)
         side = away[0] * math.cos(yaw) - away[2] * math.sin(yaw)
-        amp = (min(220.0, max(20.0, float(caliber))) / 100.0) * settings['impact'] * (1.0 - miss / 14.0) ** 1.5 * 1.6
+        amp = motion.bore(caliber) * settings['impact'] * (1.0 - miss / 14.0) ** 1.5 * 1.6
+        lasting = motion.lasting(caliber)
         self.kick((away[0] * 0.8 * amp, away[1] * 0.5 * amp, away[2] * 0.8 * amp), (-1.6 * side * amp, -0.3 * amp, 2.2 * side * amp),
-                  2.0 * math.pi * motion.TRANSIENT_HZ, 0.18, seconds, motion.TRANSIENT)
+                  2.0 * math.pi * motion.TRANSIENT_HZ, 0.18, seconds, motion.TRANSIENT, lasting)
         self.kick((away[0] * 0.4 * amp, 0.0, away[2] * 0.4 * amp), (-0.4 * side * amp, 0.0, 0.6 * side * amp),
-                  2.0 * math.pi * motion.CONCUSSION_HZ, 0.3, seconds, motion.CONCUSSION)
+                  2.0 * math.pi * motion.CONCUSSION_HZ, 0.3, seconds, motion.CONCUSSION, lasting)
         self.adrenaline.excite(min(1.0, 0.8 * amp), seconds)
 
     def on_hit(self, veh_id, pos, direction, caliber):
@@ -808,7 +821,8 @@ class _Studio(Tabs):
             return
         dist = motion.length(cpos, pos)
         mounted = self.tank.mode in ('Ride', 'Cupola') and self.tank.number == veh_id
-        scale = (min(220.0, max(20.0, float(caliber))) / 100.0) ** 1.1 * settings['impact'] * mult
+        scale = motion.bore(caliber) ** 1.1 * settings['impact'] * mult
+        lasting, far = motion.lasting(caliber), motion.reach(caliber)
         yaw = float(cam._ypr.x)
         if mounted or dist < 8.0:
             dx, dy, dz = direction or tuple((eye - source) / max(0.5, dist) for eye, source in zip(cpos, pos))
@@ -816,19 +830,21 @@ class _Studio(Tabs):
             forward = dx * math.sin(yaw) + dz * math.cos(yaw)
             self.kick((dx * 1.6 * scale, (0.65 + dy) * scale, dz * 1.6 * scale),
                       (0.48 * side * scale, -(0.3 + 0.75 * forward) * scale, -0.85 * side * scale),
-                      omega=21.0, zeta=0.44, delay=later)
-            self._blast_layers(0.8 * scale, (dx, dy, dz), side, later if ground else None, later, 1.0)
+                      omega=21.0, zeta=0.44, delay=later, lasting=lasting)
+            self._blast_layers(0.8 * scale, (dx, dy, dz), side, later if ground else None, later, 1.0, lasting)
+            self.tremble(scale, caliber, later)
             self._startle(0.5 * scale, 1.2, later + (0.0 if mounted else dist / motion.AIR_WAVE))
-        elif dist < motion.SHAKE_FAR:
-            falloff = motion.distance_fade(dist) / (1.0 + (dist / 23.0) ** 1.5)
+        elif dist < far:
+            falloff = motion.distance_fade(dist, far) / (1.0 + (dist / 23.0) ** 1.5)
             delay = later + dist / motion.AIR_WAVE
             rx, ry, rz = ((cpos[i] - pos[i]) / max(0.5, dist) for i in range(3))
             amp = scale * falloff
             side = rx * math.cos(yaw) - rz * math.sin(yaw)
             self.kick((rx * 1.6 * amp, (0.8 * ry + 0.44) * amp, rz * 1.6 * amp),
-                      (0.18 * amp, -0.56 * amp, 0.36 * amp), delay=delay, omega=20.0, zeta=0.42)
+                      (0.18 * amp, -0.56 * amp, 0.36 * amp), delay=delay, omega=20.0, zeta=0.42, lasting=lasting)
             thump = later + (0.0 if dist < 12.0 else dist / motion.GROUND_WAVE) if ground else None
-            self._blast_layers(0.7 * amp, (rx, ry, rz), side, thump, delay, max(0.0, 1.0 - dist / 30.0))
+            self._blast_layers(0.7 * amp, (rx, ry, rz), side, thump, delay, max(0.0, 1.0 - dist / 30.0), lasting)
+            self.tremble(amp, caliber, delay)
             if dist < 45.0:
                 self._startle(amp * (1.0 - dist / 45.0), 1.4, delay)
 
