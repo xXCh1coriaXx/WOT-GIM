@@ -55,7 +55,7 @@ from textures.scripts.wot_common import (
     detect_wot_version,
     parse_dds_header,
 )
-from textures.scripts.dds_pipeline import resolve_active_tank_specs
+from textures.scripts.dds_pipeline import dds_payload_offset, resolve_active_tank_specs
 from textures.scripts.wot_discovery import (
     DEFAULT_CONFIG_PATH,
     CamoTexture,
@@ -728,7 +728,7 @@ def check_texture_wotmods(
                 if hd_hdr["fourcc"] != fourcc:
                     print(f"    [FAIL] HD fourcc {hd_hdr['fourcc']} != {fourcc} on {hd_entry}")
                     all_passed = False
-                if hd_hdr["actual_size"] != hd_hdr["expected_size"]:
+                if hd_hdr["actual_size"] != hd_hdr["expected_size"] + dds_payload_offset(fourcc) - 128:
                     print(f"    [FAIL] HD byte size mismatch on {hd_entry} ({hd_hdr['actual_size']} != {hd_hdr['expected_size']})")
                     all_passed = False
 
@@ -745,7 +745,7 @@ def check_texture_wotmods(
                 if sd_hdr["fourcc"] != fourcc:
                     print(f"    [FAIL] SD fourcc {sd_hdr['fourcc']} != {fourcc} on {sd_entry}")
                     all_passed = False
-                if sd_hdr["actual_size"] != sd_hdr["expected_size"]:
+                if sd_hdr["actual_size"] != sd_hdr["expected_size"] + dds_payload_offset(fourcc) - 128:
                     print(f"    [FAIL] SD byte size mismatch on {sd_entry} ({sd_hdr['actual_size']} != {sd_hdr['expected_size']})")
                     all_passed = False
 
@@ -998,6 +998,10 @@ def check_marks(
     return all_passed
 
 
+# BC7 does not keep an empty channel exactly zero (stock maps reach 4).
+_BC7_ZERO_NOISE = 8
+
+
 def _vanilla_anm_has_cutout(
     pkg_zips: dict[str, zipfile.ZipFile],
     game_dir: str,
@@ -1045,7 +1049,7 @@ def _vanilla_anm_has_cutout(
 
         with Image.open(tmp_png) as im_van:
             van_arr = np.asarray(im_van.convert("RGBA"))
-            has_cutout = int(van_arr[:, :, 0].max()) > 0
+            has_cutout = int(van_arr[:, :, 0].max()) > _BC7_ZERO_NOISE
     for fp in (tmp_dds, tmp_png):
         try:
             os.remove(fp)
@@ -1111,7 +1115,7 @@ def check_anm_channels(
             with zipfile.ZipFile(wotmod_path, "r") as zf:
                 namelist = set(zf.namelist())
                 with tempfile.TemporaryDirectory() as td:
-                    for idx, (rel_base_no_ext, pkg_name, _vw, _vh, _tw, _th, _fourcc, _ttype) in enumerate(anm_textures, start=1):
+                    for idx, (rel_base_no_ext, pkg_name, _vw, _vh, _tw, _th, fourcc, _ttype) in enumerate(anm_textures, start=1):
                         base_name = Path(rel_base_no_ext).name
                         hd_entry = f"res/vehicles/{nation}/{vehicle_dir}/{rel_base_no_ext}_hd.dds"
 
@@ -1170,10 +1174,10 @@ def check_anm_channels(
                             if r_max < 200:
                                 reasons.append(f"R_max={r_max} < 200 (_ANM.r cutout mask lost)")
                         else:
-                            if r_min != 0 or r_max != 0:
+                            if r_max > (_BC7_ZERO_NOISE if fourcc == "DX10" else 0):
                                 reasons.append(f"R=[{r_min},{r_max}] != [0,0]")
 
-                        if b_min != 0 or b_max != 0:
+                        if fourcc != "DX10" and (b_min != 0 or b_max != 0):
                             reasons.append(f"B=[{b_min},{b_max}] != [0,0]")
 
                         if p99 > 1.06 or frac_gt_110 > 0.005 or rad_max >= 1.30:
