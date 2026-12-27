@@ -27,7 +27,7 @@ const source = bundle(files) + `
   openConfigConflictDialog = async () => globalThis.conflictAnswer;
   globalThis.testUI = {
     state, flushUnsavedEdits, commitSavedConfig, computeConfigDiff, applyToGame, discardWithConfirm, saveForLater,
-    connectSSE, setJobRunning, currentApplyState, renderApplyArea: realRenderApplyArea, setApi: (fn) => { apiFetch = fn; },
+    connectSSE, setJobRunning, currentApplyState, renderApplyArea: realRenderApplyArea, setApi: (fn) => { apiFetch = fn; }, customizationAlerts, declineNewCustomization,
   };
 `;
 
@@ -316,4 +316,32 @@ test("cancelling removal exits before save or Apply and names the affected tank"
   assert.match(context.confirms[0].text, /Tiger/);
   assert.deepEqual(log, []);
   assert.equal(ui.state.applying, false);
+});
+
+test("Keep original saves the listed items; only later finds are announced again", async () => {
+  const { ui, context } = load();
+  const att = (id) => ({ id, textures: ["a.dds"] });
+  const veh = { attachments: [att(1), att(2)], camos: [{ entry: "camo/a.dds" }] };
+  ui.state.draft.tanks[0].vehicle_dir = "It1";
+  ui.state.garage = { available: true, vehicles: { It1: veh } };
+  const alerts = () => JSON.parse(JSON.stringify(ui.customizationAlerts(ui.state.draft).list.map((x) => [x.attIds, x.camoEntries])));
+  assert.deepEqual(alerts(), [[[1, 2], ["camo/a.dds"]]]);
+
+  ui.setApi(async () => { throw new Error("Disk is full"); });
+  await ui.declineNewCustomization();
+  assert.equal(alerts().length, 1, "a failed save keeps the notice");
+  assert.equal(context.toasts.at(-1)[1], "err");
+
+  let sent;
+  ui.setApi(async (url, options) => { sent = [url, JSON.parse(options.body)]; return { ok: true }; });
+  await ui.declineNewCustomization();
+  assert.deepEqual(sent, ["/api/ui-state", { declined_customization: ["att:1", "att:2", "camo/a.dds"] }]);
+  assert.deepEqual(alerts(), []);
+  assert.deepEqual([...(ui.state.draft.attachment_ids || [])], [], "nothing is added to the config");
+
+  ui.state.draft.tanks[0].nation = "italy";
+  veh.attachments.push({ id: 4, textures: [{ entry: "vehicles/italy/It1/_skin/Style/a_AM.dds" }] });
+  assert.deepEqual(alerts(), [], "the tank's own 3D style is already in its package");
+  veh.attachments.push(att(3));
+  assert.deepEqual(alerts(), [[[3], []]]);
 });

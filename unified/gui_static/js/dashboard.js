@@ -142,12 +142,17 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
     }
     const chosenAtt = new Set(cfg.attachment_ids || []);
     const chosenCamo = state.savedCamoSelection ? state.camoSelection : new Set(cfg.camo_textures || []);
+    const declined = state.declinedCustom || new Set();
+    // A tank's 3D style is listed as an attachment too, but an enabled tank's own package already sharpens it.
+    const tankDirs = (cfg.tanks || []).filter((t) => t.enabled !== false)
+      .map((t) => `vehicles/${t.nation}/${t.vehicle_dir}/`.toLowerCase());
+    const inTankPackage = (tex) => tankDirs.some((dir) => String(tex?.entry || "").toLowerCase().startsWith(dir));
+    const isNewAtt = (a) => Number.isInteger(a?.id) && a.id > 0 && a.textures?.length
+      && !chosenAtt.has(a.id) && !declined.has(`att:${a.id}`) && !a.textures.every(inTankPackage);
     const garageAttIds = new Set();
     for (const gVeh of Object.values(state.garage.vehicles)) {
       for (const a of gVeh?.attachments || []) {
-        if (Number.isInteger(a?.id) && a.id > 0 && a.textures?.length && !chosenAtt.has(a.id)) {
-          garageAttIds.add(a.id);
-        }
+        if (isNewAtt(a)) garageAttIds.add(a.id);
       }
     }
     const byTank = new Map();
@@ -157,10 +162,10 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
       const gVeh = state.garage.vehicles[t.vehicle_dir];
       if (!gVeh) continue;
       const attIds = [...new Set((gVeh.attachments || [])
-        .filter((a) => Number.isInteger(a?.id) && a.id > 0 && a.textures?.length && !chosenAtt.has(a.id))
+        .filter(isNewAtt)
         .map((a) => a.id))];
       const camoEntries = cfg.include_camos !== false
-        ? [...new Set((gVeh.camos || []).filter((c) => c?.entry && !chosenCamo.has(c.entry)).map((c) => c.entry))]
+        ? [...new Set((gVeh.camos || []).filter((c) => c?.entry && !chosenCamo.has(c.entry) && !declined.has(c.entry)).map((c) => c.entry))]
         : [];
       if (!attIds.length && !camoEntries.length) continue;
       const tag = attIds.length && camoEntries.length ? "New camo & attachment"
@@ -171,6 +176,28 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
       list.push(entry);
     }
     return { byTank, list, unupscaledAttachmentCount: garageAttIds.size };
+  }
+
+  // "Keep original": save the listed items as declined. The tank page can still make each one sharper.
+  export async function declineNewCustomization() {
+    const { list } = customizationAlerts(state.draft || state.config);
+    if (!list.length) return;
+    const prev = state.declinedCustom;
+    const next = new Set(prev);
+    for (const item of list) {
+      for (const id of item.attIds) next.add(`att:${id}`);
+      for (const entry of item.camoEntries) next.add(entry);
+    }
+    state.declinedCustom = next;
+    renderMyTanks();
+    try {
+      await apiFetch("/api/ui-state", { method: "POST", body: JSON.stringify({ declined_customization: [...next] }) });
+      toast("Saved. These stay as they are in the game. You can still pick them on the tank's page.", "ok");
+    } catch (err) {
+      state.declinedCustom = prev;
+      renderMyTanks();
+      toast(`Could not save your choice: ${err.message}`, "err");
+    }
   }
 
   let favSaveSeq = 0;
@@ -551,6 +578,7 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
       updateApplyArea();
       toast("Equipped customization added. Apply to game to upscale.", "ok");
     });
+    $("btnDeclineNewCustom")?.addEventListener("click", declineNewCustomization);
     $("btnReviewNewCustom")?.addEventListener("click", () => {
       const { list } = customizationAlerts(state.draft || state.config);
       if (!list.length) return;
@@ -750,6 +778,7 @@ import { renderVehicleHeader, syncVehicleSelectors } from "./vehicles.js";
       cfg.replay_cam_enabled,
       cfg.shadows,
       [...(state.favoriteVehicles || [])],
+      [...(state.declinedCustom || [])],
     ]);
     if (!force && refsMatch && grid._cards != null && lastGarageStateKey === stateKey) return;
     lastGarageRefs = {

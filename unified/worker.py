@@ -501,7 +501,9 @@ def _build_runtime(cfg: dict[str, Any], deployment: Any, explicit_mark: Any = No
         ids = selected_attachment_ids(rt["cfg"])
         if not ids:
             raise ValueError("Select at least one 3D attachment first")
-        assets = resolve_selected_attachment_textures(rt["game_dir"], ids)
+        assets = resolve_selected_attachment_textures(rt["game_dir"], rt["cfg"])
+        if not assets:
+            raise ValueError("The selected 3D attachments are already part of your tank packages")
         build_attachment_wotmod(
             rt["game_dir"], paths["out_dir"], assets, upscale_mode=rt["upscale_mode"], compute_mode=rt["attachment_compute_mode"],
             e_cores_only=rt["e_cores_only"], progress_cb=pcb, cancel_event=ce, cache_dir=paths["attachment_cache_dir"],
@@ -621,10 +623,10 @@ def _run_build(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_event
     from textures.scripts.wot_lock import remove_stale_build_temp_files
     from unified.unified_core import (
         ClientDeploymentTarget,
+        attachment_package_status,
         ensure_unified_config,
         mutation_lock,
         resolve_albedo_tank_specs,
-        selected_attachment_ids,
     )
     from unified.core.publish import deploy_subjob, plan_packages
 
@@ -652,7 +654,8 @@ def _run_build(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_event
             subjobs.append((t_label, t_key, lambda pcb, ce, k=t_key, cw=balanced: ops["build_tank"](k, pcb, ce, cpu_workers=cw)))
         if camo_specs:
             subjobs.append(("Camouflages", "camos", lambda pcb, ce, cw=balanced: ops["build_camos"](pcb, ce, cpu_workers=cw)))
-        if selected_attachment_ids(cfg):
+        attachments = attachment_package_status(cfg["game_dir"], out_dir, "", cfg)
+        if attachments["error"] or attachments["built"] or attachments["action"] == "build":  # not when tank packages hold them all
             subjobs.append(("3D Attachments", "attachments", ops["build_attachments"], {"exclusive": True}))
         if cfg.get("replay_cam_enabled", True):
             subjobs.append(("Camera Studio", "replay_studio", ops["build_replay_studio"], {"exclusive": True}))

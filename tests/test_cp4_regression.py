@@ -92,6 +92,21 @@ class TestCheckpoint4Regression(unittest.TestCase):
             with RustHostServer(cfg_path, data_dir=root, game_dir=game, extra_env=env) as srv2:
                 self.assertEqual(srv2.request("GET", "/api/bootstrap")[1]["ui_state"]["audio"], payload["audio"])
 
+    def test_declined_customization_survives_a_restart(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg_path = root / "config.json"
+            cfg_path.write_text(json.dumps({"schema_version": 1, "game_dir": "", "tanks": []}), encoding="utf-8")
+            env = {"WOT_GIM_GUI_STATE_PATH": str(root / "gui_state.json")}
+            declined = ["att:12", "vehicles/italy/felice camo.dds"]
+            with RustHostServer(cfg_path, data_dir=root, game_dir=root, extra_env=env) as srv:
+                for bad in ("att:12", [12], [""], ["x" * 261], ["a\nb"]):
+                    self.assertEqual(srv.request("POST", "/api/ui-state", {"declined_customization": bad}, auth=True)[0], 400)
+                self.assertEqual(srv.request("POST", "/api/ui-state", {"declined_customization": declined}, auth=True)[0], 200)
+                self.assertEqual(srv.request("GET", "/api/ui-state")[1]["declined_customization"], declined)
+            with RustHostServer(cfg_path, data_dir=root, game_dir=root, extra_env=env) as srv:
+                self.assertEqual(srv.request("GET", "/api/bootstrap")[1]["ui_state"]["declined_customization"], declined)
+
     def test_silent_migration_is_idempotent_across_two_upgrades(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

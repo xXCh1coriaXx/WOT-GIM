@@ -65,7 +65,6 @@ from unified.core.planner import (
     _is_wotgim_tank_archive,
     _orphan_tank_archives,
     sweep_stale_sync_temps,
-    selected_attachment_ids,
     resolve_selected_attachment_textures,
     plan_sync,
     _owned_meta_id,
@@ -286,7 +285,7 @@ def apply_unified(
 
     if plan["attachments_action"] == "build":
         if build_missing_textures:
-            assets = resolve_selected_attachment_textures(game_dir, selected_attachment_ids(config))
+            assets = resolve_selected_attachment_textures(game_dir, config)
             build_attachment_wotmod(
                 game_dir, out_dir, assets, upscale_mode=upscale_mode, compute_mode=effective_compute_mode(compute_mode),
                 e_cores_only=e_cores_only, progress_cb=progress_cb, cancel_event=cancel_event, gpu_id=gpu_id,

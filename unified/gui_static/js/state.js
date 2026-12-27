@@ -60,6 +60,7 @@ export const state = {
   replayFilters: { tank: "", wins: false, ace: false, mine: false, sort: "newest" },
   replayOpening: "",
   favoriteVehicles: new Set(),
+  declinedCustom: new Set(), // "att:<id>" and camo entries the player chose to leave at game quality
   recentPlayed: null,
   recentPlayedLoading: false,
   recentPlayedError: "",

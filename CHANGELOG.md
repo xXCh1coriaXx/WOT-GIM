@@ -1,11 +1,28 @@
 # Changelog
 
-## Unreleased
+## 2.0.0-beta.3
+
+- **Package conflict fixed:** a tank's own 3D style could be packed twice, in the tank's package and in `wotgim_attachments.wotmod`. The game then showed "Package ... ignored due to conflict" and skipped the tank. Textures of an enabled tank now stay in that tank's package only.
+- **Keep original:** the Garage notice about new customization can be dismissed for good. Only items found later are announced.
+- **Garage music** fades out while the app isn't in front, while a replay starts and while the game runs, then continues where it stopped.
+
+## 2.0.0-beta.2
+
+### Release note
+
+- **For:** World of Tanks EU **v.2.4.2.2 #1018**. Game version 2.4.3 is not supported yet.
+- **Updating from beta 1:** close the game and WOT G.I.M (including the tray icon), run the new installer, keep your data folder, then click **Apply to game**.
+- **Highlights:** reflections and water (SSR v3.5), TAA V8, a faster and clearer app with bulk tank actions and a guided setup, less processor work per frame, and safer Restore and uninstall.
+- **Off by default:** Better reflections (including the new water surface), TAA V8, Faster bushes, and everything else marked *experimental*. Turn them on under **Graphics**.
+- **Unsigned:** Windows SmartScreen or an antivirus program may warn about the installer and the native DLLs.
+
+### Changes
 
 - **UI unification, performance & bulk workflows (`GUI-038`, `GUI-039`):**
   - **Unified styling & menus (`GUI-038`):** unified full-bleed animated banners, shared card/radio styling, rapid 90 ms opacity transitions, and right-click context menus (`js/context_menu.js`) with native input passthrough. Cut UI startup latency by ~50% and tab-switch latency by ~28% via deferred boot, Garage memoization, and `content-visibility` (also fixed welcome dialog positioning, memoization refs, hover clipping, and `pagehide` flush).
   - **Garage Select & Bulk actions (`GUI-039`):** added **Select** mode (`Esc` exits), **Bulk** menu (incl. **Select all shown**, **Clear selection**, and **Remove selected…**), right-click **Remove tank** / **Rebuild** / **Select** (with Select/Deselect toggle and Open tank in Select mode), aligned checkmarks, WoT radio buttons, Graphics search polish, and deduplicated `pages.css`.
   - **Add Tank overhaul (`GUI-039`):** paginated catalog (`#catalogPager`), ascending tier filter pills (`I → XI`), click-to-pick multi-select with **Select all shown** and a sticky **Add** bar, and compact **Already added for upscaling** cards pinned at the bottom.
+  - **Missing AI tools:** when tanks are already set up but the AI tools are not installed (for example after a reinstall that kept your data), the Apply area now offers **Install what's missing** instead of failing late. The prompt lists what it installs and the download size.
   - **UI fixes:** fixed stuck cancel state, deduplicated and repositioned toasts, sanitized stale running/queued jobs when the server reports `job_running=false`, made **Tools → Reload app** land on the main Garage page, and updated frontend behavioral tests.
 
 - **Reliability, storage, installer & Rust host hardening:**

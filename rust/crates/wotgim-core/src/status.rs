@@ -1579,6 +1579,9 @@ pub fn get_unified_status(
     // Attachments
     let att_ids = selected_attachment_ids(cfg);
     let att_assets = resolve_attachment_assets(game_dir, &att_ids);
+    let att_packed = without_tank_textures(&att_assets, cfg);
+    // Everything picked is already in a tank package: there is nothing to put in this one.
+    let att_all_owned = !att_assets.is_empty() && att_packed.values().all(|a| a.textures.is_empty());
     let want_att_scale = cfg
         .get("defaults")
         .and_then(|d| d.get("attachment_scale"))
@@ -1588,9 +1591,9 @@ pub fn get_unified_status(
     let (att_built, att_synced, att_client_exists, att_size) = inspect_pkg(ATTACHMENT_WOTMOD);
     let att_built = att_built
         && read_wotmod_meta(&Path::new(out_dir).join(ATTACHMENT_WOTMOD))
-            .is_some_and(|m| mode_matches(&m.meta_xml) && attachments_entries_match(&m, &att_assets, want_att_scale));
+            .is_some_and(|m| mode_matches(&m.meta_xml) && attachments_entries_match(&m, &att_packed, want_att_scale));
     let att_synced = att_built && att_synced;
-    let att_action = if !att_ids.is_empty() {
+    let att_action = if !att_ids.is_empty() && !att_all_owned {
         if !att_built {
             "build"
         } else if !att_synced {
@@ -2025,6 +2028,9 @@ pub fn bootstrap_payload_result(
             .collect();
         ui_state.insert("favorite_vehicles".into(), Value::Array(clean));
     }
+    if let Some(declined) = gui_state.get("declined_customization").filter(|v| v.is_array()) {
+        ui_state.insert("declined_customization".into(), declined.clone());
+    }
     if let Some(sec) = gui_state
         .get("settings_section")
         .and_then(|v| v.as_str())
@@ -2278,8 +2284,18 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path, runtime_
     let fast = mode == "fast";
     let models = list_installed_models(app_root);
     let has = |name| models.iter().any(|m| m == name);
-    let models_ok = fast || (has(crate::config::DEFAULT_AM_MODEL)
-        && (mode == "light" || (has(crate::config::DEFAULT_ANM_MODEL) && has(crate::config::DEFAULT_MASK_MODEL))));
+    // Download sizes in MB, rounded up. The normal-map model is blended from two 67 MB source files.
+    let model_downloads = [
+        (crate::config::DEFAULT_AM_MODEL, 9, true),
+        (crate::config::DEFAULT_ANM_MODEL, 134, mode != "light"),
+        (crate::config::DEFAULT_MASK_MODEL, 2, mode != "light"),
+    ];
+    let models_mb: u64 = model_downloads
+        .iter()
+        .filter(|(name, _, needed)| !fast && *needed && !has(name))
+        .map(|(_, mb, _)| mb)
+        .sum();
+    let models_ok = models_mb == 0;
     let renderdoc_ok = renderdoc_ready(app_root);
     let hw_gpus = hardware_gpus();
 
@@ -2333,9 +2349,10 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path, runtime_
             "id": "tools",
             "title": "Upscaler tools",
             "state": "action",
-            "detail": "Download texconv from Microsoft.",
+            "detail": "Microsoft texconv, which converts the game's texture files (1 MB download).",
             "action": "tools",
-            "action_label": "Download tools"
+            "action_label": "Download tools",
+            "download_mb": 1
         }));
     }
 
@@ -2347,8 +2364,9 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path, runtime_
         items.push(if runtime_ok {
             json!({"id":"directml","title":"AI upscaling","state":"ok","detail":"DirectML is installed."})
         } else {
-            json!({"id":"directml","title":"AI upscaling","state":"action","detail":"Install graphics card and CPU support.",
-                   "action":"directml","action_label":"Install DirectML"})
+            json!({"id":"directml","title":"AI upscaling","state":"action","detail":"Microsoft DirectML and ONNX Runtime, which run the AI on your graphics card (54 MB download).",
+                   "action":"directml","action_label":"Install DirectML",
+                   "download_mb":54})
         });
     }
     if !fast && models_ok {
@@ -2370,9 +2388,10 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path, runtime_
             "id": "models",
             "title": "AI models",
             "state": "action",
-            "detail": "Download the models for this quality setting.",
+            "detail": format!("The trained files that sharpen the textures ({models_mb} MB download)."),
             "action": "models",
             "action_label": "Download models",
+            "download_mb": models_mb,
             "blocked": blocked
         }));
     }
@@ -2514,6 +2533,30 @@ fn camos_entries_match(meta: &WotmodMeta, camo_paths: &[String]) -> bool {
     expected.len() == actual.len() && expected.iter().all(|e| actual.contains(e.as_str()))
 }
 
+/// Mirrors `_without_tank_textures` in planner.py: an enabled tank's own package holds the textures in its folder,
+/// and the game rejects a package that shares a file with another one.
+fn without_tank_textures(
+    assets: &HashMap<i64, crate::pkg_index::AttachmentAsset>,
+    cfg: &Value,
+) -> HashMap<i64, crate::pkg_index::AttachmentAsset> {
+    let owned: Vec<String> = cfg
+        .get("tanks")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|t| t.get("enabled").and_then(Value::as_bool).unwrap_or(true))
+        .filter_map(|t| Some(norm_res_dds(&format!("vehicles/{}/{}/", t.get("nation")?.as_str()?, t.get("vehicle_dir")?.as_str()?))))
+        .collect();
+    let mut packed = assets.clone();
+    for asset in packed.values_mut() {
+        asset.textures.retain(|t| {
+            let entry = norm_res_dds(&t.entry);
+            !owned.iter().any(|dir| entry.starts_with(dir.as_str()))
+        });
+    }
+    packed
+}
+
 fn attachments_entries_match(
     meta: &WotmodMeta,
     att_assets: &HashMap<i64, crate::pkg_index::AttachmentAsset>,
@@ -2559,6 +2602,25 @@ fn attachments_entries_match(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attachments_leave_out_textures_of_enabled_tanks() {
+        let tex = |entry: &str| json!({"entry": entry, "package": "p.pkg", "kind": "AM"});
+        let assets: HashMap<i64, crate::pkg_index::AttachmentAsset> = HashMap::from([(
+            139,
+            serde_json::from_value(json!({"id": 139, "name": "style", "model": "", "textures": [
+                tex("vehicles/german/G73_E50_Ausf_M/_skin/a_AM_hd.dds"),
+                tex("vehicles/german/G73_E50_Ausf_M2/_skin/a_AM_hd.dds"),
+                tex("content/3D_Customization/lamp_AM_hd.dds"),
+            ]}))
+            .unwrap(),
+        )]);
+        let count = |enabled: bool| {
+            let cfg = json!({"tanks": [{"nation": "german", "vehicle_dir": "G73_E50_Ausf_M", "enabled": enabled}]});
+            without_tank_textures(&assets, &cfg)[&139].textures.len()
+        };
+        assert_eq!((count(true), count(false)), (2, 3));
+    }
 
     #[test]
     fn bounded_cache_preserves_other_entries_at_capacity() {
@@ -2747,6 +2809,10 @@ mod tests {
         let s2 = setup_assessment(&cfg, &app_root, &tmp, false);
         let models2 = s2["items"].as_array().unwrap().iter().find(|i| i["id"] == "models").unwrap();
         assert_eq!(models2["blocked"], "Install DirectML first.");
+        assert_eq!(models2["download_mb"], 145);
+        let s_light = setup_assessment(&json!({"game_dir": "", "upscale_mode": "light"}), &app_root, &tmp, false);
+        let models_light = s_light["items"].as_array().unwrap().iter().find(|i| i["id"] == "models").unwrap();
+        assert_eq!(models_light["download_mb"], 9);
 
         let s_fast = setup_assessment(&json!({"game_dir": "", "upscale_mode": "fast"}), &app_root, &tmp, false);
         let models_fast = s_fast["items"].as_array().unwrap().iter().find(|i| i["id"] == "models").unwrap();

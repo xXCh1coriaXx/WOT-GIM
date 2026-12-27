@@ -4,7 +4,7 @@
 .tab-btn[aria-selected="true"] { box-shadow: inset 0 -12px 23px -24px var(--accent); }
 .main-content:has(#panel-tanks.active) { max-width: none; padding: 0 0 40px; }
 .main-content:has(#panel-tanks.active) > .patch-banner { margin: 12px var(--gutter); }
-.garage-scene #applyHero { max-width: 1030px; margin-top: var(--space-4); }
+.garage-scene #applyHero { max-width: min(1030px, 100% - var(--stage, 0px)); margin-top: var(--space-4); }
 .apply-hero[data-tone="ok"] { border-left: 3px solid var(--green); }
 .apply-hero[data-tone="warn"] { border-left: 3px solid var(--amber); }
 .apply-hero[data-tone="bad"] { border-left: 3px solid var(--red); }
@@ -194,6 +194,6 @@ html { scroll-padding-block: 120px 190px; }
   }
 }
 /* With the activity panel open there is no room beside the column, so the scene is only as tall as its content. */
-.app-shell:has(.activity-drawer:not(.collapsed)) .garage-scene { min-height: 0; }
+.app-shell:has(.activity-drawer:not(.collapsed)) .garage-scene { --stage: 0px; min-height: 0; }
 .app-shell:has(.activity-drawer:not(.collapsed)) .garage-scene > :not(.hangar-stage) { max-width: 1030px; }
 .app-shell:has(.activity-drawer:not(.collapsed)) .hangar-stage { display: none !important; }

@@ -87,8 +87,41 @@ test("first start: missing tools come before the first tank", () => {
   const s = run({ status: okStatus([]), setup });
   assert.equal(s.kind, "setup");
   assert.equal(main(s).id, "setup");
-  assert.match(s.text, /DirectML/);
+  assert.deepEqual([...s.installs], ["DirectML"]);
   assert.equal(run({ status: okStatus([tank("a")]), setup }).kind, "up-to-date");
+});
+
+test("the setup prompt lists everything it installs, with sizes, including steps that wait", () => {
+  const setup = { items: [
+    { state: "action", title: "AI upscaling", action: "directml", detail: "Runs the AI (54 MB download).", download_mb: 54 },
+    { state: "action", title: "AI models", action: "models", blocked: "Install DirectML first.", detail: "The files (145 MB download).", download_mb: 145 },
+    { state: "optional", title: "RenderDoc", action: "renderdoc", download_mb: 97 }] };
+  for (const s of [run({ status: okStatus([]), setup }), run({ plan: { ...emptyPlan(), core_build: true }, setup })]) {
+    assert.deepEqual([...s.installs], ["AI upscaling: Runs the AI (54 MB download).", "AI models: The files (145 MB download)."]);
+    assert.match(s.text, /about 199 MB in total/);
+  }
+  assert.match(run({ status: okStatus([]), setup }).text, /^2 things to install first\./);
+});
+
+test("missing tools come before Apply when tanks are already set up", () => {
+  const setup = { items: [{ state: "action", title: "AI upscaling", action: "directml" },
+    { state: "action", title: "AI models", action: "models", blocked: "Install DirectML first." },
+    { state: "optional", title: "RenderDoc", action: "renderdoc" }] };
+  const plan = { ...emptyPlan(), core_build: true };
+  const s = run({ plan, setup });
+  assert.deepEqual([s.kind, main(s).id], ["missing-tools", "setup"]);
+  assert.match(s.text, /AI upscaling and AI models\. Install first/);
+  assert.equal(s.buttons.find((b) => b.id === "apply").role, "link");
+
+  const failedApply = run({ plan, setup, lastOutcome: { ok: false, action: "apply", message: "Some steps failed." } });
+  assert.equal(failedApply.kind, "missing-tools");
+  const failedSetup = run({ plan, setup, lastOutcome: { ok: false, action: "setup", message: "Download failed" } });
+  assert.ok(failedSetup.notes.includes("Download failed"));
+  assert.ok(ids(failedSetup).includes("showLog"));
+  assert.equal(run({ plan, setup, gameRunning: true }).buttons.find((b) => b.id === "apply").disabled, true);
+
+  assert.equal(run({ plan, setup: { items: [{ state: "ok", title: "AI models" }] } }).kind, "changes");
+  assert.equal(run({ plan, setup, status: okStatus([tank("a", { enabled: false })]) }).kind, "changes");
 });
 
 test("nothing to do: quiet, with short counts and no button", () => {

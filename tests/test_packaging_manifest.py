@@ -21,7 +21,7 @@ from shadows.proxy.build_proxy import proxy_source_id  # noqa: E402
 class PackagingManifestTests(unittest.TestCase):
     def test_competing_build_cannot_replace_stage_during_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
-            stage = Path(tmp, "stage")
+            stage = Path(tmp).resolve() / "stage"
             args = ["--stage-only"]
             def build(candidate, *_):
                 (candidate / "app").write_text("first" if not stage.exists() else "second")
@@ -39,7 +39,7 @@ class PackagingManifestTests(unittest.TestCase):
 
     def test_default_stage_publication_restores_on_rename_failure_then_retries(self):
         with tempfile.TemporaryDirectory() as tmp:
-            stage = Path(tmp, "stage")
+            stage = Path(tmp).resolve() / "stage"
             stage.mkdir()
             app = stage / "wot-gim.exe"
             app.write_bytes(b"old")
@@ -60,11 +60,11 @@ class PackagingManifestTests(unittest.TestCase):
                 self.assertEqual(app.read_bytes(), b"old")
                 build_installer.main(["--stage-only"])
                 self.assertEqual(app.read_bytes(), b"new")
-                self.assertEqual(list(Path(tmp).iterdir()), [stage])
+                self.assertEqual(list(stage.parent.iterdir()), [stage])
 
     def test_failed_rebuild_keeps_previous_default_stage(self):
         with tempfile.TemporaryDirectory() as tmp:
-            stage = Path(tmp, "stage")
+            stage = Path(tmp).resolve() / "stage"
             stage.mkdir()
             keep = stage / "wot-gim.exe"
             keep.write_bytes(b"previous")
@@ -73,7 +73,7 @@ class PackagingManifestTests(unittest.TestCase):
                 with self.assertRaises(OSError):
                     build_installer.main(["--stage-only"])
             self.assertEqual(keep.read_bytes(), b"previous")
-            self.assertEqual(list(Path(tmp).iterdir()), [stage])
+            self.assertEqual(list(stage.parent.iterdir()), [stage])
 
     def test_custom_stage_never_erases_unrelated_files(self):
         with tempfile.TemporaryDirectory() as tmp:

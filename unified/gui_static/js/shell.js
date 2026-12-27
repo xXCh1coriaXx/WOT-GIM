@@ -305,6 +305,7 @@ async function checkGameRunning() {
     if (Boolean(running) !== state.gameRunning) {
       state.gameRunning = Boolean(running);
       if (state.gameRunning) markOutcomePlayed();
+      syncAmbience();
       renderGameStatus();
       renderApplyArea();
     }
@@ -369,6 +370,10 @@ export function confirmDialog({ title, text, action = "OK", danger = false }) {
   });
 }
 
+// The dialogs' own "Apply to game" must not skip the missing tools step.
+const dialogApplyButton = (model) =>
+  model.kind === "missing-tools" ? undefined : model.buttons.find((button) => button.id === "apply");
+
 function renderReview(model) {
   const controls = reviewControls();
   const groups = [...model.groups];
@@ -386,7 +391,7 @@ function renderReview(model) {
       <h4>${escapeHtml(group.label)} <span class="muted">(${group.items.length})</span></h4>
       ${renderItems(group)}
     </section>`).join("") || '<p class="muted">Nothing to do.</p>';
-  const apply = model.buttons.find((button) => button.id === "apply");
+  const apply = dialogApplyButton(model);
   $("btnReviewApply").hidden = !apply;
   $("btnReviewApply").disabled = Boolean(apply?.disabled);
 }
@@ -531,6 +536,7 @@ function applyAreaHtml(model, { compact }) {
     <div class="apply-copy">
       <h2 class="apply-title">${escapeHtml(model.title)}</h2>
       <p class="apply-text" aria-live="off">${escapeHtml(model.text)}</p>
+      ${model.installs?.length ? `<ul class="apply-installs" aria-label="What gets installed">${model.installs.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}</ul>` : ""}
       <ul class="apply-notes">${notes.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}</ul>
       <div class="apply-progress"${model.progress ? "" : " hidden"}>
         <div class="progress-bar"><div class="progress-fill${model.progress?.percent == null ? " indeterminate" : ""}" style="width: ${model.progress?.percent ?? 100}%"></div></div>
@@ -545,7 +551,7 @@ function applyAreaHtml(model, { compact }) {
 }
 
 function renderApplyInto(el, model, options) {
-  const signature = JSON.stringify([model.kind, model.title, model.buttons, model.notes,
+  const signature = JSON.stringify([model.kind, model.title, model.buttons, model.notes, model.installs,
     model.kind === "working" ? "" : model.text, state.status?.preferences?.texture_quality, hasActiveTextures()]);
   if (el._applySignature === signature) {
     // Only the progress changed: update in place so a focused button keeps its focus.
@@ -633,7 +639,7 @@ export function renderApplyArea() {
   if ($("verifyDialog")?.open) {
     const repair = model.units.some((unit) => unit.id === "core");
     $("verifyRepair").hidden = !repair;
-    const apply = model.buttons.find((button) => button.id === "apply");
+    const apply = dialogApplyButton(model);
     $("verifyApply").disabled = !apply || apply.disabled || state.gameRunning !== false;
     $("verifyRepairNote").textContent = state.gameRunning
       ? "Close World of Tanks to apply."

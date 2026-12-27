@@ -1,4 +1,4 @@
-import { $, toast } from "./state.js";
+import { $, state, toast } from "./state.js";
 import { apiFetch } from "./api.js";
 
 // Web Audio module:
@@ -17,6 +17,8 @@ let ambienceSource = null;
 let ambienceGain = null;
 let ambienceLoading = false;
 let ambienceStopTimer = null;
+let ambienceStartedAt = 0;
+let ambienceOffset = 0; // where the track was when it faded out
 const GAME_AUDIO_RETRY_COOLDOWN_MS = 30000;
 const gameBuffers = new Map();
 const gameAudioRetryAfter = new Map();
@@ -79,13 +81,19 @@ async function loadGameBuffer(kind) {
   return promise;
 }
 
-// Plays on every page; only the settings and a hidden window (minimized, tray) stop it.
-export function shouldPlayAmbience(prefs, hidden) {
-  return Boolean(prefs && !prefs.muted && prefs.ambience && prefs.ambience_volume > 0 && !hidden);
+// The app is in front and neither the game nor a replay is running or starting.
+function ambienceSilenced() {
+  return document.hidden || !document.hasFocus() || state.gameRunning === true || Boolean(state.replayOpening);
+}
+
+// Plays on every page; the settings and ambienceSilenced() stop it.
+export function shouldPlayAmbience(prefs, silenced) {
+  return Boolean(prefs && !prefs.muted && prefs.ambience && prefs.ambience_volume > 0 && !silenced);
 }
 
 function teardownAmbience() {
   if (ambienceSource) {
+    if (ctx && ambienceSource.buffer) ambienceOffset = (ctx.currentTime - ambienceStartedAt) % ambienceSource.buffer.duration;
     try { ambienceSource.stop(); } catch { /* ignore */ }
     try { ambienceSource.disconnect(); } catch { /* ignore */ }
     ambienceSource = null;
@@ -104,15 +112,15 @@ function stopAmbience() {
     return;
   }
   try {
-    ambienceGain.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.06);
-    ambienceStopTimer = setTimeout(teardownAmbience, 240);
+    ambienceGain.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.3);
+    ambienceStopTimer = setTimeout(teardownAmbience, 1500);
   } catch {
     teardownAmbience();
   }
 }
 
 export function syncAmbience() {
-  if (!shouldPlayAmbience(audioPrefs, document.hidden)) {
+  if (!shouldPlayAmbience(audioPrefs, ambienceSilenced())) {
     stopAmbience();
     return false;
   }
@@ -134,7 +142,7 @@ export function syncAmbience() {
   loadGameBuffer("ambience").then((decoded) => {
     ambienceLoading = false;
     if (!decoded) return;
-    if (!shouldPlayAmbience(audioPrefs, document.hidden) || ambienceSource) return;
+    if (!shouldPlayAmbience(audioPrefs, ambienceSilenced()) || ambienceSource) return;
     try {
       const src = ac.createBufferSource();
       const gain = ac.createGain();
@@ -144,7 +152,8 @@ export function syncAmbience() {
       gain.gain.setTargetAtTime(Math.min(1, Math.max(0, audioPrefs.ambience_volume)) * 0.45, ac.currentTime, 0.35);
       src.connect(gain);
       gain.connect(ac.destination);
-      src.start();
+      src.start(0, ambienceOffset);
+      ambienceStartedAt = ac.currentTime - ambienceOffset;
       ambienceSource = src;
       ambienceGain = gain;
     } catch {
@@ -203,4 +212,6 @@ export function bindAudio(initialRaw) {
     if (audioPrefs.ambience) syncAmbience();
   });
   document.addEventListener("visibilitychange", () => syncAmbience());
+  window.addEventListener("focus", () => syncAmbience());
+  window.addEventListener("blur", () => syncAmbience());
 }
