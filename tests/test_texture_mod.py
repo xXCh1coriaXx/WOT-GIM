@@ -639,7 +639,7 @@ class TestModelMergingAndParallelBuild(unittest.TestCase):
 
             self.assertTrue(os.path.isfile(wotmod_path))
             self.assertGreaterEqual(m_pin.call_count, 2)
-            self.assertEqual([e["current"] for e in events], [1, 2])
+            self.assertEqual([e["current"] for e in events if e["phase"] == "texture"], [1, 2])
             with zipfile.ZipFile(wotmod_path, "r") as zf:
                 names = set(zf.namelist())
                 for info in zf.infolist():
