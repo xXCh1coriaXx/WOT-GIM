@@ -118,6 +118,8 @@ class Time(object):
 
     def __init__(self):
         self.target = None
+        self.held = None  # (speed, game step) last seen playing; the step is None after a jump
+        self.stood = False
 
     def _replay(self):
         return BattleReplay.g_replayCtrl
@@ -125,8 +127,22 @@ class Time(object):
     def speed(self):
         return float(self._replay()._BattleReplay__replayCtrl.playbackSpeed)
 
+    def step(self):
+        return self._replay()._BattleReplay__playbackSpeedIdx
+
     def paused(self):
-        return self._replay()._BattleReplay__playbackSpeedIdx == 0
+        return self.step() == 0
+
+    def keep(self):
+        """The game comes back from a pause, Space included, at one of its own steps: give back the speed set here."""
+        if self.paused():
+            self.stood = True
+            return
+        if self.stood and self.held is not None and self.held[1] in (None, self.step()):
+            self._replay()._BattleReplay__replayCtrl.playbackSpeed = self.held[0]
+        self.stood = False
+        if self.speed() > 0.0:
+            self.held = self.speed(), self.step()
 
     def pace(self):
         """How fast the world moves right now: 0 while it stands still."""
@@ -135,9 +151,14 @@ class Time(object):
     def pause(self, on):
         self.target = None
         if on:
+            self.keep()
             self._replay().setPlaybackSpeedIdx(0)
-        elif self.paused():
+            self.stood = True
+            return
+        if self.paused():
+            self.stood = True
             self._replay().resetPlaybackSpeedIdx()  # lets the turret turn again too
+        self.keep()
 
     def go(self, value, smoothly):
         self.pause(False)
@@ -147,6 +168,7 @@ class Time(object):
             self._replay()._BattleReplay__replayCtrl.playbackSpeed = float(value)
 
     def follow(self, dt):
+        self.keep()
         if self.target is None:
             return
         if self.paused():
@@ -165,18 +187,20 @@ class Time(object):
             control.playbackSpeed = float(value)
 
     def snapshot(self):
-        return self.paused(), self.speed(), self.target
+        return self.paused(), self.speed(), self.target, None if self.held is None else self.held[0]
 
     def restore(self, state):
-        paused, speed, target = state
+        paused, speed, target, held = state
         self.pause(paused)
-        if not paused:
+        if paused:
+            self.held = None if held is None else (held, None)
+        else:
             self.force(speed)
             self.target = target
 
     def normal(self):
         replay = self._replay()
-        self.target = None
+        self.target = self.held = None
         if BigWorld.player() is None:  # the replay is closing
             return
         replay.setPlaybackSpeedIdx(replay._BattleReplay__playbackSpeedModifiers.index(1.0))

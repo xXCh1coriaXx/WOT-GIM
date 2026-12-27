@@ -9,12 +9,17 @@ from pathlib import Path
 
 from textures.scripts.wot_common import TYPE_BLOB, TYPE_FLOAT, TYPE_INT, TYPE_SECTION, TYPE_STRING, BWNode, encode_packed_xml
 
-# The app's own colours, from gui_static/styles.css.
+# The app's own colours, from gui_static/css/tokens.css. A pair of colours shades from the top down.
+# "mark" is drawn as the app's diamond.
 COLOURS = {
-    "back_drag": (16, 15, 13, 125),
-    "back": (16, 15, 13, 240), "title": (27, 27, 25, 255), "control": (40, 40, 36, 255), "hover": (60, 59, 54, 255),
-    "accent": (253, 81, 2, 255), "accent_hover": (255, 117, 55, 255), "knob": (249, 245, 225, 255),
-    "line": (74, 73, 66, 255), "black": (0, 0, 0, 255), "grid": (255, 255, 255, 110),
+    "back_drag": (28, 29, 24, 125), "back": (28, 29, 24, 244),
+    "title": ((44, 43, 34, 255), (21, 21, 15, 255)),
+    "control": ((52, 53, 43, 255), (33, 34, 28, 255)), "hover": ((74, 75, 62, 255), (48, 49, 40, 255)),
+    "accent": ((216, 102, 26, 255), (143, 36, 6, 255)), "accent_hover": ((240, 128, 44, 255), (170, 52, 8, 255)),
+    "knob": ((255, 246, 224, 255), (207, 200, 176, 255)),
+    "fill": (255, 145, 61, 255), "gold": (240, 198, 108, 255), "mark": (240, 198, 108, 255),
+    "edge": (92, 88, 66, 255), "line": (65, 63, 49, 255), "slot": (13, 14, 9, 255),
+    "black": (0, 0, 0, 255), "grid": (255, 255, 255, 110),
 }
 WINDOWS_FONT = Path("C:/Windows/Fonts/bahnschrift.ttf")
 FONT_STYLES = {"text": "Regular", "bold": "SemiBold"}
@@ -29,6 +34,22 @@ def dds(width: int, height: int, rgba: bytes) -> bytes:
     header = struct.pack("<7I44x", 124, 0x100F, height, width, width * 4, 0, 0)
     header += struct.pack("<2I4s5I", 32, 0x41, b"\0" * 4, 32, 0xFF0000, 0xFF00, 0xFF, 0xFF000000)
     return b"DDS " + header + struct.pack("<5I", 0x1000, 0, 0, 0, 0) + bytes(bgra)
+
+
+def swatch(name: str) -> bytes:
+    """The texture of one colour."""
+    colour = COLOURS[name]
+    if name == "mark":
+        size, middle = 16, 7.5
+        return dds(size, size, bytes(
+            value for y in range(size) for x in range(size)
+            for value in (*colour[:3], round(colour[3] * min(1.0, max(0.0, 8.5 - abs(x - middle) - abs(y - middle)))))))
+    if isinstance(colour[0], tuple):
+        top, bottom = colour
+        return dds(4, 32, bytes(
+            value for row in range(32)
+            for value in [round(a + (b - a) * row / 31) for a, b in zip(top, bottom)] * 4))
+    return dds(4, 4, bytes(colour) * 16)
 
 
 def _node(name, kind, value=None, children=()):
@@ -78,7 +99,7 @@ def font(style: str, size: int) -> tuple:
 
 def entries() -> dict[str, bytes]:
     """Files for the core mod. Without the Windows font the window uses one of the game's."""
-    files = {f"res/gui/wotgim_studio/{name}.dds": dds(4, 4, bytes(colour) * 16) for name, colour in COLOURS.items()}
+    files = {f"res/gui/wotgim_studio/{name}.dds": swatch(name) for name in COLOURS}
     if WINDOWS_FONT.is_file():
         for style in FONT_STYLES:
             for size in FONT_SIZES:

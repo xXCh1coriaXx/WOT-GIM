@@ -342,7 +342,7 @@ class StudioTests(unittest.TestCase):
                 self.assertLessEqual(self.window.y + self.window.height, 1440)
                 self.press("F4")
                 self.assertIsNone(self.window)
-                self.assertEqual(len(self.gui.roots), 2)  # the small button stays
+                self.assertEqual(len(self.gui.roots), 3)  # the small button stays: rim, face, text
         self.studio.sleep()
         self.assertEqual(self.gui.roots, [])
         self.assertEqual(self.calls[-1], ("cursor", 0))
@@ -404,25 +404,23 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(self.problems(), "")
 
     def legend_texts(self):
-        texts = [part.text for part in self.window.parts if hasattr(part, "text")]
-        if "Always" not in texts:
+        """The Keys page's lines, key then meaning, or None when another page is up."""
+        if self.window is None or "Game's own" not in [part.text for part in self.window.parts if hasattr(part, "text")]:
             return None
-        return texts[texts.index("Always"):texts.index("Save settings")]
+        return [part.text for part in self.window.parts if hasattr(part, "text") and part.text
+                and (part.x, part.style) in ((18.0, "text"), (228.0, "text")) and part.text != self.window.hint_text]
 
-    def test_the_question_mark_shows_and_hides_the_keys(self):
+    def test_the_keys_page_takes_the_place_of_the_other_pages(self):
         self.open("Camera")
         self.assertIsNone(self.legend_texts())
         self.assertIn("Flying speed", [part.text for part in self.window.parts if hasattr(part, "text")])
-        self.click("?")
+        self.click("Keys")
         self.assertIsNotNone(self.legend_texts())
-        self.assertNotIn("Flying speed", [part.text for part in self.window.parts if hasattr(part, "text")])
-        self.assertNotIn("Reset camera", [part.text for part in self.window.parts if hasattr(part, "text")])
-        self.click("?")
-        self.assertIsNone(self.legend_texts())
-        self.click("?")
+        texts = [part.text for part in self.window.parts if hasattr(part, "text")]
+        self.assertFalse({"Mouse speed", "Reset camera", "Save settings"} & set(texts))
         self.click("Time")  # a page brings the tabs back
         self.assertIsNone(self.legend_texts())
-        self.click("?")
+        self.click("Keys")
         self.press("F4")  # closing the window puts the keys away
         self.assertIsNone(self.window)
         self.press("F4")
@@ -431,14 +429,16 @@ class StudioTests(unittest.TestCase):
 
     def test_the_keys_are_the_ones_the_code_binds(self):
         self.open("Camera")
-        self.click("?")
-        lines = self.legend_texts()
-        self.assertEqual(lines, [
-            "Always", "F3", "Free camera on or off", "F4", "Open or close this window", "Ctrl", "Hold it to use the mouse",
-            "In the free camera", "W A S D Q E", "Fly the camera", "Alt + W A S D", "Turn the camera", "[  and  ]", "Tilt the picture",
-            "R", "Level the picture", "Shift + wheel", "Zoom in finer steps", "T", "Lock on to a tank, again lets go"])
-        self.assertFalse(any(key in lines for key in ("F5", "F6", "F7")))
-        # What is bound: F4 and T by the studio, F3, R, [ ] and the wheel by the replay camera mod.
+        self.click("Keys")  # in the free camera the flying keys come first
+        self.assertEqual(self.legend_texts(), [
+            "W A S D Q E", "Fly the camera", "Alt + W A S D", "Turn the camera", "[ ]  or  Alt + Q E", "Tilt the picture",
+            "Shift", "Turn and tilt more slowly", "R  or  \\", "Level the picture", "Wheel", "Zoom, finer with Shift",
+            "Middle click", "Normal zoom", "Alt + wheel", "Flying speed", "T", "Lock on to a tank, or let go"])
+        self.click("Replay")
+        self.assertEqual(self.legend_texts()[:6], [
+            "F3", "Free camera on or off", "F4", "Open or close this window", "Ctrl", "Hold it to use the mouse"])
+        self.click("Game's own")
+        self.assertIn("From the game's settings, not tried in a replay.", self.legend_texts())
         keys = self.env["keys"]
         for name in ("F3", "F4", "T", "R", "LBRACKET", "RBRACKET", "LALT", "LSHIFT"):
             self.assertTrue(hasattr(keys, "KEY_" + name), name)
@@ -446,7 +446,7 @@ class StudioTests(unittest.TestCase):
     @with_paths
     def test_path_keys_are_in_the_legend_only_when_paths_are_on(self):
         self.open("Camera")
-        self.click("?")
+        self.click("Keys")
         self.assertEqual(self.legend_texts()[-6:], ["F5", "Add a path point", "F6", "Fly the path", "F7", "Fly the path, clean"])
 
     def test_every_key_line_fits_the_window(self):
@@ -461,7 +461,14 @@ class StudioTests(unittest.TestCase):
         for paths in (False, True):
             with mock.patch.object(sys.modules["gui.mods.wotgim_studio.options"], "PATHS", paths):
                 self.open("Tank")
-                self.click("?")
+                for group in ("Replay", "Free camera", "Game's own"):
+                    self.click("Keys")
+                    self.click(group)
+                    self.check_key_lines(fonts)
+                self.press("F4")
+        self.assertEqual(self.problems(), "")
+
+    def check_key_lines(self, fonts):
                 window = self.window
                 self.assertLess(window.height, 900)
                 self.assertLessEqual(window.y + window.height, 1440)
@@ -469,15 +476,13 @@ class StudioTests(unittest.TestCase):
                     long = fonts[label.style].getlength(label.text)
                     left = label.x - {"LEFT": 0, "CENTER": long / 2, "RIGHT": long}[label.piece.horizontalAnchor.name]
                     self.assertTrue(8 <= left and left + long <= window.width - 8, label.text)
-                keys = [part for part in window.parts if hasattr(part, "text") and part.colour == (249.0, 245.0, 225.0, 255.0)
+                keys = [part for part in window.parts if hasattr(part, "text") and part.colour == (238.0, 232.0, 212.0, 255.0)
                         and part.x == 18.0 and part.style == "text"]
-                self.assertGreaterEqual(len(keys), 9)
+                self.assertGreaterEqual(len(keys), 8)
                 for key in keys:  # a key's name must stop before the words next to it
-                    self.assertLess(key.x + fonts["text"].getlength(key.text), 18.0 + 170 - 8, key.text)
+                    self.assertLess(key.x + fonts["text"].getlength(key.text), 18.0 + 210 - 8, key.text)
                 for control in window.controls:
                     self.assertLessEqual(fonts["text"].getlength(control.hint), window.width - 36, control.hint)
-                self.press("F4")
-        self.assertEqual(self.problems(), "")
 
     def test_the_hint_line_follows_the_mouse(self):
         self.open("Camera")
@@ -551,7 +556,8 @@ class StudioTests(unittest.TestCase):
         self.click("Studio", panel=self.studio._studio.launcher)
         names = {part.text for part in self.window.parts if hasattr(part, "text")}
         self.assertTrue({"Time", "Look", "Open the free camera  F3", "Speed"} <= names)
-        self.assertFalse({"Camera", "Tank", "Audio", "Mouse speed"} & names)
+        self.assertFalse({"Camera", "Tank", "Mouse speed"} & names)
+        self.assertTrue({"Audio", "Keys"} <= names)  # volumes and keys work in the normal view too
         self.click("Look")
         self.click("Dark edges", 1.0)
         self.assertIn(("vignette", (0.0, 0.0, 0.0, 1.0)), self.calls)
@@ -591,14 +597,41 @@ class StudioTests(unittest.TestCase):
         self.click("Normal zoom")
         self.assertAlmostEqual(self.mod._desired_video_fov, self.mod._FOV_DEFAULT)
         self.click("Flying speed", 0.0)
-        self.assertAlmostEqual(self.env["video_cam"]._movementSensor.sensitivity, 0.5)
-        self.env["video_cam"]._movementSensor.sensitivity = 60.0  # the number keys and Alt+scroll do this
+        self.assertAlmostEqual(self.env["video_cam"]._movementSensor.sensitivity, 0.2)
+        self.env["video_cam"]._movementSensor.sensitivity = 120.0  # the number keys and Alt+scroll do this
         self.tick()
         self.assertAlmostEqual(self.control("Flying speed").value, 1.0)
         self.click("Tilt", 1.0)
         self.assertAlmostEqual(self.env["video_cam"]._ypr.z, 0.785398, places=4)
         self.click("Level")
         self.assertEqual(self.env["video_cam"]._ypr.z, 0.0)
+        self.assertEqual(self.problems(), "")
+
+    def test_a_pause_keeps_the_speed_you_chose(self):
+        self.open("Time")
+        replay = sys.modules["BattleReplay"].g_replayCtrl
+        clock = replay._BattleReplay__replayCtrl
+        self.click("0.5x")  # smooth changes: the clock eases there
+        for _ in range(80):
+            self.now += 0.05
+            self.tick()
+        self.assertEqual(clock.playbackSpeed, 0.5)
+        self.click("Pause")
+        self.tick()
+        self.click("Pause")
+        self.tick()
+        self.assertEqual(clock.playbackSpeed, 0.5)
+        replay.setPlaybackSpeedIdx(0)  # the game's own Space key
+        self.tick()
+        replay.resetPlaybackSpeedIdx()
+        self.assertNotEqual(clock.playbackSpeed, 0.5)
+        self.tick()
+        self.assertEqual(clock.playbackSpeed, 0.5)
+        replay.setPlaybackSpeedIdx(0)
+        self.tick()
+        replay.setPlaybackSpeedIdx(3)  # another speed picked with the arrow keys wins
+        self.tick()
+        self.assertEqual(clock.playbackSpeed, replay._BattleReplay__playbackSpeedModifiers[3])
         self.assertEqual(self.problems(), "")
 
     def test_smooth_movement_arrives_later_but_at_the_same_place(self):

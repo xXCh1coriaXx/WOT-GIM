@@ -11,9 +11,10 @@ import Keys
 
 LINES = 1440.0
 FONT_SIZES = (17, 22, 33)
-TEXT = (249.0, 245.0, 225.0, 255.0)
-MUTED = (184.0, 181.0, 168.0, 255.0)
-ACCENT = (255.0, 117.0, 55.0, 255.0)
+TEXT = (238.0, 232.0, 212.0, 255.0)  # the app's cream, muted, orange and gold
+MUTED = (194.0, 187.0, 163.0, 255.0)
+ACCENT = (255.0, 145.0, 61.0, 255.0)
+GOLD = (240.0, 198.0, 108.0, 255.0)
 
 # Smaller is nearer. The game draws its own battle screen at 0.1, so everything here stays below that.
 
@@ -78,6 +79,19 @@ class Box(object):
             self.piece.textureName = 'gui/wotgim_studio/%s.dds' % colour
 
 
+class Plate(object):
+    """A box with a thin rim, as the app draws its buttons. The rim stays at least one screen pixel wide."""
+
+    def __init__(self, panel, x, y, width, height, face, edge='edge', depth=0.07):
+        self.line = line = max(1.0, 1.0 / panel.screen.scale)
+        self.rim = Box(panel, x, y, width, height, edge, depth)
+        self.face = Box(panel, x + line, y + line, width - 2 * line, height - 2 * line, face, depth - 0.002)
+
+    def paint(self, face, edge='edge'):
+        self.face.paint(face)
+        self.rim.paint(edge)
+
+
 class Label(object):
     """One line of text. `middle` is the height of its centre. side: 'LEFT', 'CENTER' or 'RIGHT' of x."""
 
@@ -139,7 +153,9 @@ class Title(Control):
     def __init__(self, panel, width, height, text):
         Control.__init__(self, panel, 0, 0, width, height)
         self.box = Box(panel, 0, 0, width, height, 'title', 0.085)
-        Label(panel, 18, height / 2.0, text, ACCENT, 'bold')
+        Box(panel, 0, height - 2, width, 2, 'gold', 0.08)
+        Box(panel, 16, height / 2.0 - 6, 12, 12, 'mark', 0.08)
+        Label(panel, 36, height / 2.0, text, GOLD, 'bold')
 
     def press(self, x, y):
         self.grip = x, y
@@ -151,15 +167,15 @@ class Title(Control):
 class Button(Control):
     def __init__(self, panel, x, y, width, text, action, read=None, height=38):
         Control.__init__(self, panel, x, y, width, height)
-        self.box = Box(panel, x, y, width, height, 'control', 0.07)
+        self.box = Plate(panel, x, y, width, height, 'control')
         self.label = Label(panel, x + width / 2.0, y + height / 2.0, text, side='CENTER')
         self.action, self.read = action, read
 
     def paint(self, hover):
         if self.read is not None and self.read():
-            self.box.paint('accent_hover' if hover else 'accent')
+            self.box.paint('accent_hover' if hover else 'accent', 'gold')
         else:
-            self.box.paint('hover' if hover else 'control')
+            self.box.paint('hover' if hover else 'control', 'gold' if hover else 'edge')
 
     def press(self, x, y):
         self.action()
@@ -207,9 +223,9 @@ class Tab(Control):
 
     def paint(self, hover):
         shown = self.read()
-        self.dot.paint('accent' if self.active() else 'back')
-        self.box.paint('accent' if shown else 'line')
-        self.label.set(self.label.text, ACCENT if shown else TEXT if hover else MUTED)
+        self.dot.paint('fill' if self.active() else 'back')
+        self.box.paint('fill' if shown else 'line')
+        self.label.set(self.label.text, GOLD if shown else TEXT if hover else MUTED)
 
     def press(self, x, y):
         self.action()
@@ -223,13 +239,14 @@ class Switch(Control):
     def __init__(self, panel, x, y, width, text, action, read):
         Control.__init__(self, panel, x, y, width, self.HEIGHT)
         self.label = Label(panel, x, y + self.HEIGHT / 2.0, text, MUTED)
-        self.track = Box(panel, x + width - 46, y + 9, 46, 22, 'line', 0.075)
+        self.track = Plate(panel, x + width - 46, y + 9, 46, 22, 'slot', depth=0.075)
         self.knob = Box(panel, x + width - 43, y + 12, 16, 16, 'knob', 0.065)
         self.action, self.read = action, read
 
     def paint(self, hover):
         on = bool(self.read())
-        self.track.paint(('accent_hover' if hover else 'accent') if on else 'hover' if hover else 'line')
+        face = ('accent_hover' if hover else 'accent') if on else 'slot'
+        self.track.paint(face, 'gold' if hover or on else 'edge')
         self.label.set(self.label.text, TEXT if hover or on else MUTED)
         place = self.x + self.width - (19 if on else 43)
         if self.knob.x != place:
@@ -252,8 +269,8 @@ class Slider(Control):
         text, middle = y + (13 if wide else 20), y + (41 if wide else 20)
         self.label = Label(panel, x, text, name, MUTED)
         self.value_label = Label(panel, x + width, text, '', side='RIGHT')
-        self.track = Box(panel, self.bar, middle - 3, self.long, 6, 'line', 0.075)
-        self.fill = Box(panel, self.bar, middle - 3, 0, 6, 'accent', 0.07)
+        self.track = Plate(panel, self.bar, middle - 4, self.long, 8, 'slot', depth=0.075)
+        self.fill = Box(panel, self.bar, middle - 3, 0, 6, 'fill', 0.07)
         self.knob = Box(panel, self.bar, middle - 10, 10, 20, 'knob', 0.065)
         self.action, self.read, self.text, self.on_release = action, read, show, on_release
         self.default_value = default_value
@@ -267,7 +284,7 @@ class Slider(Control):
             along = value * (self.long - 10)
             self.fill.move(self.bar, self.fill.y, along, 6)
             self.knob.move(self.bar + along, self.knob.y, 10, 20)
-        self.value_label.set(self.text(value), ACCENT if self.held else TEXT)
+        self.value_label.set(self.text(value), GOLD if self.held else TEXT)
 
     def paint(self, hover):
         if not self.held:
