@@ -100,6 +100,9 @@
 .wipe::after { content:""; position:absolute; top:0; bottom:0; left:var(--split); border-left:2px solid white; pointer-events:none; }
 .wipe span { position:absolute; top:8px; left:8px; background:var(--glass-strong); padding:4px 8px; }
 .wipe span+span { left:auto; right:8px; }
+.shot { position:relative; }
+.shot img { display:block; width:100%; height:auto; }
+.shot span { position:absolute; top:8px; left:8px; background:var(--glass-strong); padding:4px 8px; }
 #featureMedia :is(.wipe, .illustration) { position:relative; overflow:hidden; }
 #featureMedia :is(.wipe, .illustration)::before {
   content:"PLACEHOLDER";

@@ -17,6 +17,8 @@ const previews = {
 };
 const scenes = { water_effects: "06", terrain_visuals: "02", particle_optimization: "08",
   foliage_cull: "07", soft_scenery_shadows: "10", sharp_scenery_shadows: "10" };
+// Real frames from a replay with the mod on; not a stock comparison.
+const shots = { ssr_surface_reflections: "ingame-ice", own_tank_sss: "ingame-lineup" };
 
 function showFeature(row) {
   if (!row) return;
@@ -34,6 +36,10 @@ function showFeature(row) {
     requires?.length ? "Requires " + requires.join(", ") : ""].filter(Boolean).join(" · ");
   media.replaceChildren();
   if (key === "cpu_opt") return;
+  if (shots[key]) {
+    media.innerHTML = `<div class="shot"><img alt="In game with WoT G.I.M" src="/static/${shots[key]}.webp"><span>In game, mod on</span></div>`;
+    return;
+  }
   const pair = previews[key];
   if (!pair) {
     media.innerHTML = '<div class="illustration"><span>Illustration</span></div>';
@@ -66,8 +72,10 @@ function bindFeatures() {
   const keys = new Set(getGraphicsSchema(state).options.map(o => o.key));
   for (const row of page.querySelectorAll("[data-option]")) {
     if (!keys.has(row.dataset.option)) { row.hidden = true; continue; }
-    const select = () => {
+    const select = (event) => {
       if (!row.isConnected || row.closest("[hidden]")) return;
+      // A click in a nested option bubbles here; the nested row already handled it.
+      if (event && event.target.closest("[data-option]") !== row) return;
       if (!row.classList.contains("inspected")) showFeature(row);
     };
     row.addEventListener("focusin", select);
