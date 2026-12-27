@@ -852,7 +852,7 @@ bool AimProbe::EnsurePipeline(ID3D11Device* device) {
     grid.Format = DXGI_FORMAT_R32G32B32A32_FLOAT;
     grid.SampleDesc.Count = 1;
     grid.Usage = D3D11_USAGE_DEFAULT;
-    grid.BindFlags = D3D11_BIND_RENDER_TARGET;
+    grid.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_UNORDERED_ACCESS;
     D3D11_TEXTURE2D_DESC staging = grid;
     staging.Usage = D3D11_USAGE_STAGING;
     staging.BindFlags = 0;
@@ -884,7 +884,51 @@ bool AimProbe::EnsurePipeline(ID3D11Device* device) {
         m_failed = true;
         return false;
     }
+    if (shader_override::CardVendor(device) == shader_override::kNvidia &&
+        SUCCEEDED(device->CreateUnorderedAccessView(m_grid, nullptr, &m_gridUav))) {
+        CREATE_PROXY_SHADER(device, CreateComputeShader, kTankProbeCs, &m_cs);  // on failure the pixel passes stay
+    }
     return true;
+}
+
+// The same grid as Reduce, in one compute pass. The game's compute state goes back as it was.
+void AimProbe::ReduceCompute(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* depth) {
+    const UINT keep = static_cast<UINT>(-1);
+    ID3D11RenderTargetView* rtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
+    ID3D11DepthStencilView* dsv = nullptr;
+    ID3D11ComputeShader* cs = nullptr;
+    ID3D11ShaderResourceView* srvs[2] = {};
+    ID3D11UnorderedAccessView* uav = nullptr;
+    ID3D11Buffer* cb = nullptr;
+    ctx->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs, &dsv);
+    ctx->CSGetShader(&cs, nullptr, nullptr);
+    ctx->CSGetShaderResources(0, 2, srvs);
+    ctx->CSGetUnorderedAccessViews(0, 1, &uav);
+    ctx->CSGetConstantBuffers(0, 1, &cb);
+
+    ID3D11ShaderResourceView* inputs[2] = {depth, m_flagSrv};
+    ctx->OMSetRenderTargets(0, nullptr, nullptr);  // unbinds the pyramid level before reading it
+    ctx->CSSetShader(m_cs, nullptr, 0);
+    ctx->CSSetShaderResources(0, 2, inputs);
+    ctx->CSSetUnorderedAccessViews(0, 1, &m_gridUav, &keep);
+    ctx->CSSetConstantBuffers(0, 1, &m_cb);
+    ctx->Dispatch(kGridW, kGridH, 1);
+
+    ctx->CSSetUnorderedAccessViews(0, 1, &uav, &keep);
+    ctx->CSSetShaderResources(0, 2, srvs);  // before the pyramid level is a target again
+    ctx->CSSetShader(cs, nullptr, 0);
+    ctx->CSSetConstantBuffers(0, 1, &cb);
+    ctx->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs, dsv);
+    for (ID3D11RenderTargetView*& v : rtvs) {
+        SafeRelease(v);
+    }
+    SafeRelease(dsv);
+    SafeRelease(cs);
+    for (ID3D11ShaderResourceView*& v : srvs) {
+        SafeRelease(v);
+    }
+    SafeRelease(uav);
+    SafeRelease(cb);
 }
 
 void AimProbe::Reduce(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* depth, UINT usedW, UINT usedH) {
@@ -895,6 +939,10 @@ void AimProbe::Reduce(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* depth,
     }
     memcpy(mapped.pData, params, sizeof(params));
     ctx->Unmap(m_cb, 0);
+    if (m_cs && params[0] <= kComputeCell && params[1] <= kComputeCell) {
+        ReduceCompute(ctx, depth);
+        return;
+    }
 
     // Keep the game's state: everything set here goes back as it was.
     ID3D11RenderTargetView* rtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
@@ -1154,6 +1202,8 @@ void AimProbe::Release() {
     SafeRelease(m_vs);
     SafeRelease(m_sumPs);
     SafeRelease(m_ps);
+    SafeRelease(m_cs);
+    SafeRelease(m_gridUav);
     SafeRelease(m_cb);
     SafeRelease(m_noDepth);
     SafeRelease(m_addBlend);

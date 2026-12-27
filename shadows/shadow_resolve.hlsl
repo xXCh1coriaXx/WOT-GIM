@@ -3,6 +3,12 @@
 // for shader model 5 without the stock indexed temporaries, they cost 18-40% less (SHD-007).
 // STAGE: 7 vehicles (dynamic_shadows), 18 trees (dynamic_shadows), 1 particles (volumetric_shadows).
 
+// The vehicle filter has to round as the game's does. MAD marks the steps that the proxy's build for NVIDIA cards merges into
+// one (kFastTankShadow): there the picture stays the same. Elsewhere a merged step changes pixels at the edges of the maps.
+#ifndef MAD
+#define MAD(a, b, c) ((a) * (b) + (c))
+#endif
+
 cbuffer Globals : register(b0) { float4 G[92]; };
 cbuffer PerFrame : register(b1) { float4 F[9]; };
 cbuffer PerView : register(b2) { float4 V[71]; };
@@ -84,7 +90,7 @@ float4 main(Input input) : SV_Target
 float Fade(float3 edge, float perMetre)
 {
     float t = 1.0 - Nearest(saturate(edge * perMetre));
-    return t * t * (t * -2.0 + 3.0);
+    return t * t * MAD(t, -2.0, 3.0);
 }
 
 float BoxFade(float3 edge, uint halfRow, float share, float most)
@@ -96,12 +102,12 @@ float BoxFade(float3 edge, uint halfRow, float share, float most)
 float Filter(float2 at, float depth, float2 atX, float2 atY, float depthX, float depthY, uint map, float2 texel)
 {
     float det = -atX.y * atY.x + atX.x * atY.y;
-    float2 slope = float2(-atX.y * depthY + depthX * atY.y, -depthX * atY.x + atX.x * depthY) / det;
+    float2 slope = float2(MAD(-atX.y, depthY, depthX * atY.y), MAD(-depthX, atY.x, atX.x * depthY)) / det;
     depth -= min((abs(slope.x) + abs(slope.y)) * SLOPE_BIAS, SCALED_TEXEL < texel.x ? STOCK_BIAS_LIMIT : BIAS_LIMIT);
-    float sharpen = min(max(rsqrt(abs(det)) * SHARPNESS - 1.0, 0.0), SHARPEN_PASSES);
+    float sharpen = min(max(MAD(rsqrt(abs(det)), SHARPNESS, -1.0), 0.0), SHARPEN_PASSES);
     at -= 0.5;
     float2 cell = floor(at), f = at - cell;
-    float4 weight = f.xyxy * float4(-1, -1, 1, 1) + float4(2, 2, 1, 1);
+    float4 weight = MAD(f.xyxy, float4(-1, -1, 1, 1), float4(2, 2, 1, 1));
     float4 tap = (float4(1, 1, -1, -1) / weight + cell.xyxy + float4(-0.5, -0.5, 2.5, 2.5)) * texel.xyxy;
     float4 bounds = G[49 + map] + float4(-BOUNDS_MARGIN, BOUNDS_MARGIN);
     tap = min(max(tap, bounds.xyxy), bounds.zwzw);
@@ -109,10 +115,10 @@ float Filter(float2 at, float depth, float2 atX, float2 atY, float depthX, float
     top += atlas.SampleCmpLevelZero(compare, tap.zy, depth) * weight.z;
     float bottom = atlas.SampleCmpLevelZero(compare, tap.xw, depth) * weight.x;
     bottom += atlas.SampleCmpLevelZero(compare, tap.zw, depth) * weight.z;
-    float lit = (bottom * weight.w + top * weight.y) * (1.0 / 9.0);
+    float lit = MAD(bottom, weight.w, top * weight.y) * (1.0 / 9.0);
     float once = min(sharpen, 1.0), twice = sharpen - once;
-    float eased = saturate((-lit * lit + lit) * once * (lit * 2.0 - 1.0) + lit);
-    return saturate((-eased * eased + eased) * twice * (eased * 2.0 - 1.0) + eased);
+    float eased = saturate(MAD(MAD(-lit, lit, lit) * once, MAD(lit, 2.0, -1.0), lit));
+    return saturate(MAD(MAD(-eased, eased, eased) * twice, MAD(eased, 2.0, -1.0), eased));
 }
 
 float4 main(Input input) : SV_Target

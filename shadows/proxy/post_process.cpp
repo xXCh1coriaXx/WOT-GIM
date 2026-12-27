@@ -2,6 +2,7 @@
 #include "fast_surfaces.h"
 #include "config.h"
 #include "proxy_shared.h"
+#include "shader_override.h"
 #include "water_surface.h"
 
 #include <math.h>
@@ -29,11 +30,19 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateVertexShader(
         return hr;
     }
     const ProxyConfig& cfg = GetProxyConfig();
-    if ((cfg.frontCullVsCount == 0 && cfg.zoomCullVsCount == 0 && !cfg.foliageCull) || !cfg.enabled) {
+    if ((cfg.frontCullVsCount == 0 && cfg.zoomCullVsCount == 0 && !cfg.foliageCull && !cfg.losslessGpuOpt) || !cfg.enabled) {
         return hr;
     }
     const uint64_t hash = ShaderBytecodeHash(pShaderBytecode, BytecodeLength);
-    const int foliageKind = cfg.foliageCull ? foliage_cull::VsKind(hash) : 0;
+    if (cfg.losslessGpuOpt) {
+        m_waterSkip.RegisterVertexShader(hash, *ppVertexShader);
+        m_emptyPasses.RegisterVertexShader(m_real, hash, *ppVertexShader);
+    }
+    int foliageKind = cfg.foliageCull ? foliage_cull::VsKind(hash) : 0;
+    if (foliageKind && shader_override::CardVendor(m_real) == shader_override::kNvidia) {
+        foliageKind = 0;  // without its leaf shaders the cull does nothing
+        ProxyLog(1, "Foliage cull: off on NVIDIA cards, where it costs more than it saves");
+    }
     if (foliageKind) {
         AcquireSRWLockExclusive(&m_frontCullLock);
         const LONG n = m_foliageVsCount;
@@ -108,9 +117,15 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreatePixelShader(
     }
     const uint64_t hash = ShaderBytecodeHash(pShaderBytecode, BytecodeLength);
     if (GetProxyConfig().losslessGpuOpt) {
-        if (fast_surfaces::Replace(m_real, hash, ppPixelShader)) return hr;
+        fast_surfaces::Replace(m_real, hash, pShaderBytecode, BytecodeLength, ppPixelShader);  // Fast TAA must still find the smoke's, below
         m_emptyPasses.RegisterShader(m_real, hash, *ppPixelShader);
         m_gradingCopy.RegisterShader(hash, *ppPixelShader);
+        m_waterSkip.RegisterPixelShader(hash, *ppPixelShader);
+        m_depthRedo.RegisterPixelShader(m_real, hash, *ppPixelShader);
+        m_skyLight.RegisterShader(m_real, hash, pShaderBytecode, BytecodeLength, *ppPixelShader);
+        m_shadingUpscale.RegisterShader(m_real, hash, *ppPixelShader);
+        m_unreadCopy.RegisterShader(m_real, hash, *ppPixelShader);
+        m_sceneryShadow.RegisterShader(m_real, hash, *ppPixelShader);
     }
     const fast_taa::Stage taa = fast_taa::IdentifyShader(pShaderBytecode, BytecodeLength);
     if (taa != fast_taa::Stage::None) {
@@ -175,6 +190,12 @@ void STDMETHODCALLTYPE ProxyContext::PSSetShader(
     m_real->PSSetShader(pPixelShader, ppClassInstances, NumClassInstances);
     if (m_isImmediate) m_device->EmptyPasses().BindShader(pPixelShader);
     if (m_isImmediate) m_device->GradingCopy().BindShader(pPixelShader);
+    if (m_isImmediate) m_device->WaterSkip().BindShader(pPixelShader);
+    if (m_isImmediate) m_device->DepthRedo().BindShader(pPixelShader);
+    if (m_isImmediate) m_device->SkyLight().BindShader(pPixelShader);
+    if (m_isImmediate) m_device->ShadingUpscale().BindShader(pPixelShader);
+    if (m_isImmediate) m_device->UnreadCopy().BindShader(pPixelShader);
+    if (m_isImmediate) m_device->SceneryShadow().BindShader(pPixelShader);
     m_gradingBound = m_isImmediate && pPixelShader && m_device->IsGradingPS(pPixelShader);
     const bool pyramid = m_isImmediate && m_device->IsDepthPyramidPS(pPixelShader);
     // Mip 0 is complete when the mip builder first runs: read it once per run of pyramid draws.
@@ -201,7 +222,7 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
         if (!m_device->BeforeTaaDraw(m_real, m_taaStage)) {
             DrawUnlessEmpty([&] { m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation); });
         } else {
-            m_device->EmptyPasses().DropFrame(m_real);  // ours wrote the game's targets
+            m_device->EmptyPasses().DrawLeftOut(m_real);
         }
         m_device->AfterTaaDraw(m_real, m_taaStage);
         return;
@@ -212,7 +233,7 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
         if (!m_device->BeforeSsrDraw(m_real, m_ssrStage)) {
             DrawUnlessEmpty([&] { m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation); });
         } else {
-            m_device->EmptyPasses().DropFrame(m_real);  // ours wrote the game's targets
+            m_device->SsrDrawLeftOut(m_real);
         }
         m_device->AfterSsrDraw(m_real, m_ssrStage);
         return;
@@ -249,7 +270,7 @@ void STDMETHODCALLTYPE ProxyContext::Draw(UINT VertexCount, UINT StartVertexLoca
         if (!m_device->BeforeTaaDraw(m_real, m_taaStage)) {
             DrawUnlessEmpty([&] { m_real->Draw(VertexCount, StartVertexLocation); });
         } else {
-            m_device->EmptyPasses().DropFrame(m_real);  // ours wrote the game's targets
+            m_device->EmptyPasses().DrawLeftOut(m_real);
         }
         m_device->AfterTaaDraw(m_real, m_taaStage);
         return;
@@ -260,7 +281,7 @@ void STDMETHODCALLTYPE ProxyContext::Draw(UINT VertexCount, UINT StartVertexLoca
         if (!m_device->BeforeSsrDraw(m_real, m_ssrStage)) {
             DrawUnlessEmpty([&] { m_real->Draw(VertexCount, StartVertexLocation); });
         } else {
-            m_device->EmptyPasses().DropFrame(m_real);  // ours wrote the game's targets
+            m_device->SsrDrawLeftOut(m_real);
         }
         m_device->AfterSsrDraw(m_real, m_ssrStage);
         return;

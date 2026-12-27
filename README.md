@@ -25,7 +25,7 @@
 
 - **Tank textures:** makes the tanks you pick 2× to 4× sharper, up to 8K, with their camouflages and 3D attachments.
 - **Graphics:** better shadows, reflections, water and anti-aliasing. You choose what to turn on.
-- **Performance:** a CPU optimizer that reduces stutter.
+- **Performance:** a CPU optimizer that reduces stutter, and faster graphics code. Replays on an Intel Core i7-10750H with an RTX 2070 had 11 to 28% higher 1% lows than the stock game, mostly from the CPU optimizer ([results](docs/PERFORMANCE.md)).
 - **Replays:** Camera Studio with free camera, slow motion and film looks.
 
 Everything is built on your PC from your own game files, and one button removes it all.
@@ -79,7 +79,7 @@ You need Windows 10 or 11 (64-bit), World of Tanks EU and about 20 GB of free sp
 | <!--opt:own_tank_sss-->**Crisp own-tank shadows** | Fine shadows on your own tank ¹ | Game program, experimental |
 | <!--opt:particle_optimization-->**Particle optimization V3** | Cheaper smoke and fire | Mod, experimental |
 | <!--opt:fast_taa-->**TAA V8** | Faster anti-aliasing with adjustable sharpening ¹ | Game program, experimental |
-| <!--opt:foliage_cull-->**Faster bushes** | Skips hidden leaves. The saving in battle is not measured yet ¹ | Game program, experimental |
+| <!--opt:foliage_cull-->**Faster bushes** | Skips hidden leaves on AMD cards; stays off on NVIDIA, where it costs more than it saves ¹ | Game program, experimental |
 
 ¹ Needs High-resolution shadows.
 

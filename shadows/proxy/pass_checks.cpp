@@ -49,14 +49,14 @@ ID3D11Resource* Input(ID3D11DeviceContext* ctx, UINT slot) {
     return resource;
 }
 
-bool Followable(ID3D11Resource* resource, D3D11_TEXTURE2D_DESC* desc) {
+bool Followable(ID3D11Resource* resource, D3D11_TEXTURE2D_DESC* desc, bool allowUav) {
     D3D11_RESOURCE_DIMENSION dimension;
     resource->GetType(&dimension);
     if (dimension != D3D11_RESOURCE_DIMENSION_TEXTURE2D) return false;
     static_cast<ID3D11Texture2D*>(resource)->GetDesc(desc);
     return desc->MipLevels == 1 && desc->ArraySize == 1 && desc->SampleDesc.Count == 1 &&
            desc->Usage == D3D11_USAGE_DEFAULT && !desc->CPUAccessFlags && !desc->MiscFlags &&
-           !(desc->BindFlags & D3D11_BIND_UNORDERED_ACCESS);
+           (allowUav || !(desc->BindFlags & D3D11_BIND_UNORDERED_ACCESS));
 }
 
 bool DepthAllows(ID3D11DeviceContext* ctx, bool overlay) {
@@ -94,9 +94,9 @@ bool BlendAllows(ID3D11DeviceContext* ctx, bool overlay) {
            t.BlendOp == D3D11_BLEND_OP_ADD && alphaKept;
 }
 
-bool Replaces(ID3D11DeviceContext* ctx, ID3D11Resource* target, DXGI_FORMAT format) {
+bool Replaces(ID3D11DeviceContext* ctx, ID3D11Resource* target, DXGI_FORMAT format, bool allowUav) {
     D3D11_TEXTURE2D_DESC desc;
-    return Followable(target, &desc) && (format == DXGI_FORMAT_UNKNOWN || desc.Format == format) && CoversTarget(ctx, desc) &&
+    return Followable(target, &desc, allowUav) && (format == DXGI_FORMAT_UNKNOWN || desc.Format == format) && CoversTarget(ctx, desc) &&
            BlendAllows(ctx, false) && DepthAllows(ctx, false);
 }
 

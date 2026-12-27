@@ -185,6 +185,13 @@ ProxyDevice::~ProxyDevice() {
     m_gradingPsCount = 0;
     m_emptyPasses.Release();
     m_gradingCopy.Release();
+    m_waterSkip.Release();
+    m_depthRedo.Release();
+    m_skyLight.Release();
+    m_shadingUpscale.Release();
+    m_unreadCopy.Release();
+    m_sceneryShadow.Release();
+    m_repeatedUploads.Clear();
     m_fastTaa.Release();
     for (LONG i = 0; i < m_taaPsCount; ++i) {
         m_taaPs[i]->Release();

@@ -2,7 +2,7 @@
 
 ## Whole game, stock against optimized
 
-Replays on an RTX 2070 laptop with an i7-10750H, two stock and two optimized runs each, screen on, game 2.4.2.2. Not yet measured in a live battle. "Optimized" is the CPU optimizer plus `LosslessGpuOpt`, without other options.
+Replays on an RTX 2070 laptop with an Intel Core i7-10750H (6 cores, 12 threads), two stock and two optimized runs each, screen on, game 2.4.2.2. Not yet measured in a live battle. "Optimized" is the CPU optimizer plus `LosslessGpuOpt`, without other options.
 
 | Test | Map | CPU time | GPU time | 1% low | 0.1% low |
 |---|---|---:|---:|---:|---:|
@@ -12,6 +12,44 @@ Replays on an RTX 2070 laptop with an i7-10750H, two stock and two optimized run
 | 1080p | Steppes | GPU-limited | -6.0% | +20.8% | +25.2% |
 | 1080p, fast mouse | Great Wall | GPU-limited | -7.1% | +19.7% | +24.2% |
 | 1080p, fast mouse | Steppes | GPU-limited | -6.5% | +11.1% | +17.9% |
+
+### With every graphics option on
+
+The same laptop (i7-10750H, RTX 2070) at 1080p, everything against the stock game. The CPU optimizer was on in every run except stock, and most of the better lows come from it (see below). "All on" is every option in the app with shadows at 2x (sharper buildings, SSR v3.4 with surfaces and water, TAA V8 with sharpness 5, crisp own-tank shadows, water shader, foliage culling). "Without the last four" leaves out sharpness, own-tank shadows, water shader and foliage culling.
+
+| Setup | Map | Average FPS | 1% low | 0.1% low | GPU time |
+|---|---|---:|---:|---:|---:|
+| All on | Great Wall | 135.3 → 141.3 (+4.4%) | +15.3% | +28.9% | -4.2% |
+| All on | Steppes | 148.2 → 151.9 (+2.5%) | +16.0% | +27.9% | -2.1% |
+| Without the last four | Great Wall | 135.3 → 143.3 (+5.9%) | +17.3% | +29.9% | -5.6% |
+| Without the last four | Steppes | 148.2 → 154.6 (+4.4%) | +16.1% | +15.7% | -3.9% |
+| All on | Great Wall, fast mouse | 142.3 → 146.6 (+3.0%) | +12.8% | +34.4% | -3.1% |
+| All on, culling off on NVIDIA | Great Wall | 135.5 → 142.2 (+5.0%) | +14.5% | +21.9% | -5.0% |
+| All on, culling off on NVIDIA | Steppes | 148.7 → 152.8 (+2.7%) | +10.9% | +20.5% | -2.4% |
+
+- Foliage culling costs this card more than it saves: about 0.05 ms per frame in timed replays. All on without it: 135.7 → 142.3 on Great Wall (+4.9%) and 148.8 → 152.5 on Steppes (+2.5%), one pair each. The RX 9070 XT gains from it. The proxy now leaves it off on NVIDIA cards even when the option is on; the last two rows of the table show that, the others had it running.
+- On Steppes, own-tank shadows, the water shader or sharpness switched off one at a time gave 150.8 to 152.0 FPS, against 152.3 and 151.4 with everything on: they cost too little to measure.
+- Two stock and two "all on" runs each, but one run each for "without the last four" and for the fast mouse.
+
+### CPU and graphics apart
+
+The same laptop and setup, with every graphics option on or off and the CPU optimizer on or off. Change against stock, two runs of each at 1080p. "Graphics" is all options and graphics speedups together.
+
+| Setup | Map | Average FPS | 1% low | 0.1% low |
+|---|---|---:|---:|---:|
+| CPU optimizer only | Great Wall | +2.1% | +18.9% | +36.8% |
+| Graphics only | Great Wall | -0.9% | +2.8% | +6.9% |
+| Both | Great Wall | +5.2% | +16.3% | +23.9% |
+| CPU optimizer only | Steppes | +1.8% | +16.7% | +19.9% |
+| Graphics only | Steppes | -2.7% | -0.6% | +3.7% |
+| Both | Steppes | +2.6% | +18.8% | +34.2% |
+
+- The better lows come almost entirely from the CPU optimizer.
+- The graphics part adds every visual option, and its speedups pay for most of their cost. Without the CPU optimizer the average is slightly below stock.
+- The two help each other: with the graphics part on, the CPU optimizer adds 5 to 6% average FPS, against about 2% without it.
+- The 0.1% lows are noisy, so do not read the gaps between "CPU optimizer only" and "Both" as real.
+
+### Reading these
 
 - Keep the screen on. With it off, the stock game was slower and the CPU saving read 26% instead of 14%.
 - The 0.1% low is about 20 frames, and moved by up to 20% between equal runs.
@@ -34,6 +72,19 @@ The rest, except for the tank texture builds, is GPU time of single passes, repl
 - Each row is one saved frame, so other scenes can differ. Compare before and after within a row only: clocks were not locked, and the runs were made at different times.
 - The own-tank rows use a painted test tank over a ninth of the screen. The gain depends on how much of the screen the tank covers.
 - The NVIDIA shader needs one 80-byte copy per frame. Its RTX 2070 time includes the copy (middle of three runs, about 0.026 ms saved); its RX 9070 XT time does not. Other cards keep the shader from before #29.
+
+### Soft shadows on NVIDIA
+
+Time of the pass on an RTX 2070 (laptop). Part of `LosslessGpuOpt`; other cards keep their own shaders.
+
+| Pass | Measured | Before | After |
+|---|---|---:|---:|
+| Scenery shadows | 1080p replay, Steppes | 0.247 ms | 0.220 ms |
+| Scenery shadows | 1080p replay, Great Wall | 0.324 ms | 0.318 ms |
+| Vehicle shadows | 1440p saved frames | 0.153, 0.171 ms | 0.145, 0.163 ms |
+
+- Vehicle shadows drew the same picture in 35 million random pixels.
+- Scenery shadows can be 1/255 off where a value lies right between two steps: 14 in a million pixels of the harshest test, none in others.
 
 ## Ground, wall and leaf shaders
 
@@ -85,6 +136,11 @@ Full AI on an RTX 2070 (laptop, 8 GB), game closed, empty cache. Seconds for a w
 | Fewer readbacks and checks in the proxy | No FPS change in eight replays on an RTX 2070 (136.5 and 136.5 FPS on Great Wall) |
 | Skipping interface panels whose inputs did not change | 0.4% less CPU time, no better lows |
 | Skipping repeated Direct3D state calls | They cost only 0.02 ms per frame |
+| Skipping sky pixels in the game's ambient shading (RTX 2070) | Same picture, no less time |
+| Merging every step of the vehicle shadow maths (RTX 2070) | Changed rare pixels, so only some steps are merged |
+| Smoke particles, tank paint layers and distant trees with fewer reads (RTX 2070) | Slower than the game's shaders |
+| Copying the view matrix for foliage culling instead of a small compute pass (RTX 2070) | Capture and leaves together 0.241 → 0.258 ms on Great Wall |
+| Packing the reflection camera later, beside the filters (RTX 2070) | Nothing saved: the 0.1 ms booked to it was the game's own reflection trace |
 | 3 worker threads instead of 4 on 6 cores | 9% less total processor time, but Steppes frames took 2% longer to prepare |
 
 ## Adding a result
