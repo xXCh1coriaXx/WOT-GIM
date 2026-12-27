@@ -2,7 +2,7 @@
 
 ## Whole game, stock against optimized
 
-Replays on an RTX 2070 laptop with an i7-10750H, two stock and two optimized runs each, screen on, game 2.4.2.2. Not yet measured in a live battle. "Optimized" is the CPU optimizer plus `LosslessGpuOpt`, without other options.
+Replays on an RTX 2070 laptop with an Intel Core i7-10750H (6 cores, 12 threads), two stock and two optimized runs each, screen on, game 2.4.2.2. Not yet measured in a live battle. "Optimized" is the CPU optimizer plus `LosslessGpuOpt`, without other options.
 
 | Test | Map | CPU time | GPU time | 1% low | 0.1% low |
 |---|---|---:|---:|---:|---:|
@@ -15,7 +15,7 @@ Replays on an RTX 2070 laptop with an i7-10750H, two stock and two optimized run
 
 ### With every graphics option on
 
-The same laptop at 1080p, everything against the stock game. "All on" is every option in the app with shadows at 2x (sharper buildings, SSR v3.4 with surfaces and water, TAA V8 with sharpness 5, crisp own-tank shadows, water shader, foliage culling). "Without the last four" leaves out sharpness, own-tank shadows, water shader and foliage culling.
+The same laptop (i7-10750H, RTX 2070) at 1080p, everything against the stock game. The CPU optimizer was on in every run except stock, so the better lows come from CPU and GPU work together; their shares were not measured apart here. "All on" is every option in the app with shadows at 2x (sharper buildings, SSR v3.4 with surfaces and water, TAA V8 with sharpness 5, crisp own-tank shadows, water shader, foliage culling). "Without the last four" leaves out sharpness, own-tank shadows, water shader and foliage culling.
 
 | Setup | Map | Average FPS | 1% low | 0.1% low | GPU time |
 |---|---|---:|---:|---:|---:|
