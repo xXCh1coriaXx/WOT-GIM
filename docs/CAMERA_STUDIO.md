@@ -55,7 +55,7 @@ The **Audio** tab sets the game's own volumes while you watch: **Everything**, *
 
 ## Effects
 
-The game picks the parts of an effect by the camera mode, and has none for the free camera. Camera Studio tells it to use the normal third-person ones, so your shots show their full muzzle flash and smoke there.
+Known issue: in the free camera your shots can show only a small flame, without the full muzzle flash and smoke. It is not fixed yet.
 
 ## Keep your settings
 
