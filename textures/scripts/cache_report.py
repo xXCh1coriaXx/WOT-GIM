@@ -55,9 +55,11 @@ def _spec_cache_names(key: str, spec: dict[str, Any], models: set[str], game_dir
     nation, vehicle = spec["nation"], spec["vehicle_dir"]
     for item in spec["textures"]:
         rel, pkg, _vw, _vh, tw, th = item[:6]
+        fourcc, tex_type = item[6:8] if len(item) >= 8 else ("", "")
         try:
             for model in sorted(models):
-                path = b.tank_cache_path(game_dir, nation, vehicle, rel, pkg, model, tw, th, cache_dir)
+                path = b.tank_cache_path(game_dir, nation, vehicle, rel, pkg,
+                                         b.tank_cache_model(model, tex_type, fourcc), tw, th, cache_dir)
                 names.add(os.path.basename(path))
 
         except (OSError, ValueError, KeyError) as exc:
