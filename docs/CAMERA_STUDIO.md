@@ -55,7 +55,7 @@ The **Audio** tab sets the game's own volumes while you watch: **Everything**, *
 
 ## Effects
 
-Known issue: in the free camera your shots can show only a small flame, without the full muzzle flash and smoke. It is not fixed yet.
+Shots look the same in the free camera as in the normal camera. The game gives guns of 40 mm or less only a small flash and a little smoke.
 
 ## Keep your settings
 
