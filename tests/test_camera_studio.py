@@ -1956,8 +1956,8 @@ class StudioTests(unittest.TestCase):
         for speed in (1.0, 0.1):
             self.studio._studio.impulse.clear()
             control.playbackSpeed = speed
-            self.studio.on_shot(8, (0.0, 0.0, 100.0), (0.0, 0.0, -1.0), 150.0)
-            self.frames(0.26 / speed)  # the sound needs 0.29 s of the replay
+            self.studio.on_shot(8, (0.0, 0.0, 60.0), (0.0, 0.0, -1.0), 150.0)
+            self.frames(0.14 / speed)  # the sound needs 0.17 s of the replay
             self.assertEqual(max(map(abs, self.shown_offset())), 0.0)
             self.frames(0.1 / speed)
             offsets.append(self.shown_offset())
@@ -2234,6 +2234,24 @@ class StudioTests(unittest.TestCase):
         self.assertEqual((kept["cinema"], kept["cinema_grain"]), ("Cold Steel", 1.5))
         self.assertAlmostEqual(kept["cinema_warmth"], -0.6)  # out of range: the film's own
         self.assertEqual(self.studio._stored_look(dict(old, cinema="Technicolor"))["cinema"], "Off")
+
+    def test_shake_dies_away_with_distance(self):
+        self.open("Camera")
+        self.camera_at(0.0, 0.0, 0.0)
+        impulse, motion = self.studio._studio.impulse, sys.modules["gui.mods.wotgim_studio.motion"]
+
+        def push(distance):
+            impulse.clear()
+            self.studio.on_explosion(8, (0.0, 0.0, distance), 150.0)
+            return max([abs(item[1][2]) for item in impulse.queue] or [0.0])
+
+        near, middle, far = push(15.0), push(60.0), push(100.0)
+        self.assertLess(middle, 0.1 * near)
+        self.assertLess(far, 0.01 * near)
+        self.assertEqual(push(motion.SHAKE_FAR + 1.0), 0.0)
+        impulse.clear()
+        self.studio.on_shot(8, (0.0, 0.0, motion.SHAKE_FAR + 1.0), (0.0, 0.0, -1.0), 150.0)
+        self.assertEqual(impulse.queue, [])
 
     def test_ground_blast_thumps_through_the_ground_before_the_air_arrives(self):
         self.open("Camera")

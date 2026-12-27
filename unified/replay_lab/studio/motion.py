@@ -224,6 +224,12 @@ CONCUSSION_HZ = 13.0   # the push and roll of a blast wave
 WEIGHT_HZ = 3.2        # the heave of the camera's own weight, and of the tank under it
 GROUND_WAVE, AIR_WAVE = 1200.0, 343.0  # metres per second through the ground and through the air
 TRANSIENT, CONCUSSION, WEIGHT = 0, 1, 2
+SHAKE_NEAR, SHAKE_FAR = 15.0, 120.0  # metres: a blast is felt in full up to the first, not at all from the second
+
+
+def distance_fade(dist):
+    """What is left of a shot or a blast `dist` metres away, on top of its own falloff."""
+    return min(1.0, max(0.0, (SHAKE_FAR - dist) / (SHAKE_FAR - SHAKE_NEAR))) ** 2
 
 
 def _spring_step(x, v, omega, zeta, dt):

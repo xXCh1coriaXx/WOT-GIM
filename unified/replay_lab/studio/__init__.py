@@ -743,8 +743,8 @@ class _Studio(Tabs):
             self.kick((-dx * 0.9 * scale, 0.5 * scale, -dz * 0.9 * scale), (0.4 * side * scale, -1.2 * scale, 0.8 * side * scale),
                       2.0 * math.pi * motion.TRANSIENT_HZ, 0.16, layer=motion.TRANSIENT)
             self._startle(0.35 * scale, 0.9)
-        elif dist < 220.0:
-            falloff = (1.0 - (dist / 220.0) ** 2) / (1.0 + (dist / 32.0) ** 1.6)
+        elif dist < motion.SHAKE_FAR:
+            falloff = motion.distance_fade(dist) / (1.0 + (dist / 32.0) ** 1.6)
             delay = 0.0 if dist < 8.0 else dist / motion.AIR_WAVE
             rx, ry, rz = ((cpos[i] - pos[i]) / max(0.5, dist) for i in range(3))
             forward = max(0.0, rx * direction[0] + ry * direction[1] + rz * direction[2])
@@ -819,8 +819,8 @@ class _Studio(Tabs):
                       omega=21.0, zeta=0.44, delay=later)
             self._blast_layers(0.8 * scale, (dx, dy, dz), side, later if ground else None, later, 1.0)
             self._startle(0.5 * scale, 1.2, later + (0.0 if mounted else dist / motion.AIR_WAVE))
-        elif dist < 180.0:
-            falloff = (1.0 - (dist / 180.0) ** 2) / (1.0 + (dist / 23.0) ** 1.5)
+        elif dist < motion.SHAKE_FAR:
+            falloff = motion.distance_fade(dist) / (1.0 + (dist / 23.0) ** 1.5)
             delay = later + dist / motion.AIR_WAVE
             rx, ry, rz = ((cpos[i] - pos[i]) / max(0.5, dist) for i in range(3))
             amp = scale * falloff
