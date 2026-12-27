@@ -41,6 +41,19 @@ Everything is built on your PC from your own game files, and one button removes 
 <img src="docs/images/compare-ssr-v35.jpg" alt="Water on Cliff: stock beside WOT G.I.M reflections with finer waves and sharper foam" width="100%" />
 <sub>Water on Cliff: rendered offline from a captured frame. The new water surface is off by default.</sub>
 
+<img src="docs/images/ingame-lineup.jpg" alt="Tanks lined up on a snow map at the start of a battle, in game with WoT G.I.M" width="100%" />
+<img src="docs/images/ingame-ice.jpg" alt="A tank crossing ice that reflects the low sun and the wrecked ships, in game with WoT G.I.M" width="100%" />
+
+<sub>Replay frames with the mod on, HUD hidden. These are not stock comparisons.</sub>
+
+<img src="docs/images/ice-stock-vs-gim.jpg" alt="A frozen river and an ice mound, the stock game beside WoT G.I.M" width="100%" />
+<sub>One moment of one replay, cropped: stock game on the left, mod on the right. With the mod the ice on the river reflects the rocks, and the pale patch at the foot of the mound is gone.</sub>
+
+## Frame rate
+
+<img src="docs/images/cpu-optimizer-fps.jpg" alt="CPU optimizer off and on over four replays: average 212 and 250 FPS, 1% low 116 and 150, 0.1% low 73 and 107" width="100%" />
+<sub>The CPU optimizer off and on, with the graphics mod installed both times. Four replays, one run each, on one PC (RX 9070 XT, Core Ultra 5 250K Plus, 2560×1440, VSync off). Your numbers will differ.</sub>
+
 ## Quick start
 
 **New here? Follow the [picture guide](docs/GUIDE.md).** It shows every click.
