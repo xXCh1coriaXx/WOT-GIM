@@ -46,6 +46,9 @@ Everything is built on your PC from your own game files, and one button removes 
 
 <sub>Replay frames with the mod on, HUD hidden. These are not stock comparisons.</sub>
 
+<img src="docs/images/ice-stock-vs-gim.jpg" alt="A frozen river and an ice mound, the stock game beside WoT G.I.M" width="100%" />
+<sub>One moment of one replay, cropped: stock game on the left, mod on the right. With the mod the ice on the river reflects the rocks, and the pale patch at the foot of the mound is gone.</sub>
+
 ## Frame rate
 
 <img src="docs/images/cpu-optimizer-fps.jpg" alt="CPU optimizer off and on over four replays: average 212 and 250 FPS, 1% low 116 and 150, 0.1% low 73 and 107" width="100%" />

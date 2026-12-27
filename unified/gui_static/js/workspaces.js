@@ -17,8 +17,11 @@ const previews = {
 };
 const scenes = { water_effects: "06", terrain_visuals: "02", particle_optimization: "08",
   foliage_cull: "07", soft_scenery_shadows: "10", sharp_scenery_shadows: "10" };
-// Real frames from a replay with the mod on; not a stock comparison.
-const shots = { ssr_surface_reflections: "ingame-ice", own_tank_sss: "ingame-lineup" };
+// Real replay frames, each with its caption.
+const shots = {
+  ssr_surface_reflections: ["ice-stock-vs-gim", "Left: stock game. Right: WoT G.I.M"],
+  own_tank_sss: ["ingame-lineup", "In game, mod on"],
+};
 
 function showFeature(row) {
   if (!row) return;
@@ -37,7 +40,8 @@ function showFeature(row) {
   media.replaceChildren();
   if (key === "cpu_opt") return;
   if (shots[key]) {
-    media.innerHTML = `<div class="shot"><img alt="In game with WoT G.I.M" src="/static/${shots[key]}.webp"><span>In game, mod on</span></div>`;
+    const [name, caption] = shots[key];
+    media.innerHTML = `<div class="shot"><img alt="${caption}" src="/static/${name}.webp"><span>${caption}</span></div>`;
     return;
   }
   const pair = previews[key];
