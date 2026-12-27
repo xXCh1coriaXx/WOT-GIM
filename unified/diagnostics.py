@@ -14,7 +14,13 @@ from textures.scripts import app_paths
 from unified.core.config import ensure_unified_config
 
 MAX_LOG_BYTES = 1024 * 1024
-_SECRET_KEY_PARTS = ("token", "secret", "password", "session", "csrf")
+_SECRET_KEY_PARTS = ("token", "secret", "password", "session", "csrf", "account", "api_key", "authorization", "cookie", "email")
+_PRIVATE_FIELD = re.compile(
+    r"""(?ix)(\b(?:authorization|cookie|(?:access[_-]?|refresh[_-]?)?token|secret|password|api[_-]?key|
+        session(?:[_-]?id)?|account(?:[_-]?(?:db)?id)?|email)\b["']?[ \t]*[:=][ \t]*)
+        (?:"[^"\r\n]*"|'[^'\r\n]*'|[^\r\n]+)"""
+)
+_EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}")
 
 
 def _username() -> str:
@@ -39,6 +45,9 @@ def sanitizer() -> Any:
     ]
 
     def clean(text: str) -> str:
+        text = _PRIVATE_FIELD.sub(r"\1<redacted>", text)
+        if "@" in text:
+            text = _EMAIL.sub("<email>", text)
         for pattern in patterns:
             text = pattern.sub(lambda _m: "%USERPROFILE%", text)
         for pattern in name_patterns:
@@ -97,12 +106,59 @@ def _verify_summary(cfg: dict[str, Any], out_dir: str) -> str:
         return f"Verification could not run: {type(err).__name__}: {err}\n"
 
 
-def export_diagnostics(config_path: str) -> dict[str, Any]:
+def _support_summary(cfg: dict[str, Any], last_job: str) -> str:
+    """Best-effort hardware names without device identifiers or external processes."""
+    from textures.scripts.wot_discovery import detect_client_paths
+
+    lines = [f"WOT G.I.M. {app_paths.app_version()}", f"Latest job status: {last_job}"]
+    if cfg.get("game_dir") and os.path.isfile(os.path.join(cfg["game_dir"], "version.xml")):
+        try:
+            lines.append(f"Game: {detect_client_paths(cfg['game_dir']).get('version') or 'unknown'}")
+        except (OSError, ValueError, RuntimeError):
+            lines.append("Game: unknown")
+    if os.name == "nt":
+        import winreg
+
+        def read(key: str, name: str) -> str:
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as handle:
+                    return str(winreg.QueryValueEx(handle, name)[0]).strip()
+            except OSError:
+                return ""
+
+        cpu = read(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString")
+        lines.append(f"CPU: {cpu or 'unknown'}")
+        display = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+        for index in range(16):
+            key = display + "\\%04d" % index
+            gpu = read(key, "DriverDesc")
+            if gpu:
+                lines.append(f"Display driver: {gpu} {read(key, 'DriverVersion')}")
+    return "\n".join(lines) + "\n\n"
+
+
+def export_diagnostics(config_path: str, last_job: str = "unknown") -> dict[str, Any]:
     """Create a sanitized diagnostics zip archive under DATA_ROOT/diagnostics and return metadata."""
-    clean = sanitizer()
+    scrub = sanitizer()
+    private_dirs: list[tuple[re.Pattern[str], str]] = []
+
+    def clean(text: str) -> str:
+        for pattern, label in private_dirs:
+            text = pattern.sub(lambda _: label, text)
+        return scrub(text)
+
     try:
         cfg = ensure_unified_config(config_path)
         paths = app_paths.runtime_paths(cfg)
+        # Match normal and JSON-escaped paths before masking the Windows profile.
+        for folder, label in ((cfg.get("game_dir"), "%GAME%"), (paths.get("out_dir"), "%OUTPUT%"),
+                              (app_paths.DATA_ROOT, "%DATA%")):
+            if folder and os.path.isabs(folder):
+                parts = re.split(r"[\\/]+", str(folder).rstrip("\\/"))
+                if len(parts) > 1:
+                    body = r"[\\/]+".join(re.escape(part) for part in parts)
+                    private_dirs.append((re.compile(body, re.IGNORECASE), label))
+        private_dirs.sort(key=lambda pair: len(pair[0].pattern), reverse=True)
         config_text = json.dumps(sanitize_config(cfg, clean), indent=2, ensure_ascii=False, default=str)
     except Exception as err:
         cfg, paths = {}, {"out_dir": ""}
@@ -117,7 +173,7 @@ def export_diagnostics(config_path: str) -> dict[str, Any]:
         else:
             members.append((name, clean(text)))
     members.append(("config.json", config_text))
-    members.append(("verify.txt", clean(_verify_summary(cfg, paths["out_dir"]))))
+    members.append(("verify.txt", clean(_support_summary(cfg, last_job) + _verify_summary(cfg, paths["out_dir"]))))
 
     folder = os.path.join(app_paths.DATA_ROOT, "diagnostics")
     os.makedirs(folder, exist_ok=True)

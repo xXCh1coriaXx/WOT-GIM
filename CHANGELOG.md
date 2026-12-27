@@ -2,6 +2,11 @@
 
 ## 2.0.0-beta.3
 
+- **Camera motion** · In the Camera tab, try Cinema, Realistic, Action or Steady. Custom restores your last manual motion settings in this replay.
+- **Replay controls** · In Time, Back defaults to 5 seconds. Choose 1, 3, 5 or 10 seconds and wait 1.5 seconds between rewinds. Studio blocks timeline rewinds over 10 seconds because they can crash WoT. For longer jumps back, restart the replay and jump forward. The game's own controls are unchanged.
+- **Apply** · The app shows elapsed time from when it starts watching a job. Confirmed changes show the duration in the Garage.
+- **Settings → Advanced** · Reopen What’s new or export a local diagnostics ZIP. The report includes hardware, display drivers, versions and the latest job status. Review the files before sharing.
+
 - **Camera Studio sound:** the studio's own tank sounds are put away for now. The **Audio** tab sets the game's own volumes.
 - **Package conflict fixed:** a tank's own 3D style could be packed twice, in the tank's package and in `wotgim_attachments.wotmod`. The game then showed "Package ... ignored due to conflict" and skipped the tank. Textures of an enabled tank now stay in that tank's package only.
 - **Keep original:** the Garage notice about new customization can be dismissed for good. Only items found later are announced.

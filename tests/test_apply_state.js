@@ -491,6 +491,13 @@ test("a finished apply says where the result is; a failure gives a next step", (
   assert.match(unknown.notes.at(-1), /^Try again\./);
 });
 
+test("elapsed time follows observed work and confirmed success only", () => {
+  assert.match(run({ jobRunning: true, elapsedMs: 65001 }).text, /1:05 elapsed/);
+  const lastOutcome = { ok: true, action: "apply" };
+  assert.match(run({ lastOutcome, elapsedMs: 65001 }).text, /Finished in 1:05/);
+  assert.doesNotMatch(run({ lastOutcome: { ...lastOutcome, played: true }, elapsedMs: 65001 }).text, /1:05/);
+});
+
 test("the working note asks to keep the game closed only for jobs that write to it", () => {
   const note = (...targets) => run({ status: okStatus(), jobRunning: true,
     jobs: targets.map((target) => ({ status: "running", target, label: "x" })) }).notes[0];

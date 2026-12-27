@@ -82,6 +82,9 @@ class TestCheckpoint4Regression(unittest.TestCase):
                     200,
                 )
                 self.assertEqual(srv.request("GET", "/api/ui-state")[1]["audio"], payload["audio"])
+                self.assertFalse(srv.request("GET", "/api/ui-state")[1]["release_seen"])
+                self.assertEqual(srv.request("POST", "/api/ui-state", {"release_seen": "bad"}, auth=True)[0], 400)
+                self.assertEqual(srv.request("POST", "/api/ui-state", {"release_seen": True}, auth=True)[0], 200)
                 # Partial audio update must preserve omitted keys
                 self.assertEqual(srv.request("POST", "/api/ui-state", {"audio": {"muted": True}}, auth=True)[0], 200)
                 expected = dict(payload["audio"], muted=True)
@@ -90,6 +93,7 @@ class TestCheckpoint4Regression(unittest.TestCase):
             # Config.json untouched and audio persists across restart
             self.assertEqual(json.loads(cfg_path.read_text(encoding="utf-8")), original)
             with RustHostServer(cfg_path, data_dir=root, game_dir=game, extra_env=env) as srv2:
+                self.assertTrue(srv2.request("GET", "/api/bootstrap")[1]["ui_state"]["release_seen"])
                 self.assertEqual(srv2.request("GET", "/api/bootstrap")[1]["ui_state"]["audio"], payload["audio"])
 
     def test_declined_customization_survives_a_restart(self):

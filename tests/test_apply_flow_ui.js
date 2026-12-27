@@ -59,7 +59,7 @@ function load() {
   };
   const context = {
     document: { getElementById: element, querySelectorAll: () => [], querySelector: () => null },
-    window: {}, URLSearchParams, EventSource: FakeEventSource, console, setTimeout, clearTimeout,
+    window: {}, performance, URLSearchParams, EventSource: FakeEventSource, console, setTimeout, clearTimeout,
     setInterval: () => 0, clearInterval: () => {},
     toasts: [], verifyShown: [], confirms: [], confirmAnswer: true, conflictAnswer: "keep", statusRefreshes: 0,
   };

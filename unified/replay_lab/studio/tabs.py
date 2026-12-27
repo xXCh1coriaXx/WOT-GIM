@@ -19,6 +19,14 @@ from .tank import ABOUT, FAR, NEAR, PARTS, own_tank
 
 SPEEDS = (0.05, 4.0)
 FLYING = (0.2, 120.0)  # the range Alt + wheel has in mod_wotgim_replay_cam.py
+# Only movement and recoil change. Leave the lens, speed and saved looks alone.
+MOTION_KEYS = ('smooth', 'fixed', 'shake', 'motion', 'impact')
+MOTION_PRESETS = (
+    ('Cinema', (0.75, False, 0.03, 0.18, 0.45)),
+    ('Realistic', (0.30, False, 0.08, 0.45, 1.0)),
+    ('Action', (0.15, False, 0.14, 0.65, 1.6)),
+    ('Steady', (0.85, True, 0.0, 0.0, 0.0)),
+)
 ROWS = 7  # points the list shows at once
 WIDTH = 560.0
 HELP = 'Hold Ctrl. Shift-drag fine. Right-click resets.'
@@ -254,7 +262,23 @@ class Tabs(object):
             turn = cam._ypr
             self.host._apply_vc_ypr_and_view(cam, Math.Vector3(float(turn.x), float(turn.y), angle))
 
+        def current():
+            return tuple(settings[key] for key in MOTION_KEYS)
+
+        def custom():
+            return all(current() != values for _, values in MOTION_PRESETS)
+
+        def select(values):
+            if custom() or self.custom_motion is None:
+                self.custom_motion = current()
+            settings.update(zip(MOTION_KEYS, values or self.custom_motion))
+            self.calm()
+            self.open_window()
+
         y = self.section(window, x, y - 6, width, 'Movement')
+        presets = [(name, lambda v=v: select(v), lambda v=v: current() == v) for name, v in MOTION_PRESETS]
+        y = self.choice(window, x, y, width, presets + [
+            ('Custom', lambda: select(None), custom, 'Restore manual motion for this replay')])
         y = self.slider(window, x, y, width, 'Flying speed',
                         set_flying,
                         lambda: motion.on_scale(flying(), FLYING), lambda _: '%.1f' % flying(), hint='Also Alt + mouse wheel', default=motion.on_scale(self.fly_default or flying(), FLYING))
@@ -515,6 +539,16 @@ class Tabs(object):
             return '%+d s' % seconds, lambda: jump(clock.now() + seconds)
 
         def jump(seconds):
+            if self.host._is_time_warp_in_progress():
+                return
+            back = clock.now() - max(0.0, seconds)
+            if back > 10.0:
+                self.host._notify(REWIND_WARNING + ' Restart the replay and jump forward instead.')
+                return
+            if back > 0.0:
+                if self.last < self.rewind_ready:
+                    return
+                self.rewind_ready = self.last + 1.5
             self.film.stop(pause=False)
             clock.jump(seconds)
 
@@ -536,7 +570,13 @@ class Tabs(object):
                         lambda: clock.now() / max(1.0, clock.end()),
                         lambda value: '%s / %s' % (motion.clock(value * clock.end()), motion.clock(clock.end())), True,
                         hint='The replay jumps when you let go', default=0.0, wide=True)
-        return self.buttons(window, x, y, width, [hop(seconds) for seconds in (-10, -3, 3, 10)])
+        y = self.choice(window, x, y, width, [
+            ('%d s' % step, lambda step=step: setattr(self, 'back_step', step),
+             lambda step=step: self.back_step == step, 'How far Back jumps in this replay')
+            for step in (1, 3, 5, 10)])
+        return self.buttons(window, x, y, width, [
+            ('Back', lambda: jump(clock.now() - self.back_step), None, 'Wait 1.5 seconds between rewinds'),
+            hop(3), hop(10)])
 
     def show_film_status(self):
         if self.comparing:

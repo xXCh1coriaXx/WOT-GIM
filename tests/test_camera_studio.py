@@ -690,6 +690,31 @@ class StudioTests(unittest.TestCase):
         self.assertNotEqual(self.replay._BattleReplay__playbackSpeedIdx, 0)
         self.assertEqual(self.problems(), "")
 
+    def test_motion_presets_restore_custom(self):
+        self.open()
+        settings = self.studio.settings
+        settings.update(smooth=0.37, impact=0.78)
+        self.click("Action")
+        self.assertGreater(settings["impact"], 1)
+        self.click("Steady")
+        self.assertEqual(settings["impact"], 0)
+        self.click("Custom")
+        self.assertEqual((settings["smooth"], settings["impact"]), (0.37, 0.78))
+
+    def test_guarded_rewind(self):
+        self.open("Time")
+        self.click("Back")
+        self.assertAlmostEqual(self.replay.warped_to[-1], 78.4)
+        self.click("Back")
+        self.assertEqual(len(self.replay.warped_to), 1)
+        self.tick(2)
+        self.click("3 s")
+        self.click("Back")
+        self.assertAlmostEqual(self.replay.warped_to[-1], 80.4)
+        self.tick(2)
+        self.click("Position", 0.02)
+        self.assertEqual(len(self.replay.warped_to), 2)
+
     def test_jumps(self):
         self.open("Time")
         self.click("+10 s")
