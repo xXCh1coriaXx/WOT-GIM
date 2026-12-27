@@ -15,7 +15,7 @@ Replays on an RTX 2070 laptop with an Intel Core i7-10750H (6 cores, 12 threads)
 
 ### With every graphics option on
 
-The same laptop (i7-10750H, RTX 2070) at 1080p, everything against the stock game. The CPU optimizer was on in every run except stock, so the better lows come from CPU and GPU work together; their shares were not measured apart here. "All on" is every option in the app with shadows at 2x (sharper buildings, SSR v3.4 with surfaces and water, TAA V8 with sharpness 5, crisp own-tank shadows, water shader, foliage culling). "Without the last four" leaves out sharpness, own-tank shadows, water shader and foliage culling.
+The same laptop (i7-10750H, RTX 2070) at 1080p, everything against the stock game. The CPU optimizer was on in every run except stock, and most of the better lows come from it (see below). "All on" is every option in the app with shadows at 2x (sharper buildings, SSR v3.4 with surfaces and water, TAA V8 with sharpness 5, crisp own-tank shadows, water shader, foliage culling). "Without the last four" leaves out sharpness, own-tank shadows, water shader and foliage culling.
 
 | Setup | Map | Average FPS | 1% low | 0.1% low | GPU time |
 |---|---|---:|---:|---:|---:|
@@ -30,6 +30,24 @@ The same laptop (i7-10750H, RTX 2070) at 1080p, everything against the stock gam
 - Foliage culling costs this card more than it saves: about 0.05 ms per frame in timed replays. All on without it: 135.7 → 142.3 on Great Wall (+4.9%) and 148.8 → 152.5 on Steppes (+2.5%), one pair each. The RX 9070 XT gains from it. The proxy now leaves it off on NVIDIA cards even when the option is on; the last two rows of the table show that, the others had it running.
 - On Steppes, own-tank shadows, the water shader or sharpness switched off one at a time gave 150.8 to 152.0 FPS, against 152.3 and 151.4 with everything on: they cost too little to measure.
 - Two stock and two "all on" runs each, but one run each for "without the last four" and for the fast mouse.
+
+### CPU and graphics apart
+
+The same laptop and setup, with every graphics option on or off and the CPU optimizer on or off. Change against stock, two runs of each at 1080p. "Graphics" is all options and graphics speedups together.
+
+| Setup | Map | Average FPS | 1% low | 0.1% low |
+|---|---|---:|---:|---:|
+| CPU optimizer only | Great Wall | +2.1% | +18.9% | +36.8% |
+| Graphics only | Great Wall | -0.9% | +2.8% | +6.9% |
+| Both | Great Wall | +5.2% | +16.3% | +23.9% |
+| CPU optimizer only | Steppes | +1.8% | +16.7% | +19.9% |
+| Graphics only | Steppes | -2.7% | -0.6% | +3.7% |
+| Both | Steppes | +2.6% | +18.8% | +34.2% |
+
+- The better lows come almost entirely from the CPU optimizer.
+- The graphics part adds every visual option, and its speedups pay for most of their cost. Without the CPU optimizer the average is slightly below stock.
+- The two help each other: with the graphics part on, the CPU optimizer adds 5 to 6% average FPS, against about 2% without it.
+- The 0.1% lows are noisy, so do not read the gaps between "CPU optimizer only" and "Both" as real.
 
 ### Reading these
 
