@@ -24,7 +24,7 @@ from . import panel as ui
 from .effects import COLOUR, Effects, Time, hit, hit_cross
 from .film import Film
 from .options import BARS, BLUR, DEFAULTS, FOCUS, LIMITS, LOOKS, settings
-from .tabs import FLYING, Tabs
+from .tabs import FLYING, REWIND_WARNING, Tabs
 from .tank import Tank, TankAudio, clear_cache, destroyed, ground_rumble, own_tank, vehicle
 
 _host = None
@@ -305,6 +305,8 @@ class _Studio(Tabs):
             self.reapply_look()
         else:
             self.apply_look()
+            # The game does this without the mod too: seen on a stock client.
+            _host._notify('WOT G.I.M: %s To go further back, restart the replay and jump forward.' % REWIND_WARNING)
         self.draw_frame()
         if self.reopen and not self.hidden():
             self.toggle_window()

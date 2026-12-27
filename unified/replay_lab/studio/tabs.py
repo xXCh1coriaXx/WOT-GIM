@@ -22,6 +22,7 @@ FLYING = (0.2, 120.0)  # the range Alt + wheel has in mod_wotgim_replay_cam.py
 ROWS = 7  # points the list shows at once
 WIDTH = 560.0
 HELP = 'Hold Ctrl. Shift-drag fine. Right-click resets.'
+REWIND_WARNING = 'Rewinding over 10 s can crash the game.'
 # (keys, what they do) for the Keys page. The first two lists are bound in __init__.py (on_key), in
 # mod_wotgim_replay_cam.py or by the game's replay itself. The last list is from the game's own settings.
 KEYS_REPLAY = (
@@ -148,7 +149,8 @@ class Tabs(object):
                 y = self.buttons(window, x, y, width, self.resets(tab) + [
                     ('Save settings', self.save_start, None, 'Every replay will start with these settings')])
             window.hint, window.hint_text = ui.Label(window, x, y + 10, HELP, ui.MUTED), HELP
-            window.height = y + 32.0
+            ui.Label(window, x, y + 32, REWIND_WARNING, ui.GOLD, 'bold')
+            window.height = y + 54.0
             back.move(0, 0, WIDTH, window.height)
             window.move(window.x, window.y)
         except Exception:

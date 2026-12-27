@@ -713,6 +713,23 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(self.studio._studio.look["vignette"], 1.0)
         self.assertIn(("vignette", (0.0, 0.0, 0.0, 1.0)), self.calls)
 
+    def test_warns_once_that_a_long_rewind_can_crash(self):
+        said = []
+        patcher = mock.patch.object(self.mod, "_notify", said.append)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.open("Camera")
+        self.assertIn("Rewinding over 10 s can crash the game.",
+                      [part.text for part in self.window.parts if hasattr(part, "text")])
+        events = self.env["replay_events"]
+        events.isTimeWarp = True
+        events.onTimeWarpStart.fire()
+        events.isTimeWarp = False
+        events.onTimeWarpFinish.fire()
+        self.tick()
+        self.assertTrue(self.studio._studio.awake, self.problems())
+        self.assertEqual(sum("restart the replay" in text for text in said), 1, said)
+
     def test_countdown_rewind_retries_until_camera_and_replay_are_ready(self):
         self.open("Camera")
         self.click("Flying speed", 0.8)
