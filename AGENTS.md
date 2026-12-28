@@ -8,8 +8,7 @@ Follow workspace `AGENTS.md`. Ship existing features in `2.0 Release`. Keep othe
 - Shaders: `shadows/AGENTS.md` first.
 - Commit before handoff.
 - Merge to `dev/2.0` if asked and checks pass.
-- Install only from `dev/2.0` through Apply.
-- Update the user's Development app first, before any installer or request to test: `dev_build(target="private_host")` after app changes (it copies the Product build). It may stay open: the build swaps its exe aside; ask the user to restart it.
+- Dev app first (`dev_build(target="private_host")`, then restart). Install only from `dev/2.0` via Apply.
 
 Use `wot_gim` MCP and Development; check checkout and `dev_instance` first (preview shares assets). See `gim_edit(op="help")` for guarded edits.
 1. `board_read(op="list"|"roadmap"|"get"|"handoff")`; reuse IDs or `create(criteria=[...])` once (`replace_criteria=true` to drop checks). `claim(lane="primary"|"parallel")`: max 1 active `primary`.
@@ -44,4 +43,4 @@ Windows Python 3.12 + Rust GNU x64, PowerShell 5.1 (`;` to chain).
 - Errors: `unified/core/errors.py` (`GimError`) & `wotgim-core/src/error.rs` (`AppError`). Check `_core_config_signature()` before Python/shader edits.
 - Fixed AI models: `Default` = no override; never add `camo_textures` to default config.
 - `normalize_shadows()` drops removed options; legacy stock disables EXE/proxy options. Keep godray/static-shadow tables to restore older EXEs.
-- When changing/retiring visual features, update comparison previews (`unified/gui_static/...`, `comparison.js`, `index.html`) and delete obsolete ones.
+- Visual changes: update or delete comparison previews (`comparison.js`, `index.html`).
