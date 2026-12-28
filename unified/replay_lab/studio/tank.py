@@ -102,9 +102,10 @@ def _surveying_matkinds(found, part):
     if td is None:
         return kinds
     sources = [td]
-    part_obj = getattr(td, 'turret' if part == 'Turret' else 'hull', None)
-    if part_obj is not None:
-        sources.append(part_obj)
+    for name in {'Turret': ('turret',), 'Gun': ('turret', 'gun')}.get(part, ('hull',)):
+        part_obj = getattr(td, name, None)
+        if part_obj is not None:
+            sources.append(part_obj)
     for src in sources:
         mats = getattr(src, 'materials', None)
         if not mats:
@@ -119,8 +120,24 @@ def _surveying_matkinds(found, part):
     return kinds
 
 
+def oscillating(found):
+    """An oscillating turret: its upper half, hatch included, tilts with the gun and is the game's Gun part."""
+    turret = getattr(getattr(found, 'typeDescriptor', None), 'turret', None)
+    return 'oscillating' in (getattr(turret, 'tags', None) or ())
+
+
+def _without_barrel(found, bounds):
+    """The bounds of an oscillating Gun part, cut off where the turret under it ends."""
+    bmin, bmax = bounds
+    pivot = getattr(found.typeDescriptor.turret, 'gunPosition', None)
+    turret = _part_bounds(found, 'Turret')
+    front = turret[1][2] - _vec_tuple(pivot)[2] if pivot is not None and turret else -bmin[2]
+    return bmin, (bmax[0], bmax[1], min(bmax[2], max(front, bmin[2] + 1.0)))
+
+
 def detect_cupola(found):
-    """Detect commander cupola local offset on Turret (or Hull if turretless). Returns (part, (x, y, z))."""
+    """Detect commander cupola local offset on Turret (Gun if it oscillates, Hull if turretless).
+    Returns (part, (x, y, z))."""
     td = getattr(found, 'typeDescriptor', None)
     turret = getattr(td, 'turret', None) if td is not None else None
     turret_name = str(getattr(turret, 'name', '') or '')
@@ -130,11 +147,12 @@ def detect_cupola(found):
         return cached
 
     tags = getattr(turret, 'tags', ()) if turret is not None else ()
-    part = 'Hull' if ('turretless' in tags or turret is None) else 'Turret'
-    bmin, bmax = _part_bounds(found, part)
-    if part == 'Turret' and (bmax[0] - bmin[0] < 0.1 or bmax[2] - bmin[2] < 0.1):
+    part = 'Hull' if ('turretless' in tags or turret is None) else 'Gun' if oscillating(found) else 'Turret'
+    bounds = _part_bounds(found, part)
+    if part != 'Hull' and (not bounds or bounds[1][0] - bounds[0][0] < 0.1 or bounds[1][2] - bounds[0][2] < 0.1):
         part = 'Hull'
-        bmin, bmax = _part_bounds(found, part)
+        bounds = _part_bounds(found, part)
+    bmin, bmax = _without_barrel(found, bounds) if part == 'Gun' else bounds
 
     idx = _PART_INDEX.get(part, 2)
     cols = getattr(getattr(found, 'appearance', None), 'collisions', None)
@@ -720,7 +738,8 @@ class Tank(object):
         rejoin, seeking = self.rejoin, self.seeking
         self.rejoin = self.seeking = False
         if self.mode == 'Ride':
-            return self._ride(camera, part_matrix(found, self.part), dt, rejoin and not seeking)
+            part = 'Gun' if self.part == 'Turret' and oscillating(found) else self.part
+            return self._ride(camera, part_matrix(found, part), dt, rejoin and not seeking)
         if self.mode == 'Cupola':
             return self._cupola(camera, before, found)
         matrix = part_matrix(found)
