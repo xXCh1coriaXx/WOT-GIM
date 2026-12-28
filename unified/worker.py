@@ -918,12 +918,15 @@ def _run_inspector_action(args: argparse.Namespace, emitter: _JsonLineEmitter) -
 def _texture_matches(cfg: dict[str, Any], game_dir: str, out_dir: str) -> dict[str, Any]:
     """Whether each built texture package still matches the settings, by the same test Apply uses.
 
-    A package that cannot be checked is left out, so the Rust status keeps its own answer for it."""
+    A package that cannot be checked, or records no build settings, is left out, so the Rust status keeps
+    its own answer for it."""
+    import zipfile
+
     from textures.scripts.wot_common import CAMOS_WOTMOD
     from textures.scripts.wot_discovery import (
         camo_archive_matches, effective_camo_scale, resolve_camo_specs, selected_camo_paths,
     )
-    from unified.core.planner import resolve_albedo_tank_specs, tank_archive_matches
+    from unified.core.planner import _cached_meta_xml, resolve_albedo_tank_specs, tank_archive_matches
 
     out: dict[str, Any] = {}
     try:
@@ -932,7 +935,7 @@ def _texture_matches(cfg: dict[str, Any], game_dir: str, out_dir: str) -> dict[s
         tanks = {}
         for key, spec in specs.items():
             path = os.path.join(out_dir, spec["wotmod"])
-            if os.path.isfile(path):
+            if os.path.isfile(path) and "[recipe:" in (_cached_meta_xml(path) or ""):
                 tanks[key] = tank_archive_matches(path, spec, badges.get(key, False), game_dir, cfg)
         out["tanks"] = tanks
     except (OSError, KeyError, ValueError):
@@ -942,8 +945,11 @@ def _texture_matches(cfg: dict[str, Any], game_dir: str, out_dir: str) -> dict[s
     if paths and cfg.get("include_camos", True) and os.path.isfile(camos):
         try:
             camo_specs = resolve_camo_specs(game_dir, paths, effective_camo_scale(cfg))
-            out["camos"] = camo_archive_matches(camos, camo_specs, cfg.get("upscale_mode", "ai"))
-        except (OSError, KeyError, ValueError):
+            with zipfile.ZipFile(camos) as archive:
+                recorded = "camos-source.json" in archive.namelist()
+            if recorded:
+                out["camos"] = camo_archive_matches(camos, camo_specs, cfg.get("upscale_mode", "ai"))
+        except (OSError, KeyError, ValueError, zipfile.BadZipFile):
             pass
     return out
 
