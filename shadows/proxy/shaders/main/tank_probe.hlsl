@@ -2,7 +2,7 @@
 //
 // One output texel per screen cell (a 160 x 90 grid over the rendered area). Every second pixel of
 // the cell in each direction is read from the depth pyramid's full-resolution level (view depth /
-// 25000 m) and the G-buffer's material flags (alpha 5/255 = tank surface, EU captures 2026-12-15).
+// the map's far plane: 25000 or 40000 m, frames 11786 and 73945) and the G-buffer's material flags (alpha 5/255 = tank surface, EU captures 2026-12-15).
 // Output: tank share of the cell, geometric mean tank depth, share with a usable depth, geometric
 // mean depth. The CPU reads back 160 x 90 texels instead of scanning the view.
 //
@@ -20,10 +20,15 @@ cbuffer Params : register(b0)
     uint2 g_used;  // rendered size in pixels (dynamic resolution)
 };
 
-static const float kPyramidFar = 25000.0;
-static const float kMinTankNorm = 0.25 / 25000.0;
-static const float kMinSceneNorm = 15.0 / 25000.0;
-static const float kMaxNorm = 1200.0 / 25000.0;
+cbuffer PerView : register(b2)  // the game's own buffer, bound for its depth pyramid draw
+{
+    float4 g_farPlane : packoffset(c70);
+};
+
+static const float kPyramidFar = g_farPlane.x > 1.0 ? g_farPlane.x : 25000.0;
+static const float kMinTankNorm = 0.25 / kPyramidFar;
+static const float kMinSceneNorm = 15.0 / kPyramidFar;
+static const float kMaxNorm = 1200.0 / kPyramidFar;
 static const uint kTankFlag = 5;
 static const uint2 kBlock = uint2(8, 4);  // samples; AimProbe::kBlockW and kBlockH are twice this in pixels
 static const uint kSamples = 32;

@@ -2,7 +2,7 @@
 //
 // SpeedTree leaf draws in the G-buffer (depth pre-pass and shading pass) get a geometry shader that
 // drops triangles hidden behind last frame's depth. The depth is the engine's linear depth pyramid,
-// level 0 (view depth / 25000 m), reduced to a max-depth pyramid of 4 x 4 pixel blocks. A triangle
+// level 0 (view depth / the map's far plane), reduced to a max-depth pyramid of 4 x 4 pixel blocks. A triangle
 // is reprojected into last frame's view with that frame's own jittered view-projection, captured at
 // its first leaf draw. Its nearest point is compared with the farthest occluder over its block.
 // A triangle is kept whenever anything is uncertain: behind the camera, off last frame's screen,
@@ -12,7 +12,6 @@
 // 74% of leaf triangles culled, depth pre-pass 3.4 -> 2.5 ms (-26%), pyramid build 0.03 ms. Camera moved
 // between frames: 0-16 pixels of 3.5M wrong for one frame up to 0.5 m or 1 degree per frame.
 
-static const float kFar = 25000.0;      // the engine pyramid's depth scale (tank_probe.hlsl)
 static const uint kTankFlag = 5;        // G-buffer 0 alpha * 255 on tank surfaces
 static const float kRelMargin = 0.01;   // depth margin: wind sway, jitter
 static const float kAbsMargin = 0.25;   // metres
@@ -31,9 +30,11 @@ cbuffer PerView : register(b1)  // the game's own buffer, forwarded from the lea
 {
     float4 g_perViewPad[16];
     row_major float4x4 g_invViewProjMat;  // offset 256
+    float4 g_perViewPad2[50];
+    float4 g_farPlane;  // offset 1120: the depth scale of the engine's pyramid
 };
 
-Texture2D<float> g_pyramid : register(t0);  // max view depth / kFar, level 0 = 4 x 4 pixels
+Texture2D<float> g_pyramid : register(t0);  // max view depth / far plane, level 0 = 4 x 4 pixels
 ByteAddressBuffer g_pyramidViewProj : register(t1);  // row-major jittered view-projection of the pyramid's frame
 
 bool Hidden(float4 c0, float4 c1, float4 c2)
@@ -77,7 +78,7 @@ bool Hidden(float4 c0, float4 c1, float4 c2)
     const int2 a = a0 >> level;
     const int2 b = b0 >> level;
     const float occluder = max(max(g_pyramid.Load(int3(a, level)), g_pyramid.Load(int3(b.x, a.y, level))),
-                               max(g_pyramid.Load(int3(a.x, b.y, level)), g_pyramid.Load(int3(b, level)))) * kFar;
+                               max(g_pyramid.Load(int3(a.x, b.y, level)), g_pyramid.Load(int3(b, level)))) * g_farPlane.x;
     return nearest > occluder * (1.0 + kRelMargin) + kAbsMargin;
 }
 
@@ -153,7 +154,7 @@ cbuffer BaseParams : register(b0)
 
 // One group reduces a 32 x 32 pixel tile (or a 16 x 16 texel tile of a pyramid level) and writes four
 // levels at once through groupshared memory: few dispatches, no level-to-level barriers.
-Texture2D<float> g_engineDepth : register(t0);  // engine pyramid level 0: view depth / kFar
+Texture2D<float> g_engineDepth : register(t0);  // engine pyramid level 0: view depth / far plane
 Texture2D<float4> g_flags : register(t1);       // G-buffer 0: material flags in alpha
 Texture2D<float> g_finer : register(t0);        // cs_reduce: the last level written
 RWTexture2D<float> g_out0 : register(u0);

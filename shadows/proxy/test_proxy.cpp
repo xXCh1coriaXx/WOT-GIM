@@ -2336,6 +2336,7 @@ int CheckTankProbe(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder) {
     CHECK_HR(device->CreatePixelShader(code[2], size[2], nullptr, &finish), "Grid shader rejected");
     CHECK_HR(device->CreateComputeShader(code[3], size[3], nullptr, &cs), "Compute shader rejected");
 
+    static float metresOf[kW * kH];
     static uint32_t depth[kW * kH], flags[kW * kH];
     uint32_t state = 777;
     auto random = [&](uint32_t n) {
@@ -2348,18 +2349,21 @@ int CheckTankProbe(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder) {
         const UINT object = (i % kW / 23 * 7 + i / kW / 17 * 13) % 41;  // blocks of like depth, some of them tanks or sky
         float metres = random(97) == 0 ? 0.1f : 0.3f + static_cast<float>(object * object) + static_cast<float>(random(1000)) / 500;
         if (object == 40) metres = 25000.0f;
-        reinterpret_cast<float&>(depth[i]) = (random(50) ? 1.0f : -1.0f) * metres / 25000.0f;
+        metresOf[i] = (random(50) ? 1.0f : -1.0f) * metres;
+        reinterpret_cast<float&>(depth[i]) = metresOf[i] / 25000.0f;
         flags[i] = (object % 4 ? random(256) : 5u | random(8) << 5) << 24 | random(0x1000000);
     }
     D3D11_TEXTURE2D_DESC desc{kW, kH, 1, 1, DXGI_FORMAT_R32_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, 0};
     ID3D11ShaderResourceView *inputs[2] = {}, *sumsSrv = nullptr;
+    ID3D11Texture2D* depthTex = nullptr;
     for (int i = 0; i < 2; ++i) {
         const D3D11_SUBRESOURCE_DATA init{i ? flags : depth, kW * 4, 0};
         ID3D11Texture2D* tex = nullptr;
         desc.Format = i ? DXGI_FORMAT_B8G8R8A8_UNORM : DXGI_FORMAT_R32_FLOAT;
         CHECK_HR(device->CreateTexture2D(&desc, &init, &tex), "Input failed");
         CHECK_HR(device->CreateShaderResourceView(tex, nullptr, &inputs[i]), "SRV failed");
-        SafeRelease(tex);
+        if (i) SafeRelease(tex);
+        else depthTex = tex;
     }
     desc.Width = kGridW;
     desc.Height = kGridH;
@@ -2386,11 +2390,23 @@ int CheckTankProbe(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder) {
     const D3D11_BUFFER_DESC bd{16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
     ID3D11Buffer* cb = nullptr;
     CHECK_HR(device->CreateBuffer(&bd, nullptr, &cb), "Constants failed");
+    // The far plane, which scales the depth, comes from the game's PerView and differs between maps.
+    const D3D11_BUFFER_DESC pv{1184, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
+    ID3D11Buffer* perView = nullptr;
+    CHECK_HR(device->CreateBuffer(&pv, nullptr, &perView), "PerView failed");
+    ctx->PSSetConstantBuffers(2, 1, &perView);
+    ctx->CSSetConstantBuffers(2, 1, &perView);
+    static float metresGrid[kGridH][4 * kGridW];
     const D3D11_VIEWPORT vp{0, 0, kGridW, kGridH, 0, 1};
     ctx->RSSetViewports(1, &vp);
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     const UINT used[][2] = {{1920, 1080}, {2560, 1440}, {1280, 720}, {1366, 768}, {1613, 907}, {1600, 1200}};
-    for (const auto& u : used) {
+    for (const auto& u : used) for (const float farPlane : {25000.0f, 40000.0f}) {
+        float view[1184 / 4] = {};
+        view[70 * 4] = farPlane;
+        ctx->UpdateSubresource(perView, 0, nullptr, view, 0, 0);
+        for (UINT i = 0; i < kW * kH; ++i) reinterpret_cast<float&>(depth[i]) = metresOf[i] / farPlane;
+        ctx->UpdateSubresource(depthTex, 0, nullptr, depth, kW * 4, 0);
         const UINT params[4] = {(u[0] + kGridW - 1) / kGridW, (u[1] + kGridH - 1) / kGridH, u[0], u[1]};
         const FLOAT zero[4] = {};
         ID3D11ShaderResourceView* none[3] = {};
@@ -2417,7 +2433,7 @@ int CheckTankProbe(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder) {
         ctx->CSSetUnorderedAccessViews(0, 1, &noUav, nullptr);
         D3D11_MAPPED_SUBRESOURCE map[2];
         UINT different = 0, tanks = 0;
-        float worst = 0.0f;
+        float worst = 0.0f, scaleError = 0.0f;
         for (int i = 0; i < 2; ++i) {
             ctx->CopyResource(staging[i], grids[i + 1]);
             CHECK_HR(ctx->Map(staging[i], 0, D3D11_MAP_READ, 0, &map[i]), "Map failed");
@@ -2429,12 +2445,15 @@ int CheckTankProbe(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder) {
                 different += a[x] != b[x];
                 worst = std::max(worst, std::fabs(a[x] - b[x]) / std::max(std::fabs(a[x]), 1e-6f));
                 tanks += x % 4 == 0 && a[x] > 0.0f;
+                if (farPlane == 25000.0f) metresGrid[y][x] = a[x];
+                scaleError = std::max(scaleError, std::fabs(a[x] - metresGrid[y][x]) / std::max(metresGrid[y][x], 1e-6f));
             }
         }
         for (int i = 0; i < 2; ++i) ctx->Unmap(staging[i], 0);
-        std::printf("Tank probe %ux%u: %u different values, worst %.2g, %u cells with a tank\n", u[0], u[1], different,
-                    static_cast<double>(worst), tanks);
+        std::printf("Tank probe %ux%u, far plane %.0f m: %u different values, worst %.2g, %u cells with a tank\n", u[0], u[1],
+                    static_cast<double>(farPlane), different, static_cast<double>(worst), tanks);
         CHECK(tanks > 100, "The probe test must contain tanks");
+        CHECK(scaleError <= 1e-3f, "The probe's metres depend on the map's far plane");
         CHECK(worst <= 1e-5f, "The compute probe does not match the drawn one");
     }
     SafeRelease(ctx);
@@ -3633,6 +3652,7 @@ int CheckFoliageCull(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder,
     for (int m = 192; m <= 384; m += 64) {
         for (int i = 0; i < 4; ++i) perView[m / 4 + i * 5] = 1.0f;
     }
+    perView[70 * 4] = 25000.0f;  // g_farPlane
     D3D11_BUFFER_DESC bd{};
     bd.ByteWidth = sizeof perView;
     bd.Usage = D3D11_USAGE_DEFAULT;

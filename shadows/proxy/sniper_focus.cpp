@@ -899,12 +899,14 @@ void AimProbe::ReduceCompute(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView*
     ID3D11ComputeShader* cs = nullptr;
     ID3D11ShaderResourceView* srvs[2] = {};
     ID3D11UnorderedAccessView* uav = nullptr;
-    ID3D11Buffer* cb = nullptr;
+    ID3D11Buffer* cbs[3] = {};
+    ID3D11Buffer* perView = nullptr;  // bound for the pyramid draw: its far plane scales the depth
+    ctx->PSGetConstantBuffers(2, 1, &perView);
     ctx->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs, &dsv);
     ctx->CSGetShader(&cs, nullptr, nullptr);
     ctx->CSGetShaderResources(0, 2, srvs);
     ctx->CSGetUnorderedAccessViews(0, 1, &uav);
-    ctx->CSGetConstantBuffers(0, 1, &cb);
+    ctx->CSGetConstantBuffers(0, 3, cbs);
 
     ID3D11ShaderResourceView* inputs[2] = {depth, m_flagSrv};
     ctx->OMSetRenderTargets(0, nullptr, nullptr);  // unbinds the pyramid level before reading it
@@ -912,12 +914,13 @@ void AimProbe::ReduceCompute(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView*
     ctx->CSSetShaderResources(0, 2, inputs);
     ctx->CSSetUnorderedAccessViews(0, 1, &m_gridUav, &keep);
     ctx->CSSetConstantBuffers(0, 1, &m_cb);
+    ctx->CSSetConstantBuffers(2, 1, &perView);
     ctx->Dispatch(kGridW, kGridH, 1);
 
     ctx->CSSetUnorderedAccessViews(0, 1, &uav, &keep);
     ctx->CSSetShaderResources(0, 2, srvs);  // before the pyramid level is a target again
     ctx->CSSetShader(cs, nullptr, 0);
-    ctx->CSSetConstantBuffers(0, 1, &cb);
+    ctx->CSSetConstantBuffers(0, 3, cbs);
     ctx->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs, dsv);
     for (ID3D11RenderTargetView*& v : rtvs) {
         SafeRelease(v);
@@ -928,7 +931,10 @@ void AimProbe::ReduceCompute(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView*
         SafeRelease(v);
     }
     SafeRelease(uav);
-    SafeRelease(cb);
+    for (ID3D11Buffer*& v : cbs) {
+        SafeRelease(v);
+    }
+    SafeRelease(perView);
 }
 
 void AimProbe::Reduce(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* depth, UINT usedW, UINT usedH) {
