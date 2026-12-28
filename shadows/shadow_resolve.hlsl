@@ -98,12 +98,25 @@ float BoxFade(float3 edge, uint halfRow, float share, float most)
     return Fade(edge, 1.0 / min(max(max(G[halfRow].x, G[halfRow].y) * share, BLEND_MIN), most));
 }
 
+// Largest receiver bias in light depth. The proxy's maps range from 3 mm to 40 cm per texel, and a cap far below
+// a texel lets lit armour shadow itself in stripes that crawl when the map or the vehicle moves.
+float BiasLimit(uint map, float2 texel)
+{
+    if (SCALED_TEXEL < texel.x)
+        return STOCK_BIAS_LIMIT;
+    uint row = 9 + 7 * map;
+    float3 across = float3(G[row].x, G[row + 1].x, G[row + 2].x);  // texture width per metre
+    float3 along = float3(G[row].z, G[row + 1].z, G[row + 2].z);   // light depth per metre
+    float metres = min(BIAS_TEXELS * texel.x * rsqrt(dot(across, across)), BIAS_MAX_METRES);
+    return max(BIAS_LIMIT, metres * sqrt(dot(along, along)));
+}
+
 // shadow_kernel._pcf and _receiver_slope: the 4x4 box filter, its receiver bias and its edge sharpening.
 float Filter(float2 at, float depth, float2 atX, float2 atY, float depthX, float depthY, uint map, float2 texel)
 {
     float det = -atX.y * atY.x + atX.x * atY.y;
     float2 slope = float2(MAD(-atX.y, depthY, depthX * atY.y), MAD(-depthX, atY.x, atX.x * depthY)) / det;
-    depth -= min((abs(slope.x) + abs(slope.y)) * SLOPE_BIAS, SCALED_TEXEL < texel.x ? STOCK_BIAS_LIMIT : BIAS_LIMIT);
+    depth -= min((abs(slope.x) + abs(slope.y)) * SLOPE_BIAS, BiasLimit(map, texel));
     float sharpen = min(max(MAD(rsqrt(abs(det)), SHARPNESS, -1.0), 0.0), SHARPEN_PASSES);
     at -= 0.5;
     float2 cell = floor(at), f = at - cell;

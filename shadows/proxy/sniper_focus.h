@@ -21,6 +21,10 @@
 //    When close vehicles and a separated target are visible together, the middle tile
 //    independently covers the foreground and the sharp tile retains the target. The far
 //    tile overlaps the middle tile, covering the space between the two vehicle layers.
+//
+// 3. Wide views of a very close vehicle (free camera on a hull or cupola). The stock near tile
+//    runs to 20-30 m, 10-20 screen pixels per texel on a vehicle 0.5-5 m away. It ends just past
+//    that vehicle instead. Views at ordinary arcade distances keep the stock splits.
 //    Culling, matrices and selection boxes stay the engine's: only the slice corners change.
 namespace sniper_focus {
 
@@ -45,6 +49,21 @@ struct FocusPull {
     ULONGLONG tankSeen = 0;
     bool tankHeld = false;
     void Update(float pickNear, float pickFar, bool tankLock, ULONGLONG nowMs, bool snap);
+};
+
+// Holds a fitted range still while the wanted one moves inside it. A cascade whose range changes
+// also changes its texel size, which moves every shadow edge: a slow drift then becomes a few
+// small steps instead of a change in every frame.
+struct SteadyRange {
+    float from = 0.0f, to = 0.0f;
+    void Update(float wantedFrom, float wantedTo);
+};
+
+// The near tile's end in wide views: grows at once, shrinks after a stable pick. 0 = stock.
+struct WideEnd {
+    float end = 0.0f;
+    ULONGLONG since = 0;  // the wanted end has been much shorter since then, 0 = it is not
+    void Update(float wanted, ULONGLONG nowMs);
 };
 
 // Right after the depth pyramid is built, reduces the whole view on the GPU into a 160 x 90 grid
@@ -89,6 +108,9 @@ private:
     UINT m_filled = 0;
     FocusPull m_pull;
     FocusPull m_middlePull;
+    SteadyRange m_band;
+    SteadyRange m_middle;
+    WideEnd m_wideEnd;
     float m_foregroundFar = 0.0f;  // last pick's foreground layer, 0 = no split
     ID3D11Texture2D* m_depthTex = nullptr;  // identity of the pyramid the SRV below views
     ID3D11ShaderResourceView* m_depthSrv = nullptr;
@@ -119,6 +141,9 @@ bool SniperSlice(int index, float tanHalf, float nearDist, float engineFar, floa
                  float bandNear, float bandFar, float* from, float* to,
                  float middleFar = 0.0f, bool vehicle = false);
 
+// Stock depth range of cascade `index` in a view whose near tile ends at wideEnd (0 = stock).
+void WideSlice(int index, float wideEnd, float shadowDistance, float* nearDist, float* farDist);
+
 // Desired middle tile end from the primary fit, or the separate foreground layer.
 float MiddleEnd(float bandNear, float bandFar, float foregroundFar, float shadowDistance, float tanHalf);
 
@@ -136,7 +161,8 @@ struct Cell {
 // Keep the tank fit and include nearby occupied scene layers with bounded growth.
 // Without tank support, use a centre-weighted scene histogram with a peripheral floor.
 // *foregroundFar is in/out: pass the previous pick's value (0 = no split) for split hysteresis.
+// *wideEnd: where the near tile should end in a wide view, 0 = no vehicle before stockNearEnd.
 bool PickBand(const Cell* cells, int width, int height, float tanHalf, float* bandNear, float* bandFar,
-              bool* tankLock, float* foregroundFar);
+              bool* tankLock, float* foregroundFar, float stockNearEnd = 0.0f, float* wideEnd = nullptr);
 
 }  // namespace sniper_focus

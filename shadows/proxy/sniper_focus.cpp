@@ -64,6 +64,15 @@ constexpr ULONGLONG kRefocusHoldMs = 90;
 constexpr float kGlideSeconds = 0.20f;
 constexpr ULONGLONG kForgetMs = 3000;
 
+// Wide views of a close vehicle. At 2560 px a near tile that ends at E has 0.48 E / z screen pixels
+// per texel at depth z, so 5 x the depth where the vehicle starts is about 2.4 pixels there.
+constexpr float kWideReach = 5.0f;
+constexpr float kMinWideEnd = 5.0f;       // ground around the vehicle stays out of the middle tile
+constexpr float kWideShrink = 0.67f;      // refit when this much shorter
+constexpr ULONGLONG kWideShrinkMs = 300;
+constexpr float kSteadyGuard = 0.08f;     // of the range, added on each side of a held one
+constexpr float kSteadyMaxGrowth = 1.35f;
+
 // The cascade loop passes per-cascade records at this + 0xA8 + 36 * i (arg 9) and the light
 // direction at this + 0xAE0 (arg 6); the stable fit keeps rbp, so the hook stub hands it over.
 // Arg 7 is the sunward pull-back (500 m), read only after the first corner call.
@@ -85,6 +94,7 @@ struct PublishedFocus {
     float farDepth = 0.0f;
     float middleFar = 0.0f;
     bool vehicle = false;
+    float wideEnd = 0.0f;
 };
 SRWLOCK g_focusLock = SRWLOCK_INIT;
 PublishedFocus g_focus;
@@ -95,7 +105,8 @@ void PublishFocus(const PublishedFocus& focus) {
 }
 volatile LONG g_tanBits = 0;       // last perspective tan, written by the sharp tile's fit
 volatile LONG64 g_zoomTick = 0;       // last zoomed fit of the sharp tile (ms)
-volatile LONG64 g_focusTick = 0;      // last adaptive-fit view (includes moderate zoom)
+volatile LONG64 g_focusTick = 0;      // last perspective view, at any zoom
+volatile LONG g_stockNearBits = 0; // where the engine ended the near tile
 volatile LONG g_loggedFocus = 0;
 volatile LONG g_zoomFadeBits = 0;  // eased ZoomFade(), written by the render thread
 float g_zoomFadeLinear = 0.0f;      // render thread only
@@ -218,29 +229,33 @@ void SphereCornerHook(float* corners, const float* matrix, uint8_t* frame) {
         if (f.slice.tanHalf < kMaxZoomTan) {
             InterlockedExchange64(&g_zoomTick, now);
         }
-        if (f.slice.tanHalf < kFocusMaxTan) {
-            InterlockedExchange64(&g_focusTick, now);
-        }
-        // Keep the staging ring through brief angular threshold crossings. The
-        // layout itself has already faded to stock at kFocusMaxTan.
+        InterlockedExchange64(&g_focusTick, now);
         StoreFloat(g_tanBits, f.slice.tanHalf);
+        StoreFloat(g_stockNearBits, f.slice.farDist);
     }
     AcquireSRWLockShared(&g_focusLock);
     const PublishedFocus focus = g_focus;
     ReleaseSRWLockShared(&g_focusLock);
-    float from = 0.0f;
-    float to = 0.0f;
+    const float shadowDistance = GetProxyConfig().dynamicShadowDistance;
+    float stockFrom = f.slice.nearDist;
+    float stockTo = f.slice.farDist;
+    WideSlice(index, focus.wideEnd, shadowDistance, &stockFrom, &stockTo);
+    float from = stockFrom;
+    float to = stockTo;
     // Keep peripheral fittings out of the box blend and include a small guard
     // for the two-frame-old probe. Both sphere and extent fits use the same rays.
     const bool vehicleTile = focus.vehicle && (index == 0 || (index == 1 && focus.middleFar < kCloseVehicleDepth));
     const float lateralScale = vehicleTile ?
         1.0f + 0.10f * (1.0f - FadeBetween(f.slice.tanHalf, 0.45f, kFocusMaxTan)) : 1.0f;
-    if (SniperSlice(index, f.slice.tanHalf, f.slice.nearDist, f.slice.farDist,
-                    GetProxyConfig().dynamicShadowDistance, focus.nearDepth, focus.farDepth,
-                    &from, &to, focus.middleFar, focus.vehicle) &&
-        Reslice(corners, from, to, lateralScale)) {
+    const bool sniper = SniperSlice(index, f.slice.tanHalf, stockFrom, stockTo, shadowDistance,
+                                    focus.nearDepth, focus.farDepth, &from, &to, focus.middleFar, focus.vehicle);
+    if (!sniper) {
+        from = stockFrom;
+        to = stockTo;
+    }
+    if ((sniper || from != f.slice.nearDist || to != f.slice.farDist) && Reslice(corners, from, to, lateralScale)) {
         t_pending = {true, from, to, lateralScale};
-        if (index == 0 && focus.farDepth > 0.0f && InterlockedCompareExchange(&g_loggedFocus, 1, 0) == 0) {
+        if (sniper && index == 0 && focus.farDepth > 0.0f && InterlockedCompareExchange(&g_loggedFocus, 1, 0) == 0) {
             ProxyLog(1, "Sniper focus band active: %.1f-%.1f m (tan %.3f)", static_cast<double>(from),
                      static_cast<double>(to), static_cast<double>(f.slice.tanHalf));
         }
@@ -382,6 +397,22 @@ float HandoverEnd(float middleEnd, float foregroundFar, float pickNear, float sm
     return gliding && middleEnd > 0.0f ? fmaxf(middleEnd, kSplitKeepDepth + 6.0f) : middleEnd;
 }
 
+void WideSlice(int index, float wideEnd, float shadowDistance, float* nearDist, float* farDist) {
+    if (!(wideEnd > kCameraNear)) {
+        return;
+    }
+    // The middle tile ends where its start and the far tile's start are about equally coarse.
+    const float middleEnd = 1.1f * sqrtf(wideEnd * shadowDistance);
+    if (index == 0) {
+        *farDist = fminf(*farDist, fmaxf(wideEnd, *nearDist + 1.0f));
+    } else if (index == 1) {
+        *nearDist = fminf(*nearDist, 0.85f * wideEnd);
+        *farDist = fminf(*farDist, middleEnd);
+    } else if (index == 2) {
+        *nearDist = fminf(*nearDist, 0.9f * middleEnd);
+    }
+}
+
 bool SniperSlice(int index, float tanHalf, float nearDist, float engineFar, float shadowDistance,
                  float bandNear, float bandFar, float* from, float* to,
                  float middleFar, bool vehicle) {
@@ -518,6 +549,30 @@ float VehicleMargin(float depth, float span) {
     return fmaxf(0.8f, depth * (0.03f - 0.015f * wide)) + 0.05f * span;
 }
 
+// The end of a near tile that holds the vehicles before the engine's own split.
+float PickWideEnd(const float* hist, float stockNearEnd) {
+    float weight = 0.0f;
+    int end = 0;
+    while (end < kBins && VehicleBinDepth(end + 1) <= stockNearEnd) {
+        weight += hist[end++];
+    }
+    if (weight < kMinTankCells) {
+        return 0.0f;
+    }
+    float start = 0.0f;
+    float acc = 0.0f;
+    for (int bin = 0; bin < end; ++bin) {
+        acc += hist[bin];
+        if (start == 0.0f && acc >= 0.10f * weight) {
+            start = VehicleBinDepth(bin);
+        }
+        if (acc >= 0.97f * weight) {
+            return fmaxf(fmaxf(kMinWideEnd, kWideReach * start), 1.1f * VehicleBinDepth(bin + 1) + 0.5f);
+        }
+    }
+    return 0.0f;
+}
+
 constexpr float kExposedShare = 0.5f;  // refit once this much of the vehicle margin is used up
 
 void VehicleBand(const float* hist, float weight, float tanHalf, bool wasSplit, float* bandNear,
@@ -607,7 +662,7 @@ int BinOf(float depth, float logMin, float invLogSpan) {
 }  // namespace
 
 bool PickBand(const Cell* cells, int width, int height, float tanHalf, float* bandNear, float* bandFar,
-              bool* tankLock, float* foregroundFar) {
+              bool* tankLock, float* foregroundFar, float stockNearEnd, float* wideEnd) {
     const bool wasSplit = *foregroundFar > 0.0f;
     *tankLock = false;
     *foregroundFar = 0.0f;
@@ -668,6 +723,9 @@ bool PickBand(const Cell* cells, int width, int height, float tanHalf, float* ba
             }
         }
     }
+    if (wideEnd) {
+        *wideEnd = PickWideEnd(tankHist, stockNearEnd);
+    }
     if (tankCells >= kMinTankCells) {
         VehicleBand(tankHist, tankWeight, tanHalf, wasSplit, bandNear, bandFar, foregroundFar);
         *tankLock = true;
@@ -678,6 +736,35 @@ bool PickBand(const Cell* cells, int width, int height, float tanHalf, float* ba
     }
     BandFromHistogram(sceneHist, occupied, tanHalf, kSceneLow, kSceneHigh, bandNear, bandFar);
     return true;
+}
+
+void SteadyRange::Update(float wantedFrom, float wantedTo) {
+    if (!(wantedTo > wantedFrom)) {
+        *this = SteadyRange();
+        return;
+    }
+    const float span = wantedTo - wantedFrom;
+    if (from > wantedFrom || to < wantedTo || to - from > kSteadyMaxGrowth * span) {
+        from = fmaxf(kCameraNear, wantedFrom - kSteadyGuard * span);
+        to = wantedTo + kSteadyGuard * span;
+    }
+}
+
+void WideEnd::Update(float wanted, ULONGLONG nowMs) {
+    // No vehicle is as short-lived as an occlusion or as long as a new view: wait either way.
+    const bool shorter = wanted > 0.0f && (end == 0.0f || wanted < kWideShrink * end);
+    const bool gone = wanted <= 0.0f && end > 0.0f;
+    if (wanted > end && end > 0.0f) {
+        end = 1.1f * wanted;
+        since = 0;
+    } else if (!shorter && !gone) {
+        since = 0;
+    } else if (since == 0) {
+        since = nowMs;
+    } else if (nowMs - since >= kWideShrinkMs) {
+        end = gone ? 0.0f : 1.1f * wanted;
+        since = 0;
+    }
 }
 
 void FocusPull::Update(float pickNear, float pickFar, bool tankLock, ULONGLONG now, bool snap) {
@@ -1059,7 +1146,7 @@ float ZoomFade() {
 
 void AimProbe::AfterPyramidDraw(ID3D11Device* device, ID3D11DeviceContext* ctx) {
     // Keep the original wreck-caster fade gate independent of the wider vehicle
-    // focus gate. Normal arcade/garage views still skip the reduction and readback.
+    // focus gate.
     const ULONGLONG now = GetTickCount64();
     const LONG64 zoomTick = g_zoomTick;
     const bool zoomed = zoomTick != 0 && now - static_cast<ULONGLONG>(zoomTick) <= kZoomGoneMs;
@@ -1082,6 +1169,8 @@ void AimProbe::AfterPyramidDraw(ID3D11Device* device, ID3D11DeviceContext* ctx) 
             m_next = 0;
             m_pull = FocusPull();
             m_middlePull = FocusPull();
+            m_band = m_middle = SteadyRange();
+            m_wideEnd = WideEnd();
             m_foregroundFar = 0.0f;
             PublishFocus({});
         }
@@ -1161,9 +1250,10 @@ void AimProbe::AfterPyramidDraw(ID3D11Device* device, ID3D11DeviceContext* ctx) 
         float pickNear = 0.0f;
         float pickFar = 0.0f;
         bool tankLock = false;
+        float wideEnd = 0.0f;
         const float tanHalf = LoadFloat(g_tanBits);
         if (!PickBand(cells, kGridW, kGridH, tanHalf, &pickNear, &pickFar,
-                      &tankLock, &m_foregroundFar)) {
+                      &tankLock, &m_foregroundFar, LoadFloat(g_stockNearBits), &wideEnd)) {
             pickNear = pickFar = 0.0f;
         }
         // GetTickCount64 can repeat across several frames at high refresh.
@@ -1177,7 +1267,10 @@ void AimProbe::AfterPyramidDraw(ID3D11Device* device, ID3D11DeviceContext* ctx) 
             MiddleEnd(pickNear, pickFar, m_foregroundFar, GetProxyConfig().dynamicShadowDistance, tanHalf) : 0.0f;
         m_middlePull.Update(kCameraNear, HandoverEnd(middleEnd, m_foregroundFar, pickNear, m_pull.smoothNear),
                             tankLock, ms, false);
-        PublishFocus({m_pull.smoothNear, m_pull.smoothFar, m_middlePull.smoothFar, m_pull.tankHeld});
+        m_band.Update(m_pull.smoothNear, m_pull.smoothFar);
+        m_middle.Update(m_middlePull.smoothNear, m_middlePull.smoothFar);
+        m_wideEnd.Update(wideEnd, ms);
+        PublishFocus({m_band.from, m_band.to, m_middle.to, m_pull.tankHeld, m_wideEnd.end});
         if (tankLock && InterlockedCompareExchange(&g_loggedTank, 1, 0) == 0) {
             ProxyLog(1, "Sniper focus: tank lock %.1f-%.1f m", static_cast<double>(pickNear),
                      static_cast<double>(pickFar));
@@ -1223,6 +1316,8 @@ void AimProbe::Release() {
     m_next = m_filled = 0;
     m_pull = FocusPull();
     m_middlePull = FocusPull();
+    m_band = m_middle = SteadyRange();
+    m_wideEnd = WideEnd();
     m_foregroundFar = 0.0f;
     PublishFocus({});
     ReleaseBorrowedTargets();

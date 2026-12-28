@@ -1,8 +1,14 @@
 #include <chrono>
+// A common ordered engine-split model for the angular transition and wide control.
+static const float kStock[] = {.25f, 20.0f, 90.0f, 600.0f};
 static FocusPull pull;
 #ifdef VEHICLE_FOCUS_LAYOUT
 static FocusPull middle;
 static float foreground;
+#endif
+#ifdef STEADY_RANGE
+static SteadyRange steadyBand, steadyMiddle;
+static WideEnd wideEnd;
 #endif
 extern "C" __declspec(dllexport) double step(Cell* grid, float tan, unsigned now,
                                            int repeat, float* out) {
@@ -12,13 +18,22 @@ extern "C" __declspec(dllexport) double step(Cell* grid, float tan, unsigned now
         middle = FocusPull();
         foreground = 0;
 #endif
+#ifdef STEADY_RANGE
+        steadyBand = steadyMiddle = SteadyRange();
+        wideEnd = WideEnd();
+#endif
     }
     auto start = std::chrono::steady_clock::now();
     for (int n = 0; n < repeat; ++n) {
         float a = 0, b = 0;
         bool tank = false;
 #ifdef VEHICLE_FOCUS_LAYOUT
-        PickBand(grid, 160, 90, tan, &a, &b, &tank, &foreground);
+        float wanted = 0;
+        PickBand(grid, 160, 90, tan, &a, &b, &tank, &foreground
+#ifdef STEADY_RANGE
+                 , kStock[1], &wanted
+#endif
+                 );
         pull.Update(a, b, tank, now + 10000 + n * 16, false);
         middle.Update(.25f, HandoverEnd(b > a ? MiddleEnd(a, b, foreground, 600, tan) : 0,
                                         foreground, a, pull.smoothNear),
@@ -27,17 +42,31 @@ extern "C" __declspec(dllexport) double step(Cell* grid, float tan, unsigned now
         PickBand(grid, 160, 90, tan, &a, &b, &tank);
         pull.Update(a, b, tank, now + 10000 + n * 16, false);
 #endif
-        // A common ordered engine-split model for the angular transition and wide control.
-        const float stock[] = {.25f, 20.0f, 90.0f, 600.0f};
+        float bandNear = pull.smoothNear, bandFar = pull.smoothFar;
+#ifdef VEHICLE_FOCUS_LAYOUT
+        float middleFar = middle.smoothFar;
+#endif
+#ifdef STEADY_RANGE
+        steadyBand.Update(bandNear, bandFar);
+        steadyMiddle.Update(middle.smoothNear, middle.smoothFar);
+        wideEnd.Update(wanted, now + 10000 + n * 16);
+        bandNear = steadyBand.from;
+        bandFar = steadyBand.to;
+        middleFar = steadyMiddle.to;
+#endif
         for (int i = 0; i < 3; ++i) {
-            if (!SniperSlice(i, tan, stock[i], stock[i+1], 600, pull.smoothNear, pull.smoothFar,
+            float from = kStock[i], to = kStock[i+1];
+#ifdef STEADY_RANGE
+            WideSlice(i, wideEnd.end, 600, &from, &to);
+#endif
+            if (!SniperSlice(i, tan, from, to, 600, bandNear, bandFar,
                              out + 2*i, out + 2*i+1
 #ifdef VEHICLE_FOCUS_LAYOUT
-                             , middle.smoothFar, pull.tankHeld
+                             , middleFar, pull.tankHeld
 #endif
                              )) {
-                out[2*i] = stock[i];
-                out[2*i+1] = stock[i+1];
+                out[2*i] = from;
+                out[2*i+1] = to;
             }
         }
         out[6] = a;
