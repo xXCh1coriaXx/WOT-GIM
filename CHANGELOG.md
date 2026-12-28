@@ -34,6 +34,8 @@
 
 - Changing texture **Detail** (or other build settings) and saving now marks the affected camouflages and tanks for rebuilding.
 - One music switch, **Background music**; **Mute music** is gone.
+- TAA V8 sharpness now starts at **3** instead of 0; a saved value is kept.
+- **Background music** is now on by default; a saved choice is kept.
 - An optional Ko-fi support link; web links open in your browser. Garage music resumes after a reload.
 
 **Studio tools, diagnostics and fixes**

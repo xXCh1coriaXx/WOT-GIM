@@ -22,7 +22,7 @@ Generated from `schema/graphics_settings.json` by `python scripts/dev/graphics_s
 | Adaptive sniper shadows | `sniper_shadow_focus` | Game program | Off | On or off | High-resolution shadows |
 | Crisp own-tank shadows | `own_tank_sss` | Game program | Off | On or off | High-resolution shadows |
 | TAA V8 | `fast_taa` | Game program | Off | On or off | High-resolution shadows |
-| TAA V8 sharpness | `taa_sharpness` | Game program | 0 | 0 to 10 | High-resolution shadows, TAA V8 |
+| TAA V8 sharpness | `taa_sharpness` | Game program | 3 | 0 to 10 | High-resolution shadows, TAA V8 |
 | Faster bushes | `foliage_cull` | Game program | Off | On or off | High-resolution shadows |
 | CPU & frame-time optimizer | `cpu_opt` | Game program | On | On or off | - |
 | Diagnostic logs | `diagnostic_logs` | Diagnostics | On | On or off | - |
