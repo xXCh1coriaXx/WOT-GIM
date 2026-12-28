@@ -68,7 +68,8 @@ constexpr ULONGLONG kForgetMs = 3000;
 // per texel at depth z, so 5 x the depth where the vehicle starts is about 2.4 pixels there.
 constexpr float kWideReach = 5.0f;
 constexpr float kMinWideEnd = 5.0f;       // ground around the vehicle stays out of the middle tile
-constexpr float kWideShrink = 0.67f;      // refit when this much shorter
+constexpr float kMaxWideVehicle = 40.0f;  // the engine ends its near tile at 20 m, inside the arcade camera's range
+constexpr float kWideShrink = 0.75f;      // refit when this much shorter
 constexpr ULONGLONG kWideShrinkMs = 300;
 constexpr float kSteadyGuard = 0.08f;     // of the range, added on each side of a held one
 constexpr float kSteadyMaxGrowth = 1.35f;
@@ -401,12 +402,19 @@ void WideSlice(int index, float wideEnd, float shadowDistance, float* nearDist, 
     if (!(wideEnd > kCameraNear)) {
         return;
     }
+    // A little past the engine's end is not worth a change.
+    if (index < 2) {
+        const float stockEnd = index == 0 ? *farDist : *nearDist;
+        if (wideEnd > stockEnd && wideEnd <= 1.15f * stockEnd) {
+            wideEnd = stockEnd;
+        }
+    }
     // The middle tile ends where its start and the far tile's start are about equally coarse.
     const float middleEnd = 1.1f * sqrtf(wideEnd * shadowDistance);
     if (index == 0) {
-        *farDist = fminf(*farDist, fmaxf(wideEnd, *nearDist + 1.0f));
+        *farDist = fmaxf(wideEnd, *nearDist + 1.0f);
     } else if (index == 1) {
-        *nearDist = fminf(*nearDist, 0.85f * wideEnd);
+        *nearDist = 0.85f * wideEnd;
         *farDist = fminf(*farDist, middleEnd);
     } else if (index == 2) {
         *nearDist = fminf(*nearDist, 0.9f * middleEnd);
@@ -549,28 +557,41 @@ float VehicleMargin(float depth, float span) {
     return fmaxf(0.8f, depth * (0.03f - 0.015f * wide)) + 0.05f * span;
 }
 
-// The end of a near tile that holds the vehicles before the engine's own split.
+// The end of a near tile that holds the nearest vehicles, the engine's own end when that suits them.
 float PickWideEnd(const float* hist, float stockNearEnd) {
-    float weight = 0.0f;
-    int end = 0;
-    while (end < kBins && VehicleBinDepth(end + 1) <= stockNearEnd) {
-        weight += hist[end++];
-    }
-    if (weight < kMinTankCells) {
+    if (!(stockNearEnd > kCameraNear)) {
         return 0.0f;
     }
-    float start = 0.0f;
-    float acc = 0.0f;
-    for (int bin = 0; bin < end; ++bin) {
-        acc += hist[bin];
-        if (start == 0.0f && acc >= 0.10f * weight) {
-            start = VehicleBinDepth(bin);
+    auto weightTo = [hist](float depth) {
+        float weight = 0.0f;
+        for (int bin = 0; bin < kBins && VehicleBinDepth(bin + 1) <= depth; ++bin) {
+            weight += hist[bin];
         }
-        if (acc >= 0.97f * weight) {
-            return fmaxf(fmaxf(kMinWideEnd, kWideReach * start), 1.1f * VehicleBinDepth(bin + 1) + 0.5f);
+        return weight;
+    };
+    // Where the bin that reaches this share of the weight starts.
+    auto depthOf = [hist](float share, float weight) {
+        float acc = 0.0f;
+        for (int bin = 0; bin < kBins; ++bin) {
+            acc += hist[bin];
+            if (acc >= share * weight) {
+                return VehicleBinDepth(bin);
+            }
+        }
+        return 0.0f;
+    };
+    float weight = weightTo(stockNearEnd);
+    if (weight < kMinTankCells) {
+        weight = weightTo(kMaxWideVehicle);
+        if (weight < kMinTankCells) {
+            return 0.0f;
         }
     }
-    return 0.0f;
+    const float start = depthOf(0.10f, weight);
+    // One vehicle across or just past the engine's split stays whole in the near tile.
+    const float reach = fmaxf(stockNearEnd, fminf(kMaxWideVehicle, 1.6f * start + 4.0f));
+    const float back = VehicleBinDepth(1) / VehicleBinDepth(0) * depthOf(0.97f, weightTo(reach));
+    return fmaxf(fminf(stockNearEnd, fmaxf(kMinWideEnd, kWideReach * start)), 1.1f * back + 0.5f);
 }
 
 constexpr float kExposedShare = 0.5f;  // refit once this much of the vehicle margin is used up

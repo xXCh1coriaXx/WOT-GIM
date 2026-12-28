@@ -176,14 +176,38 @@ extern "C" __declspec(dllexport) int validate() {
     held.Update(0, 0);
     if (held.to != 0) return -13;
     // Wide views: the three slices still overlap from the camera to the shadow distance.
-    for (float end = kMinWideEnd; end < 25; end += .5f) {
+    for (float end = kMinWideEnd; end < 48; end += .5f) {
         float s0[2] = {.25f, 20}, s1[2] = {20, 90}, s2[2] = {90, 600};
         WideSlice(0, end, 600, s0, s0 + 1);
         WideSlice(1, end, 600, s1, s1 + 1);
         WideSlice(2, end, 600, s2, s2 + 1);
-        if (s0[0] != .25f || s0[1] > 20 || s1[0] > s0[1] || s2[0] > s1[1] || s2[1] != 600) return -14;
+        if (s0[0] != .25f || s0[1] > fmaxf(20, end) || s1[0] > s0[1] || s2[0] > s1[1] || s2[1] != 600) return -14;
     }
     // The near end waits before it first shortens or lets go, and grows at once.
+    // A vehicle backing away through the engine's split stays in the near tile, and few steps follow it.
+    {
+        static float out[9];
+        static Cell cells[160 * 90];
+        int steps = 0;
+        float last = 0;
+        for (int frame = 0; frame < 900; ++frame) {
+            const float z = 9 + 24.f * frame / 900;
+            memset(cells, 0, sizeof(cells));
+            for (int y = 45; y < 55; ++y)
+                for (int x = 0; x < 20; ++x) cells[y * 160 + 70 + x] = {1, z + .3f * x, 1, z + .3f * x};
+            if (step(cells, .92f, frame * 1000 / 60, 1, out) < 0) return -21;
+            steps += frame && out[1] != last;
+            last = out[1];
+            if (z + 5.7f > out[1]) return -22;
+        }
+        if (steps > 8) return -23;
+        // Coming to rest at 10 m gives the engine's end back.
+        memset(cells, 0, sizeof(cells));
+        for (int x = 0; x < 200; ++x) cells[(45 + x / 20) * 160 + 70 + x % 20] = {1, 10, 1, 10};
+        for (int frame = 0; frame < 60; ++frame) step(cells, .92f, 16000 + frame * 16, 1, out);
+        if (out[1] != 20) return -24;
+        step(cells, .92f, 0, 1, out);
+    }
     WideEnd w;
     w.Update(5, 1000);
     if (w.end != 0) return -15;

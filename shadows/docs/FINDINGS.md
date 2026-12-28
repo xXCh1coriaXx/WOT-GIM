@@ -5,9 +5,9 @@
 - Measure bound `srvs` and GPU pass timings; shader names mislead. Replay timings ≠ live FPS. User supplies in-game checks; never control the game.
 - Dynamic shadows 1–16: 4×4 taps, up to 2 smoothsteps (`SHARPEN_PASSES`), atlas-border clamped, 15% near blend (0.25–8 m, `cb0[29]`). Trees unchanged.
 - `asm_soft.hlsl`: widens scenery filter by blocker distance + coarse atlas mips; clamp reads per 256-texel tile.
-- Front-cull proxy targets rigid tank casters by **VS** hash: `b3a74bec86f9cb71` (`PBS_tank_colourised`), `be04eb514ea30424` (`PBS_tank`). Never select by shared PS; exclude cut-outs. WARP tested; in-game check open.
-- Wrecks (`PBS_tank_crash*` #515 `fd9597e734c15dae`, `bf57233d44d36595`) cast front faces: 0.5 cm cap stripes lit armour (frame 44399). `ZoomFrontCullCasterVS` front-culls them only zoomed; fill push fades 0→10 cm in 0.35 s (16 steps, 0 = stock, no pop). WARP tested; in-game open.
-- Receiver-bias cap: 0.5 cm (`8.5e-6`) with front-cull; 2 cm (`3.5e-5`) <2500 atlas texels (avoids 1× bands; never apply 0.5 cm to 1×).
+- Front-cull proxy targets rigid tank casters by **VS** hash: `b3a74bec86f9cb71` (`PBS_tank_colourised`), `be04eb514ea30424` (`PBS_tank`). Never select by shared PS; exclude cut-outs.
+- Wrecks (`PBS_tank_crash*` #515 `fd9597e734c15dae`, `bf57233d44d36595`) cast front faces: 0.5 cm cap stripes lit armour (frame 44399). `ZoomFrontCullCasterVS` front-culls them only zoomed; fill push fades 0→10 cm in 0.35 s (0 = stock).
+- Receiver-bias cap: 0.5 cm (`8.5e-6`) with front-cull, #7 grows to 4 texels ≤8 cm (stripes on coarse maps); 2 cm (`3.5e-5`) <2500 atlas texels (avoids 1× bands; never apply 0.5 cm to 1×).
 - Offsets: preset table `0x3B99310` (RVA `0x3B9A910`), split focus `0x2AC5B3B`, alt `0x2AC5DD2`, focus data `0x4639F30`, caster hook/cave `0x2AC8678`/`0x38389D0`. Validate manifest per patch; keep split weights aligned.
 - Cinema hooks `wg_color_grading.10` PS #10–#24 on 8/10-bit targets while `cinema_filter.bin` exists; UI draws after.
 - D3D11 proxy fast paths: 16-slot `ProxyContext` RS cache, 32-slot `ProxyDevice` PerView CB pointer cache, lock-free shadow DSV tag cache, 32 KB `StagingUpload` partial-write redirect.
@@ -21,9 +21,9 @@
 | Scenery filtering | Blocker-distance widening; coarse mips avoid extra reads. | Dotted grid, motion/tile edges. |
 | Tank casters | Back-face draw lowers bias; 2 rigid VS hashes only. | Skinned/track/destructible casters. |
 | Cost (SHD-007) | `shadow_resolve.hlsl`: #7 -18%, #18/vol #1 ~-33%. Tank probe -68%. All: -22% zoomed, -6% not. Keep #7 strict. | Live. |
-| Cascades | Cupola target query collapses near split. Patch: `max(calc, target+3 m)` before cascade 2; `0x2AC5DD2` skips query. | Wide FOV near-split; 22 B left in cave. |
-| Cascades (stable fit) | Preset +0x1D stable mask: proxy `0xFF` (stock `0xFE` crawled). Fit `0x2af7100` depth = radius + arg7 (500 m) + 15 m; `sniper_focus.cpp` hooks corner calls (`(arg9-arg6+0xA38)/36`), extends arg7 to camera, GPU 160×90 tank band (G-buf0 α 5/255) when zoomed. | Untested in game. |
-| Own-tank SSS | `OwnTankSSS` (default 0): `own_tank_sss.cpp` MAX-blends R of #2512 once per dynamic-shadow run (flushed before RT change/ClearState/non-atlas draw). OBBs from `Local\WotGimOwnTank_<pid>`; stale/absent = 18 m fallback, fresh+inactive = skip. Seqlock copy must memcpy (aliasing read 0 timestamps). WARP tested. | In-game look, cost, OBB fit. |
+| Cascades | Cupola target query collapses near split. Patch: `max(calc, target+3 m)` before cascade 2; `0x2AC5DD2` skips query. | 22 B left in cave. |
+| Cascades (stable fit) | Preset +0x1D stable mask: proxy `0xFF` (stock `0xFE` crawled). Fit `0x2af7100` depth = radius + arg7 (500 m) + 15 m; `sniper_focus.cpp` hooks corner calls, extends arg7 to camera, GPU 160×90 tank band (G-buf0 α 5/255, depth × per-map `g_farPlane`, 25/40 km). `SteadyRange` holds the fit: a changed range changes texel size, so all edges move. `WideEnd` ends the near tile past a close tank. | Untested in game. |
+| Own-tank SSS | `OwnTankSSS`: `own_tank_sss.cpp` MAX-blends R of #2512 once per dynamic-shadow run. OBBs from `Local\WotGimOwnTank_<pid>`; stale/absent = 18 m fallback, fresh+inactive = skip. Seqlock copy must memcpy (aliasing read 0 timestamps). Replay flag (bit 1): `replay_main` full screen, all live tanks, 8% of depth reach (≤0.6 m), ≤1.02 ms RX 9070 XT. | In-game look, OBB fit. |
 | Atlas / AO / SSR | 2×–4× WARP tested. Stock AO; SSR/water bind R32F; AO #9–#10 use low-prec depth (no Hi-Z). | Visuals/VRAM/perf; depth halos. |
 | Terrain | Displacement fades 120 m, tess ≤17 by 70 m, track-gated. | Ground relief unshipped. |
 | CPU / Frame-Time | Redshire V13 FS (165 Hz): 164.71 avg, 128.08 1% / 92.10 0.1% Flip (296/30), p99 6.56 ms, max 17.05 ms (V8: 121.62/82.58, max 30.51 ms). | Re-verify `fn_2372cd0`, `0x17e9d70`, `0x19deaf0`, `0x25e03a0`, `0x3b45d90`, `tbb.dll!0x18e3a` per patch. |

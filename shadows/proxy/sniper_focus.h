@@ -24,7 +24,8 @@
 //
 // 3. Wide views of a very close vehicle (free camera on a hull or cupola). The stock near tile
 //    runs to 20-30 m, 10-20 screen pixels per texel on a vehicle 0.5-5 m away. It ends just past
-//    that vehicle instead. Views at ordinary arcade distances keep the stock splits.
+//    that vehicle instead, and also when the vehicle stands across or just past the stock end,
+//    where backing the camera up would otherwise drop it onto the middle tile.
 //
 // Culling, matrices and selection boxes stay the engine's: only the slice corners change.
 namespace sniper_focus {

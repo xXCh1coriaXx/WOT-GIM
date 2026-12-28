@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.1.0 (in development)
+
+**Tank shadows** (needs **High-resolution shadows** and **Adaptive sniper shadows**; not tried in the game yet)
+
+- **Zoomed and moving:** the sharp shadow area now stays still while a tank moves inside it, so shadow edges flicker much less.
+- **Large maps:** the sharp area was aimed at the wrong distance on maps with a longer view range. It now lands on the tank at every zoom level.
+- **Wide camera close to a tank:** the sharp area ends just behind that tank, for up to 3.6 times finer shadows with the same video memory.
+- **Backing the camera up:** a tank 20 to 40 m away no longer drops to the coarser shadow area as soon as it passes 20 m.
+- **Lit armour** no longer shows fine stripes where the shadow map is coarse.
+- **Crisp own-tank shadows** in replays now cover every tank near the camera, with longer and finer shadows. This adds up to about 1 ms on an RX 9070 XT, in replays only.
+
 ## 2.0.0-beta.3
 
 ### Release note
