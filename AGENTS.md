@@ -9,7 +9,7 @@ Follow workspace `AGENTS.md`. Ship existing features in `2.0 Release`. Keep othe
 - Commit before handoff.
 - Merge to `dev/2.0` if asked and checks pass.
 - Install only from `dev/2.0` through Apply.
-- Update the user's Development app first, before any installer or request to test: `dev_build(target="private_host")` after app changes (it copies the Product build). Its exe is locked while running; ask the user to close it.
+- Update the user's Development app first, before any installer or request to test: `dev_build(target="private_host")` after app changes (it copies the Product build). It may stay open: the build swaps its exe aside; ask the user to restart it.
 
 Use `wot_gim` MCP and Development; check checkout and `dev_instance` first (preview shares assets). See `gim_edit(op="help")` for guarded edits.
 1. `board_read(op="list"|"roadmap"|"get"|"handoff")`; reuse IDs or `create(criteria=[...])` once (`replace_criteria=true` to drop checks). `claim(lane="primary"|"parallel")`: max 1 active `primary`.
