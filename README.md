@@ -41,14 +41,6 @@ Everything is built on your PC from your own game files, and one button removes 
 <img src="docs/images/compare-ssr-v35.jpg" alt="Water on Cliff: stock beside WOT G.I.M reflections with finer waves and sharper foam" width="100%" />
 <sub>Water on Cliff: rendered offline from a captured frame. The new water surface is off by default.</sub>
 
-<img src="docs/images/ingame-lineup.jpg" alt="Tanks lined up on a snow map at the start of a battle, in game with WoT G.I.M" width="100%" />
-<img src="docs/images/ingame-ice.jpg" alt="A tank crossing ice that reflects the low sun and the wrecked ships, in game with WoT G.I.M" width="100%" />
-
-<sub>Replay frames with the mod on, HUD hidden. These are not stock comparisons.</sub>
-
-<img src="docs/images/ice-stock-vs-gim.jpg" alt="A frozen river and an ice mound, the stock game beside WoT G.I.M" width="100%" />
-<sub>One moment of one replay, cropped: stock game on the left, mod on the right. With the mod the ice on the river reflects the rocks, and the pale patch at the foot of the mound is gone.</sub>
-
 ## Frame rate
 
 Replays on two PCs, game 2.4.2.2, average, 1% low and 0.1% low FPS. Your numbers will differ. More runs: [performance results](docs/PERFORMANCE.md).
