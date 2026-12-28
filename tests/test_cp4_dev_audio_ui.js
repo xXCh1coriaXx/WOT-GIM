@@ -8,8 +8,8 @@ import {
   classifyEvidenceKind, parseTaskTitle, summarizeBoardSnapshot, taskArea, taskBucket,
 } from "../unified/gui_static/js/developer.js";
 
-test("audio defaults: mute off, Garage ambience OFF, volume clamped", () => {
-  assert.equal(DEFAULT_AUDIO_PREFS.muted, false);
+test("audio defaults: Garage ambience OFF, volume clamped", () => {
+  assert.equal(DEFAULT_AUDIO_PREFS.muted, undefined);
   assert.equal(DEFAULT_AUDIO_PREFS.ambience, false);
   assert.equal(DEFAULT_AUDIO_PREFS.ambience_volume, 0.2);
   assert.deepEqual(normalizeAudioPrefs(null), DEFAULT_AUDIO_PREFS);
@@ -17,11 +17,11 @@ test("audio defaults: mute off, Garage ambience OFF, volume clamped", () => {
   assert.equal(normalizeAudioPrefs({ ambience_volume: -1 }).ambience_volume, 0);
 });
 
-test("background music plays on every page and stops only when off, muted or hidden", () => {
-  const on = { muted: false, ambience: true, ambience_volume: 0.2 };
+test("background music plays on every page and stops only when off or hidden", () => {
+  const on = { ambience: true, ambience_volume: 0.2 };
   assert.equal(shouldPlayAmbience(on, false), true);
   assert.equal(shouldPlayAmbience(on, true), false);
-  for (const off of [{ muted: true }, { ambience: false }, { ambience_volume: 0 }]) {
+  for (const off of [{ ambience: false }, { ambience_volume: 0 }]) {
     assert.equal(shouldPlayAmbience({ ...on, ...off }, false), false);
   }
   const src = fs.readFileSync(path.join(import.meta.dirname, "..", "unified", "gui_static", "js", "audio.js"), "utf8");
@@ -142,4 +142,8 @@ test("the task list keeps its scroll position across a refresh", () => {
   list.scrollTop = 120;
   context.render();
   assert.equal(list.scrollTop, 120);
+});
+
+test("a saved mute still means no music", () => {
+  assert.equal(normalizeAudioPrefs({ muted: true, ambience: true }).ambience, false);
 });

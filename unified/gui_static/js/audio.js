@@ -6,7 +6,6 @@ import { apiFetch } from "./api.js";
 // - Volume & master mute persisted in gui_state.json (never touches config.json)
 
 export const DEFAULT_AUDIO_PREFS = Object.freeze({
-  muted: false,
   ambience: false,
   ambience_volume: 0.2,
 });
@@ -35,8 +34,8 @@ function clamp01(v, fallback) {
 export function normalizeAudioPrefs(raw) {
   const r = raw && typeof raw === "object" ? raw : {};
   return {
-    muted: Boolean(r.muted ?? DEFAULT_AUDIO_PREFS.muted),
-    ambience: Boolean(r.ambience ?? DEFAULT_AUDIO_PREFS.ambience),
+    // "muted" was a second off switch; whoever had it on stays silent.
+    ambience: Boolean(r.ambience ?? DEFAULT_AUDIO_PREFS.ambience) && !r.muted,
     ambience_volume: clamp01(r.ambience_volume, DEFAULT_AUDIO_PREFS.ambience_volume),
   };
 }
@@ -85,7 +84,7 @@ async function loadGameBuffer(kind) {
 }
 
 function saveAmbienceResume() {
-  if (typeof sessionStorage === "undefined" || !audioPrefs.ambience || audioPrefs.muted) return;
+  if (typeof sessionStorage === "undefined" || !audioPrefs.ambience) return;
   let offset = ambienceOffset;
   if (ambienceSource && ctx && ambienceSource.buffer && ambienceSource.buffer.duration > 0) {
     offset = (ctx.currentTime - ambienceStartedAt) % ambienceSource.buffer.duration;
@@ -124,7 +123,7 @@ function ambienceSilenced() {
 
 // Plays on every page; the settings and ambienceSilenced() stop it.
 export function shouldPlayAmbience(prefs, silenced) {
-  return Boolean(prefs && !prefs.muted && prefs.ambience && prefs.ambience_volume > 0 && !silenced);
+  return Boolean(prefs && prefs.ambience && prefs.ambience_volume > 0 && !silenced);
 }
 
 function teardownAmbience() {
@@ -223,14 +222,8 @@ export function renderAudioControls() {
     const out = $(outId);
     if (out) out.textContent = `${Math.round(val * 100)}%`;
   };
-  setChecked("cfgAudioMuted", audioPrefs.muted);
   setChecked("cfgAudioAmbience", audioPrefs.ambience);
   setRange("cfgAudioAmbienceVol", "cfgAudioAmbienceVolVal", audioPrefs.ambience_volume);
-  const disabled = audioPrefs.muted;
-  for (const id of ["cfgAudioAmbience", "cfgAudioAmbienceVol"]) {
-    const el = $(id);
-    if (el) el.disabled = disabled;
-  }
 }
 
 export function bindAudio(initialRaw) {
@@ -245,7 +238,6 @@ export function bindAudio(initialRaw) {
     scheduleSave();
   };
 
-  $("cfgAudioMuted")?.addEventListener("change", (e) => update({ muted: e.target.checked }));
   $("cfgAudioAmbience")?.addEventListener("change", (e) => update({ ambience: e.target.checked }));
   $("cfgAudioAmbienceVol")?.addEventListener("input", (e) => update({ ambience_volume: Number(e.target.value) / 100 }));
 
