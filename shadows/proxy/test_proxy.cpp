@@ -451,7 +451,7 @@ int CheckCinema(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile,
 struct SssShm {  // own_tank_sss.h OwnTankShm, as mod_wotgim_own_tank.py writes it
     uint32_t magic, version, pid, seq;
     uint64_t timestampMs;
-    uint32_t active, obbCount;
+    uint32_t flags, obbCount;  // flags: 1 = own-tank boxes valid, 2 = a replay is playing
     float obbs[3][16];
 };
 static_assert(sizeof(SssShm) == 224, "SssShm must match the 224-byte tracker layout");
@@ -3867,7 +3867,7 @@ int CheckOwnTankSss(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DComp
     CHECK(map != nullptr, "CreateFileMappingW failed");
     SssShm* shm = static_cast<SssShm*>(MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, 256));
     CHECK(shm != nullptr, "MapViewOfFile failed");
-    auto publish = [&](uint32_t active, uint64_t ageMs) {
+    auto publish = [&](uint32_t flags, uint64_t ageMs) {
         shm->seq += 1;  // odd: writing
         MemoryBarrier();
         shm->magic = 0x544F4757u;
@@ -3876,8 +3876,8 @@ int CheckOwnTankSss(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DComp
         FILETIME ft;
         GetSystemTimeAsFileTime(&ft);
         shm->timestampMs = ((static_cast<uint64_t>(ft.dwHighDateTime) << 32 | ft.dwLowDateTime) - 116444736000000000ull) / 10000ull - ageMs;
-        shm->active = active;
-        shm->obbCount = active ? 1u : 0u;
+        shm->flags = flags;
+        shm->obbCount = (flags & 1u) ? 1u : 0u;
         const float obb[16] = {-1.5f, 1.0f, 5.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f / 1.5f,
                                0.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f};
         std::memcpy(shm->obbs[0], obb, sizeof(obb));
@@ -3909,9 +3909,22 @@ int CheckOwnTankSss(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DComp
     CHECK(RunSssFrame(rig, SssEnd::TargetChange, probes, 5, px), "Read failed");
     CHECK(shadowed(px[0]) && shadowed(px[1]), "Stale shared memory did not fall back to close range");
 
+    // A replay: every tank and the ground beside it, with or without own-tank boxes; back faces stay to the map.
+    for (const uint32_t flags : {2u, 3u}) {
+        publish(flags, 0);
+        CHECK(RunSssFrame(rig, SssEnd::TargetChange, probes, 5, px), "Read failed");
+        CHECK(shadowed(px[0]) && shadowed(px[1]), "Replay: occluded tank pixel not darkened");
+        CHECK(shadowed(px[2]), "Replay: ground beside a tank not darkened");
+        CHECK(lit(px[3]) && lit(px[4]), "Replay: back-facing or unoccluded pixel darkened");
+        CHECK(keptGb(px[0]) && keptGb(px[2]), "Replay pass changed G, B or A of the shadow mask");
+    }
+    publish(1, 0);  // back to normal play: the ground is left alone again
+    CHECK(RunSssFrame(rig, SssEnd::TargetChange, probes, 5, px), "Read failed");
+    CHECK(shadowed(px[0]) && lit(px[1]) && lit(px[2]), "The replay pass kept running after the replay");
+
     UnmapViewOfFile(shm);
     CloseHandle(map);
-    std::printf("[PASS] own-tank SSS: OBB, fallback, skip, non-tank, back-face and state restore\n");
+    std::printf("[PASS] own-tank SSS: OBB, fallback, skip, replay, non-tank, back-face and state restore\n");
     return 0;
 }
 

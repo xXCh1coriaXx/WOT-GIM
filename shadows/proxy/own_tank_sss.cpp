@@ -185,7 +185,10 @@ Pass::ShmState Pass::ReadShm(ULONGLONG nowMs, uint32_t* outObbCount, OwnTankObb 
         return ShmState::Fallback;
     }
 
-    if (snap.active == 0u || snap.obbCount == 0u) {
+    if (snap.flags & kFlagReplay) {
+        return ShmState::Replay;
+    }
+    if (!(snap.flags & kFlagActive) || snap.obbCount == 0u) {
         return ShmState::Skip;
     }
     const uint32_t count = snap.obbCount > kMaxObbs ? kMaxObbs : snap.obbCount;
@@ -228,6 +231,7 @@ bool Pass::EnsurePipeline(ID3D11Device* device) {
 
     if (FAILED(CREATE_PROXY_SHADER(device, CreateVertexShader, kOwnTankSssVs, &m_vs)) ||
         FAILED(CREATE_PROXY_SHADER(device, CreatePixelShader, kOwnTankSssPs, &m_ps)) ||
+        FAILED(CREATE_PROXY_SHADER(device, CreatePixelShader, kOwnTankSssReplayPs, &m_replayPs)) ||
         FAILED(device->CreateBuffer(&cb, nullptr, &m_cb)) ||
         FAILED(device->CreateBlendState(&blend, &m_blendMaxR)) ||
         FAILED(device->CreateDepthStencilState(&depth, &m_noDepth))) {
@@ -354,7 +358,7 @@ bool Pass::NoteDynamicShadowsDraw(ID3D11Device* device, ID3D11DeviceContext* ctx
     const ShmState state = ReadShm(UnixNowMs(), &obbCount, obbs);
     if (static_cast<int>(state) != m_loggedState) {
         m_loggedState = static_cast<int>(state);
-        static const char* const kNames[] = {"fallback", "skip (no own tank)", "OBB"};
+        static const char* const kNames[] = {"fallback", "skip (no own tank)", "OBB", "replay"};
         ProxyLog(1, "Own-Tank SSS mode=%s (%ux%u)", kNames[m_loggedState], targetW, targetH);
     }
     if (state == ShmState::Skip || !EnsurePipeline(device) || !EnsureGBufferSrvs(device)) {
@@ -371,8 +375,8 @@ bool Pass::NoteDynamicShadowsDraw(ID3D11Device* device, ID3D11DeviceContext* ctx
     m_snapCbs[1] = cbs[1];
     m_snapWidth = targetW;
     m_snapHeight = targetH;
-    m_snapUseObb = (state == ShmState::UseObb);
-    m_snapObbCount = m_snapUseObb ? obbCount : 0u;
+    m_snapState = state;
+    m_snapObbCount = obbCount;  // 0 unless UseObb
     memcpy(m_snapObbs, obbs, sizeof(m_snapObbs));
     return true;
 }
@@ -400,7 +404,7 @@ void Pass::Flush(ID3D11DeviceContext* ctx) {
     cbData.screen[1] = static_cast<float>(m_snapHeight);
     cbData.screen[2] = 1.0f / static_cast<float>(m_snapWidth);
     cbData.screen[3] = 1.0f / static_cast<float>(m_snapHeight);
-    cbData.cfg[0] = m_snapUseObb ? 1u : 0u;
+    cbData.cfg[0] = m_snapState == ShmState::UseObb ? 1u : 0u;
     cbData.cfg[1] = m_snapObbCount;
     memcpy(cbData.obbs, m_snapObbs, sizeof(cbData.obbs));
 
@@ -460,7 +464,7 @@ void Pass::Flush(ID3D11DeviceContext* ctx) {
     ctx->HSSetShader(nullptr, nullptr, 0);
     ctx->DSSetShader(nullptr, nullptr, 0);
     ctx->GSSetShader(nullptr, nullptr, 0);
-    ctx->PSSetShader(m_ps, nullptr, 0);
+    ctx->PSSetShader(m_snapState == ShmState::Replay ? m_replayPs : m_ps, nullptr, 0);
     ctx->PSSetShaderResources(0, 3, srvs);
     ctx->PSSetConstantBuffers(0, 3, cbs);
     ctx->OMSetBlendState(m_blendMaxR, nullptr, 0xffffffffu);
@@ -531,6 +535,7 @@ void Pass::Release() {
     }
     SafeRelease(m_vs);
     SafeRelease(m_ps);
+    SafeRelease(m_replayPs);
     SafeRelease(m_cb);
     SafeRelease(m_blendMaxR);
     SafeRelease(m_noDepth);

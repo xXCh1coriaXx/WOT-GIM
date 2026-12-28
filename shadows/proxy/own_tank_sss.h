@@ -14,12 +14,15 @@
 // right after shadow/dynamic_shadows draws, using D3D11_BLEND_OP_MAX (shader writes 0 to G/B/A, so only R can change).
 // Reads own-tank world OBBs from the Python 2.7 tracker's shared memory mapping
 // (`Local\WotGimOwnTank_<pid>`, or env `WOTGIM_OWN_TANK_SHM` in tests), falling back to a
-// close-range arcade filter only when the mapping is absent or stale.
+// close-range arcade filter only when the mapping is absent or stale. While a replay plays, the tracker says so
+// and a costlier full-screen shader draws contact shadows for every tank instead.
 namespace own_tank_sss {
 
 constexpr uint32_t kShmMagic = 0x544F4757u;  // "WGOT" little-endian
 constexpr uint32_t kShmVersion = 1u;
 constexpr uint32_t kMaxObbs = 3u;
+constexpr uint32_t kFlagActive = 1u;  // the own-tank OBBs are valid
+constexpr uint32_t kFlagReplay = 2u;  // a battle replay is playing
 
 struct OwnTankObb {
     float center[4];  // xyz = world center, w = 0
@@ -35,7 +38,7 @@ struct OwnTankShm {
     uint32_t pid;          // GetCurrentProcessId()
     uint32_t seq;          // seqlock: odd while writing, even when stable
     uint64_t timestampMs;  // Unix epoch ms (Python time.time() * 1000)
-    uint32_t active;       // 1 = valid own-tank OBBs, 0 = no own tank (skip SSS)
+    uint32_t flags;        // kFlagActive | kFlagReplay; no kFlagActive = no own tank (skip SSS unless a replay plays)
     uint32_t obbCount;     // 0..3 (Hull, Turret, Gun)
     OwnTankObb obbs[3];    // 192 bytes -> total 224 bytes (in 256-byte mapping)
 };
@@ -66,8 +69,9 @@ public:
 private:
     enum class ShmState {
         Fallback,  // shm absent or stale -> close-range arcade fallback (mode = 0)
-        Skip,      // shm fresh and active == 0 (or obbCount == 0) -> skip SSS completely
-        UseObb,    // shm fresh and active == 1 -> use OBBs (mode = 1)
+        Skip,      // shm fresh, no active OBB -> skip SSS completely
+        UseObb,    // shm fresh and active -> use OBBs (mode = 1)
+        Replay,    // shm fresh and a replay is playing -> every tank, whole screen
     };
 
     void EnsureShmOpen(ULONGLONG nowMs);
@@ -88,6 +92,7 @@ private:
     int m_loggedState = -1;  // last ShmState logged
     ID3D11VertexShader* m_vs = nullptr;
     ID3D11PixelShader* m_ps = nullptr;
+    ID3D11PixelShader* m_replayPs = nullptr;
     ID3D11Buffer* m_cb = nullptr;
     ID3D11BlendState* m_blendMaxR = nullptr;
     ID3D11DepthStencilState* m_noDepth = nullptr;
@@ -108,7 +113,7 @@ private:
     ID3D11Buffer* m_snapCbs[2] = {};  // PerFrame (b1), PerView (b2)
     UINT m_snapWidth = 0;
     UINT m_snapHeight = 0;
-    bool m_snapUseObb = false;
+    ShmState m_snapState = ShmState::Fallback;
     uint32_t m_snapObbCount = 0;
     OwnTankObb m_snapObbs[3] = {};
 };

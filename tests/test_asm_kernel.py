@@ -89,6 +89,19 @@ class BuildTests(unittest.TestCase):
                     # The vehicle filter must stay strict (instructions marked precise), or its edges change.
                     self.assertEqual(_precise_adds(new[b"SHEX"]) > 0, index == 7)
 
+    def test_the_vehicle_bias_cap_scales_with_the_cascade_texel(self):
+        with ZipFile(PACKAGE) as package:
+            stock = _stages(package.read(build.EFFECT_SPECS[0].path))[7]
+        sk = asm_kernel.shadow_kernel
+        built = asm_kernel.patch_dynamic_dxbc(stock, 7)
+        for name, value in (("RECEIVER_BIAS_TEXELS", 6.0), ("RECEIVER_BIAS_MAX_METRES", 0.2),
+                            ("RECEIVER_BIAS_LIMIT", 1e-5), ("STOCK_ATLAS_BIAS_LIMIT", 5e-5)):
+            with self.subTest(name), mock.patch.object(sk, name, value):
+                self.assertNotEqual(built, asm_kernel.patch_dynamic_dxbc(stock, 7))
+        # Contacts: a near tile's cap stays within centimetres, a coarse one below a road wheel's depth.
+        self.assertLessEqual(sk.RECEIVER_BIAS_TEXELS * 0.003, 0.02)
+        self.assertLessEqual(sk.RECEIVER_BIAS_MAX_METRES, 0.10)
+
     def test_a_changed_vehicle_shadow_program_is_refused(self):
         with ZipFile(PACKAGE) as package:
             stock = _stages(package.read(build.EFFECT_SPECS[0].path))

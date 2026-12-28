@@ -254,6 +254,7 @@ SHADERS = {
     "own_tank_sss": (
         ("kOwnTankSssVs", "own_tank_sss.hlsl", "vs_main", "vs_5_0", ()),
         ("kOwnTankSssPs", "own_tank_sss.hlsl", "main", "ps_5_0", ()),
+        ("kOwnTankSssReplayPs", "own_tank_sss.hlsl", "replay_main", "ps_5_0", ()),
     ),
     "fast_taa": (
         ("kFastTaaResolve", "fast_taa.hlsl", "ps_resolve", "ps_5_0", ()),
@@ -1402,8 +1403,8 @@ def run_own_tank_sss_test(out_dll: Path, out_test: Path) -> None:
                 raise RuntimeError("Proxy did not read the sniper focus setting")
             if f"OwnTankSSS={own_tank_sss}" not in log:
                 raise RuntimeError("Proxy did not log the OwnTankSSS setting")
-            if own_tank_sss and ("mode=fallback" not in log or "mode=OBB" not in log):
-                raise RuntimeError("Proxy did not log both own-tank SSS modes")
+            if own_tank_sss and any(f"mode={mode}" not in log for mode in ("fallback", "OBB", "replay")):
+                raise RuntimeError("Proxy did not log every own-tank SSS mode")
 
 
 def run_query_poll_test(out_dll: Path, out_test: Path) -> None:

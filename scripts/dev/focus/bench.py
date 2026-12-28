@@ -41,7 +41,8 @@ def build(name, frozen, variant="combined"):
             cpp, h = old, source("h", True)
         elif variant == "motion":
             h = source("h", True)
-            margin = section(cpp, "float VehicleMargin(", "void VehicleBand(") if "float VehicleMargin(" in cpp else ""
+            needed = "float VehicleMargin(" in cpp and "float VehicleMargin(" not in old
+            margin = section(cpp, "float VehicleMargin(", "void VehicleBand(") if needed else ""
             cpp = old[:old.index("void FocusPull::Update")] + margin + section(
                 cpp, "void FocusPull::Update", "void Install(") + old[old.index("void Install("):]
         elif variant == "coverage":

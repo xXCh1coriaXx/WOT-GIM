@@ -162,6 +162,40 @@ extern "C" __declspec(dllexport) int validate() {
     }
 #endif
 #endif
+#ifdef STEADY_RANGE
+    // A held range covers the wanted one, does not follow a small drift, and never gets much wider than it.
+    SteadyRange held;
+    int moves = 0;
+    for (int frame = 0; frame < 600; ++frame) {
+        const float z = 30 + 4 * frame / 600.f + .3f * sinf(frame * .1f), before = held.from;
+        held.Update(z, z + 12);
+        moves += held.from != before;
+        if (held.from > z || held.to < z + 12 || held.to - held.from > 12 * kSteadyMaxGrowth) return -11;
+    }
+    if (moves > 8) return -12;
+    held.Update(0, 0);
+    if (held.to != 0) return -13;
+    // Wide views: the three slices still overlap from the camera to the shadow distance.
+    for (float end = kMinWideEnd; end < 25; end += .5f) {
+        float s0[2] = {.25f, 20}, s1[2] = {20, 90}, s2[2] = {90, 600};
+        WideSlice(0, end, 600, s0, s0 + 1);
+        WideSlice(1, end, 600, s1, s1 + 1);
+        WideSlice(2, end, 600, s2, s2 + 1);
+        if (s0[0] != .25f || s0[1] > 20 || s1[0] > s0[1] || s2[0] > s1[1] || s2[1] != 600) return -14;
+    }
+    // The near end waits before it first shortens or lets go, and grows at once.
+    WideEnd w;
+    w.Update(5, 1000);
+    if (w.end != 0) return -15;
+    w.Update(5, 1000 + kWideShrinkMs);
+    if (w.end < 5) return -16;
+    w.Update(12, 1400);
+    if (w.end < 12) return -17;
+    w.Update(0, 1500);
+    if (w.end < 12) return -18;
+    w.Update(0, 1500 + kWideShrinkMs);
+    if (w.end != 0) return -19;
+#endif
     const float start = logf(kMinFocus), scale = kBins/(logf(kMaxFocus)-start);
     uint32_t bits;
     memcpy(&bits, &kMinFocus, sizeof(bits));

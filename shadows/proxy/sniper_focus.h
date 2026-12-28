@@ -25,7 +25,8 @@
 // 3. Wide views of a very close vehicle (free camera on a hull or cupola). The stock near tile
 //    runs to 20-30 m, 10-20 screen pixels per texel on a vehicle 0.5-5 m away. It ends just past
 //    that vehicle instead. Views at ordinary arcade distances keep the stock splits.
-//    Culling, matrices and selection boxes stay the engine's: only the slice corners change.
+//
+// Culling, matrices and selection boxes stay the engine's: only the slice corners change.
 namespace sniper_focus {
 
 // FNV-1a 64 of auxiliary/hierarchical_z.10/.11 #8, which builds the linear depth pyramid's mips.

@@ -287,3 +287,102 @@ float4 main(float4 position : SV_Position) : SV_Target
     }
     return float4(shadow, 0.0, 0.0, 0.0);
 }
+
+// Replays only (own_tank_sss.cpp picks this shader): contact shadows cast by every live tank, on armour and on
+// the ground beside it. A free camera next to the hull with a wide view gets few shadow-map texels per
+// centimetre, and a replay can afford a ray that visits nearly every pixel. Drawn over the whole screen.
+static const float kReplayMaxDist   = 40.0;
+static const float kReplayFadeStart = 25.0;
+static const float kReplaySteps     = 128.0;
+
+float4 replay_main(float4 position : SV_Position) : SV_Target
+{
+    const int2 pix = int2(position.xy);
+    const float2 drr = (g_drrParams.x > 0.01 && g_drrParams.y > 0.01) ? saturate(g_drrParams.xy) : float2(1.0, 1.0);
+    const float2 usedSize = g_screen.xy * drr;
+    const float2 proj = float2(g_jitteredProjMat[0].x, g_jitteredProjMat[1].y);
+    const float farPlane = g_farPlane.x;
+    const float depth = abs(t_hiz.Load(int3(pix, 0))) * farPlane;
+    const float sunLen2 = dot(g_sunDir.xyz, g_sunDir.xyz);
+    const float3 encN = t_gb1.Load(int3(pix, 0)).xyz * 2.0 - 1.0;
+    if (any(float2(pix) >= usedSize) || any(abs(proj) < 1e-5) || farPlane <= 1.0 ||
+        depth <= 0.1 || depth >= kReplayMaxDist || sunLen2 < 1e-8 || dot(encN, encN) < 1e-6)
+    {
+        discard;
+    }
+    const float3 L_ws = -g_sunDir.xyz * rsqrt(sunLen2);
+    const float3 N_ws = normalize(encN);
+    const float NoL = dot(N_ws, L_ws);
+    if (NoL <= 0.0)  // no fade towards the terminator: on bumpy armour it leaves lit specks inside the shadow
+    {
+        discard;
+    }
+
+    const float2 projHalf = proj * float2(0.5, -0.5);
+    const float2 uvOffset = 0.5 + float2(0.5, -0.5) * g_jitteredProjMat[2].xy;
+    const float2 uv = (float2(pix) + 0.5) / usedSize;
+    const float3 L_vs = mul(L_ws, (float3x3)g_viewMat);
+    const float3 N_vs = mul(N_ws, (float3x3)g_viewMat);
+    const float pixelSize = depth * 2.0 / (abs(proj.x) * usedSize.x);
+    const float grazing = 1.0 - NoL;
+    const float bias = pixelSize * (0.8 + 1.5 * grazing) + 0.001;
+    const float3 start = float3((uv - uvOffset) * (depth / projHalf), depth) +
+                         N_vs * (pixelSize * (1.2 + 2.0 * grazing) + 0.001) + L_vs * pixelSize;
+
+    // Depth only shows the front of a caster: assume it is this thick (metres). Thicker shades lit armour behind it.
+    const float thickness = clamp(depth * 0.012, 0.03, 0.10);
+    // Contacts only: past this the shadow map has the detail, and a longer ray shades lit strips by mistake.
+    float reach = clamp(depth * 0.08, 0.30, 0.60);
+    if (L_vs.z < 0.0)
+    {
+        reach = min(reach, (0.05 - start.z) / L_vs.z);
+    }
+    if (reach <= 0.0)
+    {
+        discard;
+    }
+    const float3 end = start + L_vs * reach;
+    const float startInvZ = rcp(start.z);
+    const float deltaInvZ = rcp(end.z) - startInvZ;
+    const float2 startPix = (start.xy * projHalf * startInvZ + uvOffset) * usedSize;
+    const float2 deltaPix = (end.xy * projHalf * rcp(end.z) + uvOffset) * usedSize - startPix;
+
+    // One sample per pixel for short rays; long ones start at a pixel per sample and widen.
+    const float pixels = max(max(abs(deltaPix.x), abs(deltaPix.y)), 2.0);
+    const float steps = min(ceil(pixels), kReplaySteps);
+    const float spread = max(log(pixels) / log(steps), 1.0);
+
+    float occ = 0.0;
+    float lastZ = start.z;
+    [loop] for (float i = 0.5; i < steps && occ < 0.99; i += 1.0)
+    {
+        const float s = pow(i / steps, spread);
+        const float2 at = startPix + deltaPix * s;
+        if (any(at < 0.0) || any(at >= usedSize))
+        {
+            break;
+        }
+        const float rayZ = rcp(startInvZ + deltaInvZ * s);
+        const float nearZ = min(rayZ, lastZ);  // the stretch of ray since the previous sample
+        const float farZ = max(rayZ, lastZ);
+        lastZ = rayZ;
+        const int3 ip = int3(at, 0);
+        const float sceneZ = abs(t_hiz.Load(ip)) * farPlane;
+        if (all(ip.xy == pix) || farZ - sceneZ <= bias || nearZ - sceneZ >= thickness ||
+            ((uint)round(t_gb0.Load(ip).a * 255.0) & 31u) != kTankMatId)
+        {
+            continue;
+        }
+        const float hit = smoothstep(bias, bias * 2.0, farZ - sceneZ) *
+                          (1.0 - smoothstep(thickness * 0.6, thickness, nearZ - sceneZ)) *
+                          (1.0 - smoothstep(0.6, 1.0, s));
+        occ = 1.0 - (1.0 - occ) * (1.0 - 0.7 * hit);
+    }
+
+    const float shadow = occ * (1.0 - smoothstep(kReplayFadeStart, kReplayMaxDist, depth));
+    if (shadow <= 0.002)
+    {
+        discard;
+    }
+    return float4(shadow, 0.0, 0.0, 0.0);
+}
