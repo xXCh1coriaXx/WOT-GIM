@@ -1825,6 +1825,38 @@ class StudioTests(unittest.TestCase):
         self.assertAlmostEqual(camera._ypr.z, 0.0, places=5)
         self.assertEqual(self.problems(), "")
 
+    def test_oscillating_turret_carries_the_cupola_and_attach_with_the_gun(self):
+        tank_mod = sys.modules["gui.mods.wotgim_studio.tank"]
+        tank_mod.clear_cache()
+        found = self.tanks[7]
+        found.typeDescriptor = SimpleNamespace(
+            turret=SimpleNamespace(name="FL", tags=frozenset(["oscillating"]), materials={}, gunPosition=(0.0, 0.5, 0.2)),
+            gun=SimpleNamespace(materials={}))
+        boxes = {2: ((-1.0, 0.0, -1.5), (1.0, 0.6, 1.2)), 3: ((-1.0, -0.3, -1.6), (1.0, 0.8, 5.0))}
+        seen = []
+        found.appearance.collisions = SimpleNamespace(
+            getBoundingBox=boxes.get, collideLocal=lambda idx, start, _end: seen.append((idx, start.z)))
+        self.assertEqual(tank_mod.detect_cupola(found)[0], "Gun")
+        self.assertEqual({idx for idx, _ in seen}, {3})
+        self.assertLess(max(z for _, z in seen), 1.0)  # the barrel is left out
+
+        lift = [0.0]
+        aiming = sys.modules["AvatarInputHandler"].AimingSystems
+        aiming.getGunMatrixProvider = lambda _kind, turret, _gun: self.Matrix(
+            None, (turret.place[0], turret.place[1] + lift[0], turret.place[2]))
+        self.open("Tank")
+        camera = self.camera_at(0.0, 2.0, 50.0)
+        for mode in ("Cupola", "Attach"):
+            self.click(mode)
+            if mode == "Attach":
+                self.studio._studio.tank.part = "Turret"
+            self.frames(0.1)
+            before = float(camera._position.y)
+            lift[0] += 0.4
+            self.frames(0.1)
+            self.assertAlmostEqual(camera._position.y, before + 0.4, places=4)
+        self.assertEqual(self.problems(), "")
+
     def test_cupola_ignores_rendered_node_jitter(self):
         found = self.tanks[7]
         rendered = self.Matrix(None, (0.0, 0.0, 50.0))
