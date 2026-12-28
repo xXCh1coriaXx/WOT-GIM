@@ -49,7 +49,6 @@ Replays on two PCs, game 2.4.2.2, average, 1% low and 0.1% low FPS. Your numbers
 
 <img src="docs/images/fps-vanilla-vs-full.png" alt="Desktop, vanilla against the full mod: average 246 and 249 FPS, 1% low 132 and 150, 0.1% low 76 and 107" width="100%" />
 <img src="docs/images/fps-vanilla-vs-cpu.png" alt="Desktop, vanilla against the CPU optimizer only: average 246 and 257 FPS, 1% low 132 and 157, 0.1% low 76 and 102" width="100%" />
-<img src="docs/images/fps-cpu-optimizer.png" alt="Desktop, CPU optimizer off and on with the graphics mod in both: average 212 and 250 FPS, 1% low 116 and 150, 0.1% low 73 and 107" width="100%" />
 
 ### Laptop: RTX 2070, Core i7-10750H, 1080p
 
