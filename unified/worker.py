@@ -107,6 +107,8 @@ def _make_progress_cb(
         cur = int(ev.get("current", 0))
         tot = int(ev.get("total", 0))
         pct = int(round((cur / tot) * 100)) if tot > 0 else 0
+        if "fraction" in ev:
+            pct = int(round(min(1.0, max(0.0, float(ev["fraction"]))) * 100))
         msg = str(ev.get("message", default_stage))
         tank = ev.get("tank")
         tank_val = str(tank) if tank else None

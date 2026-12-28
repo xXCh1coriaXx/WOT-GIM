@@ -56,6 +56,8 @@
       "unified/gui_static/styles.css",
       "unified/gui_static/app.js",
       "unified/gui_static/comparison.js",
+      "unified/gui_static/cpu-optimizer-fps.webp",
+      "unified/gui_static/stock-vs-gim-fps.webp",
       "unified/gui_static/css/*.css",
       "unified/gui_static/js/*.js",
       "unified/gui_static/shadows/*.webp",

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import shutil
 import io
+import re
 from unittest import mock
 import sys
 import tempfile
@@ -138,6 +139,12 @@ class PackagingManifestTests(unittest.TestCase):
         }
         missing = sorted(required - files)
         self.assertEqual(missing, [], f"Required distributable files omitted: {missing}")
+
+    def test_images_named_by_the_page_are_shipped(self):
+        files = set(build_installer.app_files(REPO_ROOT))
+        page = (REPO_ROOT / "unified" / "gui_static" / "index.html").read_text(encoding="utf-8")
+        named = {f"unified/gui_static/{name}" for name in re.findall(r'src="/static/([^"?]+)"', page)}
+        self.assertEqual(sorted(named - files), [], "index.html names images the installer leaves out")
 
     def test_dev_repo_agent_and_engineering_files_excluded(self):
         files = set(build_installer.app_files(REPO_ROOT))

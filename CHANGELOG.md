@@ -2,6 +2,39 @@
 
 ## 2.0.0-beta.3
 
+### Release note
+
+- **For:** World of Tanks EU **v.2.4.2.2 #1018**. Game version 2.4.3 is not supported yet.
+- **Updating from beta 2:** close the game and WOT G.I.M (including the tray icon), run the new installer, keep your data folder, then click **Apply to game**.
+- **Highlights:** faster graphics code on NVIDIA cards, a fix for Apply failing on some tanks, a restyled Camera Studio with motion presets, and a clearer first run.
+- **Unsigned:** Windows SmartScreen or an antivirus program may warn about the installer and the native DLLs.
+
+### Changes
+
+**Graphics and performance**
+
+- **NVIDIA cards:** more of the game's ground, leaf, lighting, smoke, shadow and interface passes skip work that does not change the picture, and soft scenery and vehicle shadows use faster code. Measured pass times are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md). Other cards keep their own shaders.
+- **Faster bushes** now stays off on NVIDIA cards, even when the option is on, because it costs more there than it saves.
+- **FPS charts:** **Graphics → CPU & frame-time optimizer → More** shows the measured frame rates with and without the optimizer, and the whole mod against the stock game.
+
+**Tanks and first run**
+
+- **Apply no longer fails** with "Invalid value specified with -f (DX10)" on tanks whose normal maps are BC7. They are now built as BC7.
+- **First run:** Sync Garage waits for the game's item list instead of giving up silently; Welcome, Add tank and Sync Garage say what the first Apply does; build progress follows texture size and moves tile by tile.
+
+**Camera Studio** (turn it on and **Apply to game** again to update)
+
+- The window now uses the app's colours, with reordered pages and a **Keys** tab in place of the **?** button.
+- Pausing keeps your replay speed, and the flying speed slider covers 0.2 to 120.
+- Far-off shots and blasts shake the camera much less; a bigger gun shakes longer and is felt farther.
+- The free camera shows the normal shot effects, and blasts move the grass and bushes again.
+
+**App**
+
+- An optional Ko-fi support link; web links open in your browser. Garage music resumes after a reload.
+
+**Studio tools, diagnostics and fixes**
+
 - **Camera motion** · In the Camera tab, try Cinema, Realistic, Action or Steady. Custom restores your last manual motion settings in this replay.
 - **Replay controls** · In Time, Back defaults to 5 seconds. Choose 1, 3, 5 or 10 seconds and wait 1.5 seconds between rewinds. Studio blocks timeline rewinds over 10 seconds because they can crash WoT. For longer jumps back, restart the replay and jump forward. The game's own controls are unchanged.
 - **Apply** · The app shows elapsed time from when it starts watching a job. Confirmed changes show the duration in the Garage.

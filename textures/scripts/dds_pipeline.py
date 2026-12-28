@@ -5,6 +5,7 @@ import os
 
 import io
 import re
+import struct
 import tempfile
 import threading
 from pathlib import Path
@@ -382,6 +383,15 @@ def _ai_normal(src, size, upscale):
     return Image.merge("RGBA", (red, up.getchannel("G"), Image.new("L", size), up.getchannel("R")))
 
 
+# DDS_HEADER_DXT10 as the game ships it: BC7_UNORM (98), 2D texture, one slice.
+DX10_BC7_HEADER = struct.pack("<IIIII", 98, 3, 0, 1, 0)
+
+
+def dds_payload_offset(fourcc: str) -> int:
+    """Byte offset of the first mip: DX10 files carry 20 more header bytes."""
+    return 148 if fourcc == "DX10" else 128
+
+
 def _resize_rgba_unpremultiplied(im: Image.Image, size: tuple[int, int]) -> Image.Image:
     """Resizes RGB and Alpha channels independently so Alpha=0 does not zero out RGB channels."""
     from PIL import Image
@@ -394,18 +404,23 @@ def _resize_rgba_unpremultiplied(im: Image.Image, size: tuple[int, int]) -> Imag
     return Image.merge("RGBA", (*rgb.split(), alpha))
 
 
-def _resize_dxt5nm(im: Image.Image, size: tuple[int, int]) -> Image.Image:
+def _resize_dxt5nm(im: Image.Image, size: tuple[int, int], keep_blue: bool = False) -> Image.Image:
     """Downscales a WoT DXT5nm map for one mip level: X (alpha) / Y (green) Lanczos then unit-clamped,
     red cutout mask box-filtered like texconv's own mips, blue = 0.
+    BC7 maps store data in blue, so ``keep_blue`` carries it over.
 
     On real tank maps this cut the seam against the stock SD tail by 5-7% vs texconv mips.
     """
     from PIL import Image
 
-    r, g, _b, a = im.convert("RGBA").split()
+    r, g, source_blue, a = im.convert("RGBA").split()
     lanczos = Image.Resampling.LANCZOS
     blue = Image.new("L", size, 0)
-    return _normalize_dxt5nm(Image.merge("RGBA", (r.resize(size, Image.Resampling.BOX), g.resize(size, lanczos), blue, a.resize(size, lanczos))))
+    out = _normalize_dxt5nm(Image.merge("RGBA", (r.resize(size, Image.Resampling.BOX), g.resize(size, lanczos), blue, a.resize(size, lanczos))))
+    if keep_blue:
+        red, green, _blue, alpha = out.split()
+        out = Image.merge("RGBA", (red, green, source_blue.resize(size, Image.Resampling.BOX), alpha))
+    return out
 
 
 def _extract_pkg_dds_as_rgba(
@@ -599,8 +614,11 @@ def plan_vanilla_sd_reuse(vanilla_sd: bytes, sd_w: int, sd_h: int, sd_mips: int,
         return None, f"bad vanilla SD header ({exc})"
     if info["fourcc"] != fourcc:
         return None, f"fourcc {info['fourcc']} != {fourcc}"
-    if info["expected_size"] != len(vanilla_sd):
+    offset = dds_payload_offset(fourcc)
+    if info["expected_size"] + offset - 128 != len(vanilla_sd):
         return None, "vanilla SD size does not match its header"
+    if fourcc == "DX10" and vanilla_sd[128:148] != DX10_BC7_HEADER:
+        return None, "vanilla SD is not BC7_UNORM"
     for added in range(sd_mips):
         if (max(1, sd_w >> added), max(1, sd_h >> added)) == (info["width"], info["height"]):
             if sd_mips - added == info["mips"]:

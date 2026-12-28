@@ -41,6 +41,8 @@ from textures.scripts.wot_discovery import (
 
 
 from textures.scripts.dds_pipeline import (
+    dds_payload_offset,
+    DX10_BC7_HEADER,
     _check_cancel,
     _emit_progress,
     DEFAULT_GAME_DIR,
@@ -63,6 +65,7 @@ from textures.scripts.dds_pipeline import (
 )
 from textures.scripts import dml_upscaler
 from textures.scripts.wot_lock import BUILD_WORK_DIR_PREFIX
+from textures.scripts.dml_upscaler import tile_progress
 from textures.scripts.upscale_runner import _upscale_rgb
 
 
@@ -152,6 +155,11 @@ def migrate_legacy_tank_cache(path: str) -> bool:
                     return os.path.isfile(path)
         return True
     return False
+
+
+def tank_cache_model(model: str, tex_type: str, fourcc: str) -> str:
+    """BC7 normal maps keep their blue channel, so they need their own cache entry."""
+    return f"{model}+bc7" if fourcc == "DX10" and tex_type == "ANM" else model
 
 
 def find_tank_cache_path(game_dir: str, nation: str, vehicle_dir: str, rel_base_no_ext: str,
@@ -292,7 +300,7 @@ def get_source_rgba(
 
     model_token = texture_model(tex_type, upscale_mode, am_model, anm_model)
     cached_png = tank_cache_path(game_dir, nation, vehicle_dir, rel_base_no_ext, pkg_name,
-                                 model_token, target_w, target_h, cache_dir)
+                                 tank_cache_model(model_token, tex_type, fourcc), target_w, target_h, cache_dir)
     if not rebuild_cache and migrate_legacy_tank_cache(cached_png):
         try:
             loaded = _load_cache_png(cached_png, (target_w, target_h))
@@ -343,6 +351,10 @@ def get_source_rgba(
         else:
             alpha = alpha.resize(size, Image.Resampling.LANCZOS)
         im = Image.merge("RGBA", (*rgb.split(), alpha))
+
+    if fourcc == "DX10" and tex_type == "ANM":
+        r, g, _b, a = im.split()
+        im = Image.merge("RGBA", (r, g, src_im.getchannel("B").resize(size, Image.Resampling.BILINEAR), a))
 
     _save_cache_png(im, cached_png)
     im.info["gim_cache_path"] = cached_png
@@ -400,6 +412,14 @@ def build_texture_wotmod(
     from textures.scripts.dds_pipeline import TextureProgress
     stats = TextureProgress(len(textures))
     completed_count = 0
+    # Large textures take most of the time, so the bar weighs each one by its pixels.
+    weights = {i: item[4] * item[5] for i, item in enumerate(textures, start=1)}
+    done_share: dict[int, float] = {}
+
+    def _advance(idx: int, share: float) -> float:
+        """Overall 0..1 fraction; call under progress_lock. A retried upscale never moves it back."""
+        done_share[idx] = max(share, done_share.get(idx, 0.0))
+        return sum(weights[i] * part for i, part in done_share.items()) / max(1, sum(weights.values()))
 
     def _process_one(idx: int, item: tuple[Any, ...], work_dir: str) -> tuple[int, str, bytes, str, bytes]:
         nonlocal completed_count
@@ -410,35 +430,48 @@ def build_texture_wotmod(
         work_tag = f"{idx:03d}_{base_name}"
         print(f"  [{idx:02d}/{len(textures):02d}] Processing {rel_base_no_ext} ({target_w}x{target_h}, {fourcc})...")
 
-        im = get_source_rgba(
-            rel_base_no_ext=rel_base_no_ext,
-            pkg_name=pkg_name,
-            nation=nation,
-            vehicle_dir=vehicle_dir,
-            target_w=target_w,
-            target_h=target_h,
-            tex_type=tex_type,
-            cache_dir=cache_dir,
-            game_dir=game_dir,
-            pkg_zips=pkg_zips,
-            texconv_path=texconv_path,
-            rebuild_cache=rebuild_cache,
-            work_dir=work_dir,
-            am_model=am_model,
-            anm_model=anm_model,
-            gpu_id=gpu_id,
-            src_textures_dir=src_textures_dir,
-            fourcc=fourcc,
-            e_cores_only=e_cores_only,
-            upscale_mode=upscale_mode,
-            compute_mode=compute_mode,
-            work_tag=work_tag,
-            pkg_lock=pkg_lock,
-            cancel_event=cancel_event,
-        )
+        def _report(share: float) -> None:
+            with progress_lock:
+                _emit_progress(progress_cb, {
+                    "phase": "upscale", "tank": tank_key, "current": completed_count, "total": len(textures),
+                    "fraction": _advance(idx, share), "message": f"{tank_key}: {base_name} ({target_w}x{target_h})",
+                })
+
+        _report(0.0)
+        with tile_progress(lambda part: _report(0.7 * part)):
+            im = get_source_rgba(
+                rel_base_no_ext=rel_base_no_ext,
+                pkg_name=pkg_name,
+                nation=nation,
+                vehicle_dir=vehicle_dir,
+                target_w=target_w,
+                target_h=target_h,
+                tex_type=tex_type,
+                cache_dir=cache_dir,
+                game_dir=game_dir,
+                pkg_zips=pkg_zips,
+                texconv_path=texconv_path,
+                rebuild_cache=rebuild_cache,
+                work_dir=work_dir,
+                am_model=am_model,
+                anm_model=anm_model,
+                gpu_id=gpu_id,
+                src_textures_dir=src_textures_dir,
+                fourcc=fourcc,
+                e_cores_only=e_cores_only,
+                upscale_mode=upscale_mode,
+                compute_mode=compute_mode,
+                work_tag=work_tag,
+                pkg_lock=pkg_lock,
+                cancel_event=cancel_event,
+            )
 
         _check_cancel(cancel_event)
+        _report(0.7)
         total_mips = int(math.log2(max(target_w, target_h))) + 1
+        bc7 = fourcc == "DX10"
+        offset = dds_payload_offset(fourcc)
+        dx10_header = DX10_BC7_HEADER if bc7 else b""
         mip_sizes = [calc_dxt_mip_size(max(1, target_w >> i), max(1, target_h >> i), fourcc) for i in range(total_mips)]
 
         # Reuse stock SD mips (byte for byte) for every level at or below vanilla SD size.
@@ -452,9 +485,18 @@ def build_texture_wotmod(
         else:
             print(f"    [SD VANILLA] {base_name}: reusing {total_mips - 1 - added_sd} stock SD mips, encoding {added_sd} new")
 
+        def _encode(image, mips, tag):
+            if not bc7:
+                return _texconv_encode(image, fourcc, mips, texconv_path, work_dir, tag,
+                                       e_cores_only=e_cores_only, uniform=tex_type == "ANM")
+            data = _texconv_encode(image, "BC7_UNORM", mips, texconv_path, work_dir, tag,
+                                   e_cores_only=e_cores_only, include_header=True, gpu_id=gpu_id)
+            if data[84:88] != b"DX10" or data[128:132] != DX10_BC7_HEADER[:4]:
+                raise ValueError(f"texconv did not write BC7_UNORM for {base_name}")
+            return data[offset:]
+
         def _enc(image, mips, suffix):
-            return _texconv_encode(image, fourcc, mips, texconv_path, work_dir, f"{work_tag}_{suffix}",
-                                   e_cores_only=e_cores_only, uniform=tex_type == "ANM")
+            return _encode(image, mips, f"{work_tag}_{suffix}")
 
         def _level_image(level, badged: bool):
             lw, lh = max(1, target_w >> level), max(1, target_h >> level)
@@ -470,27 +512,25 @@ def build_texture_wotmod(
             # Levels at or below vanilla HD resolution stay unbadged.
             levels = [_enc(_level_image(i, i < extra_mips), "1", f"m{i}") for i in range(added_sd + 1)]
             mip0_payload = levels[0]
-            sd_payload = b"".join(levels[1:]) + vanilla_sd[128:]
+            sd_payload = b"".join(levels[1:]) + vanilla_sd[offset:]
         elif added_sd is not None and tex_type == "ANM":
             # Each new SD level is resized and unit-clamped on its own, then encoded alone.
-            levels = [_enc(im if i == 0 else _resize_dxt5nm(im, (max(1, target_w >> i), max(1, target_h >> i))),
+            levels = [_enc(im if i == 0 else _resize_dxt5nm(im, (max(1, target_w >> i), max(1, target_h >> i)), keep_blue=bc7),
                            "1", f"m{i}") for i in range(added_sd + 1)]
             mip0_payload = levels[0]
-            sd_payload = b"".join(levels[1:]) + vanilla_sd[128:]
+            sd_payload = b"".join(levels[1:]) + vanilla_sd[offset:]
         elif added_sd is not None:
-            full_payload = _texconv_encode(im, fourcc, str(1 + added_sd), texconv_path, work_dir, work_tag,
-                                           e_cores_only=e_cores_only, uniform=tex_type == "ANM")
+            full_payload = _encode(im, str(1 + added_sd), work_tag)
             mip0_payload = full_payload[: mip_sizes[0]]
             new_end = mip_sizes[0] + sum(mip_sizes[1:1 + added_sd])
-            sd_payload = full_payload[mip_sizes[0]:new_end] + vanilla_sd[128:]
+            sd_payload = full_payload[mip_sizes[0]:new_end] + vanilla_sd[offset:]
         elif mark_badges and tex_type == "AM" and extra_mips > 0 and total_mips > extra_mips:
             badged_levels = [_enc(_level_image(i, True), "1", f"m{i}") for i in range(extra_mips)]
             tail = _enc(_level_image(extra_mips, False), "0", f"m{extra_mips}")
             mip0_payload = badged_levels[0]
             sd_payload = b"".join(badged_levels[1:]) + tail
         else:
-            full_payload = _texconv_encode(im, fourcc, "0", texconv_path, work_dir, work_tag,
-                                           e_cores_only=e_cores_only, uniform=tex_type == "ANM")
+            full_payload = _encode(im, "0", work_tag)
             mip0_payload = full_payload[: mip_sizes[0]]
             sd_payload = full_payload[mip_sizes[0] :]
 
@@ -509,10 +549,11 @@ def build_texture_wotmod(
                     "tank": tank_key,
                     "current": completed_count,
                     "total": len(textures),
+                    "fraction": _advance(idx, 1.0),
                     **stats.completed(completed_count, f"{tank_key}: {base_name} ({target_w}x{target_h})", im.info.get("gim_cache_hit") is True),
                 },
             )
-        return idx, vfs_hd, hd_hdr + mip0_payload, vfs_sd, sd_hdr + sd_payload
+        return idx, vfs_hd, hd_hdr + dx10_header + mip0_payload, vfs_sd, sd_hdr + dx10_header + sd_payload
 
     def ordered_entries(work_dir):
         with ThreadPoolExecutor(max_workers=workers) as executor:
@@ -568,7 +609,8 @@ def build_texture_wotmod(
                     name = f"res/vehicles/{nation}/{vehicle_dir}/{rel}{suffix}.dds"
                     with archive.open(name) as stream:
                         header = parse_dds_header(stream.read(128))
-                    if (header["width"], header["height"], header["mips"], header["fourcc"]) != (*dims, levels, fourcc) or archive.getinfo(name).file_size != header["expected_size"]:
+                    expected = header["expected_size"] + dds_payload_offset(fourcc) - 128
+                    if (header["width"], header["height"], header["mips"], header["fourcc"]) != (*dims, levels, fourcc) or archive.getinfo(name).file_size != expected:
                         raise ValueError(f"Invalid staged tank texture: {name}")
         _check_cancel(cancel_event)
         replace_owned_package(staged, out_path, tank_meta_id(tank_key))

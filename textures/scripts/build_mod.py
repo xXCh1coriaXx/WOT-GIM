@@ -89,6 +89,7 @@ from textures.scripts.tank_packer import (
     _model_file_sha256 as _model_file_sha256,
     _tank_model_identity as _tank_model_identity,
     tank_cache_path as tank_cache_path,
+    tank_cache_model as tank_cache_model,
     migrate_legacy_tank_cache as migrate_legacy_tank_cache,
     find_tank_cache_path as find_tank_cache_path,
     _tank_package_index as _tank_package_index,

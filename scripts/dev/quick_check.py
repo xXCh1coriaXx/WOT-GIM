@@ -524,6 +524,10 @@ def main():
     if not js:
         parser.error("No JS suites found")
 
+    built = True
+    if not args.fast and shutil.which("cargo"):
+        # Web API tests run the release host; a stale one fails them for no code reason.
+        built = run("cargo build", "cargo", "build", "--release", "--manifest-path", "rust/Cargo.toml", "--quiet")
     serial_py_files: list[Path] = []
     with ThreadPoolExecutor(max_workers=6) as pool:
         jobs = [pool.submit(doc_budgets), pool.submit(sources), pool.submit(run, "Settings schema", sys.executable, "scripts/dev/graphics_schema.py", "--check"),
@@ -549,7 +553,7 @@ def main():
             jobs.append(pool.submit(run, "ruff", *ruff))
         else:
             print("Ruff unavailable (optional)")
-        ok = all([job.result() for job in jobs])
+        ok = all([job.result() for job in jobs]) and built
 
     if serial_py_files:
         # Run latency-sensitive suites only after cargo/ruff/JS/parallel Python have all finished.
