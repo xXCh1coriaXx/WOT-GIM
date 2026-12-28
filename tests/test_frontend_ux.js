@@ -454,6 +454,15 @@ test("vehCategoryBar supports Arrow/Home/End roving tabindex and broken preview 
   assert.equal(previewBtn.disabled, true);
   assert.equal(previewBtn.title, "Preview unavailable");
   assert.equal(replacedNode.textContent, "Preview unavailable");
+
+  // A loaded picture marks its slot, which stops the loading ring
+  const slotClasses = [];
+  const loadedImg = {
+    matches: (sel) => sel.includes(".attachment-thumb"),
+    parentElement: { classList: { add: (name) => slotClasses.push(name) } },
+  };
+  for (const fn of docListeners.get("load") || []) fn({ target: loadedImg });
+  assert.deepEqual(slotClasses, ["is-loaded"]);
 });
 
 test("syncSettingsFormToDraft does not call renderMyTanks", () => {
