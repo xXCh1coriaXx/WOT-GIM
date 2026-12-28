@@ -32,6 +32,7 @@
 
 **App**
 
+- Changing texture **Detail** (or other build settings) and saving now marks the affected camouflages and tanks for rebuilding.
 - An optional Ko-fi support link; web links open in your browser. Garage music resumes after a reload.
 
 **Studio tools, diagnostics and fixes**

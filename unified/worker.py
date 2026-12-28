@@ -915,14 +915,51 @@ def _run_inspector_action(args: argparse.Namespace, emitter: _JsonLineEmitter) -
     return 0
 
 
+def _texture_matches(cfg: dict[str, Any], game_dir: str, out_dir: str) -> dict[str, Any]:
+    """Whether each built texture package still matches the settings, by the same test Apply uses.
+
+    A package that cannot be checked is left out, so the Rust status keeps its own answer for it."""
+    from textures.scripts.wot_common import CAMOS_WOTMOD
+    from textures.scripts.wot_discovery import (
+        camo_archive_matches, effective_camo_scale, resolve_camo_specs, selected_camo_paths,
+    )
+    from unified.core.planner import resolve_albedo_tank_specs, tank_archive_matches
+
+    out: dict[str, Any] = {}
+    try:
+        specs = resolve_albedo_tank_specs(cfg, game_dir, include_disabled=True)
+        badges = {t.get("key") or t.get("vehicle_dir", ""): bool(t.get("mark_badges")) for t in cfg.get("tanks", [])}
+        tanks = {}
+        for key, spec in specs.items():
+            path = os.path.join(out_dir, spec["wotmod"])
+            if os.path.isfile(path):
+                tanks[key] = tank_archive_matches(path, spec, badges.get(key, False), game_dir, cfg)
+        out["tanks"] = tanks
+    except (OSError, KeyError, ValueError):
+        pass
+    camos = os.path.join(out_dir, CAMOS_WOTMOD)
+    paths = selected_camo_paths(cfg)
+    if paths and cfg.get("include_camos", True) and os.path.isfile(camos):
+        try:
+            camo_specs = resolve_camo_specs(game_dir, paths, effective_camo_scale(cfg))
+            out["camos"] = camo_archive_matches(camos, camo_specs, cfg.get("upscale_mode", "ai"))
+        except (OSError, KeyError, ValueError):
+            pass
+    return out
+
+
 def _run_package_signatures(emitter: _JsonLineEmitter) -> int:
-    """Expected core and Camera Studio signatures for the config on stdin (used by the Rust status)."""
+    """What the config on stdin would build (used by the Rust status): core and Camera Studio signatures, and,
+    given "_out_dir", which built texture packages still match."""
     from unified.core.recipe import _core_config_signature
     from unified.replay_lab.package import camera_studio_signature
 
     cfg = json.loads(sys.stdin.read())
     game_dir = cfg.get("game_dir") or ""
+    out_dir = cfg.pop("_out_dir", "")
     data = {"core": _core_config_signature(game_dir, cfg), "studio": camera_studio_signature(game_dir)}
+    if out_dir:
+        data.update(_texture_matches(cfg, game_dir, out_dir))
     emitter.emit("result", ok=True, message="ok", data=data)
     return 0
 
