@@ -28,6 +28,7 @@
 - Pausing keeps your replay speed, and the flying speed slider covers 0.2 to 120.
 - Far-off shots and blasts shake the camera much less; a bigger gun shakes longer and is felt farther.
 - The free camera shows the normal shot effects, and blasts move the grass and bushes again.
+- **Oscillating turrets** (AMX 13, AMX 50 B, EMIL and others): **Cupola** and **Attach → Turret** now follow the turret as it tilts with the gun.
 
 **App**
 
