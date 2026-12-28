@@ -544,8 +544,18 @@ void BandFromHistogram(const float* hist, float weight, float tanHalf, float low
     *bandFar = hi;
 }
 
+// Bin edges of the log-depth histogram, computed once: PickWideEnd walks them many times per readback.
+const struct VehicleBinDepths {
+    float depth[kBins + 1];
+    VehicleBinDepths() {
+        for (int bin = 0; bin <= kBins; ++bin) {
+            depth[bin] = expf(logf(kMinFocus) + (logf(kMaxFocus) - logf(kMinFocus)) * bin / kBins);
+        }
+    }
+} kVehicleBins;
+
 float VehicleBinDepth(int bin) {
-    return expf(logf(kMinFocus) + (logf(kMaxFocus) - logf(kMinFocus)) * bin / kBins);
+    return kVehicleBins.depth[bin];
 }
 
 float VehicleMargin(float depth, float span) {
@@ -992,7 +1002,9 @@ bool AimProbe::EnsurePipeline(ID3D11Device* device) {
         m_failed = true;
         return false;
     }
-    if (shader_override::CardVendor(device) == shader_override::kNvidia &&
+    // Faster than the two drawn passes on both brands (RTX 2070; RX 9070 XT: 0.075 -> 0.046 ms, same grid).
+    const UINT vendor = shader_override::CardVendor(device);
+    if ((vendor == shader_override::kNvidia || vendor == shader_override::kAmd) &&
         SUCCEEDED(device->CreateUnorderedAccessView(m_grid, nullptr, &m_gridUav))) {
         CREATE_PROXY_SHADER(device, CreateComputeShader, kTankProbeCs, &m_cs);  // on failure the pixel passes stay
     }

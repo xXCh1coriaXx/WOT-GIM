@@ -10,6 +10,7 @@
 - **Backing the camera up:** a tank 20 to 40 m away no longer drops to the coarser shadow area as soon as it passes 20 m.
 - **Lit armour** no longer shows fine stripes where the shadow map is coarse.
 - **Crisp own-tank shadows** in replays now cover every tank near the camera, with longer and finer shadows. This adds up to about 1 ms on an RX 9070 XT, in replays only.
+- **Less overhead:** finding the tank in the shadow view takes less graphics time on AMD cards (about 0.072 to 0.044 ms on an RX 9070 XT, same result), and the replay own-tank shadows are 5 to 16% faster with the same picture.
 
 ## 2.0.0-beta.3
 

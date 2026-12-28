@@ -96,7 +96,7 @@ private:
     ID3D11VertexShader* m_vs = nullptr;
     ID3D11PixelShader* m_sumPs = nullptr;
     ID3D11PixelShader* m_ps = nullptr;
-    ID3D11ComputeShader* m_cs = nullptr;  // both pixel passes in one; NVIDIA only, null elsewhere
+    ID3D11ComputeShader* m_cs = nullptr;  // both pixel passes in one; NVIDIA and AMD, null elsewhere
     ID3D11UnorderedAccessView* m_gridUav = nullptr;
     ID3D11Buffer* m_cb = nullptr;
     ID3D11DepthStencilState* m_noDepth = nullptr;

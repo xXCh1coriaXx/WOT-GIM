@@ -233,7 +233,7 @@ SHADERS = {
         ("kTankProbeVs", "tank_probe.hlsl", "vs_main", "vs_5_0", ()),
         ("kTankProbeSumPs", "tank_probe.hlsl", "sum_main", "ps_5_0", ()),
         ("kTankProbePs", "tank_probe.hlsl", "main", "ps_5_0", ()),
-        ("kTankProbeCs", "../nvidia/kTankProbeCs.hlsl", "cs_main", "cs_5_0", ()),  # NVIDIA only: see sniper_focus.cpp
+        ("kTankProbeCs", "../nvidia/kTankProbeCs.hlsl", "cs_main", "cs_5_0", ()),  # NVIDIA and AMD: see sniper_focus.cpp
     ),
     "used_tiles": (
         ("kUsedTilesVs", "../nvidia/used_tiles.hlsl", "vs_main", "vs_5_0", ()),  # NVIDIA only: see used_tiles.cpp

@@ -368,8 +368,12 @@ float4 replay_main(float4 position : SV_Position) : SV_Target
         lastZ = rayZ;
         const int3 ip = int3(at, 0);
         const float sceneZ = abs(t_hiz.Load(ip)) * farPlane;
-        if (all(ip.xy == pix) || farZ - sceneZ <= bias || nearZ - sceneZ >= thickness ||
-            ((uint)round(t_gb0.Load(ip).a * 255.0) & 31u) != kTankMatId)
+        if (all(ip.xy == pix) || farZ - sceneZ <= bias || nearZ - sceneZ >= thickness)
+        {
+            continue;
+        }
+        // Read the material only for a depth hit: most samples are not one.
+        [branch] if (((uint)round(t_gb0.Load(ip).a * 255.0) & 31u) != kTankMatId)
         {
             continue;
         }
