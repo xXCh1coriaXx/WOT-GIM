@@ -1,16 +1,17 @@
 {
   "about": "Examples for the native settings. saved and ini are taa_sharpness; saved_atlas is atlas_scale; folders are whole INIs, where text goes above an INI that matches the test's settings (the first value counts), runs is what the proxy logs (logs: false = no log at all) and matches is whether status and verification must call it up to date; cpu_ini is wot_cpu_opt.ini as its own reader sees it. test_settings_examples.py runs them through Python, the UI's JS, the Rust host and the built proxy DLL; status.rs runs saved, saved_atlas and ini in cargo test.",
   "saved": [
-    {"name": "old profile without the setting", "shadows": {}, "want": 0},
-    {"name": "default", "shadows": {"taa_sharpness": 0}, "want": 0},
+    {"name": "old profile without the setting", "shadows": {}, "want": 3},
+    {"name": "off", "shadows": {"taa_sharpness": 0}, "want": 0},
+    {"name": "default", "shadows": {"taa_sharpness": 3}, "want": 3},
     {"name": "middle", "shadows": {"taa_sharpness": 5}, "want": 5},
     {"name": "highest", "shadows": {"taa_sharpness": 10}, "want": 10},
     {"name": "above the limit", "shadows": {"taa_sharpness": 11}, "want": 10},
     {"name": "below the limit", "shadows": {"taa_sharpness": -1}, "want": 0},
-    {"name": "fraction", "shadows": {"taa_sharpness": 5.7}, "want": 0},
-    {"name": "text", "shadows": {"taa_sharpness": "7"}, "want": 0},
-    {"name": "yes/no value", "shadows": {"taa_sharpness": true}, "want": 0},
-    {"name": "null", "shadows": {"taa_sharpness": null}, "want": 0}
+    {"name": "fraction", "shadows": {"taa_sharpness": 5.7}, "want": 3},
+    {"name": "text", "shadows": {"taa_sharpness": "7"}, "want": 3},
+    {"name": "yes/no value", "shadows": {"taa_sharpness": true}, "want": 3},
+    {"name": "null", "shadows": {"taa_sharpness": null}, "want": 3}
   ],
   "ini": [
     {"name": "old INI without the key", "lines": "[ShadowProxy]\n", "runs": 0},
@@ -110,7 +111,7 @@
     {"name": "saved as UTF-16, other value", "shadows": {"atlas_scale": 4}, "text": "", "encoding": "utf-16", "runs": {"FastTAA": 1, "AtlasScale": 3}, "matches": false},
     {"name": "accented Windows comment", "shadows": {}, "text": "; café\n", "encoding": "cp1252", "runs": {"FastTAA": 1, "AtlasScale": 3}, "matches": true},
     {"name": "UTF-8 mark hides the section", "shadows": {}, "text": "", "encoding": "utf-8-sig", "runs": {"FastTAA": 0, "AtlasScale": 3}, "matches": false},
-    {"name": "empty file runs with the defaults", "shadows": {"fast_taa": false}, "whole": "", "runs": {"FastTAA": 0, "AtlasScale": 3, "SniperShadowFocus": 1}, "matches": true},
+    {"name": "empty file runs with the defaults", "shadows": {"fast_taa": false, "taa_sharpness": 0}, "whole": "", "runs": {"FastTAA": 0, "AtlasScale": 3, "SniperShadowFocus": 1}, "matches": true},
     {"name": "empty file, other value", "shadows": {}, "whole": "", "runs": {"FastTAA": 0}, "matches": false}
   ],
   "saved_switches": [

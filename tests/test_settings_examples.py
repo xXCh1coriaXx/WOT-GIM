@@ -30,7 +30,7 @@ LIVE_VERSION = vu.SHADOW_CLIENT_VERSION
 # The proxy options every status example shares, as the INI Apply writes for them.
 ON = {"universal_atlas": True, "atlas_scale": 3, "fast_taa": True, "screen_space_reflections": False,
       "sniper_shadow_focus": True, "cpu_opt": False, "diagnostic_logs": True}
-ON_INI = "Enabled=1\nAtlasScale=3\nFastTAA=1\nSniperShadowFocus=1\nLogLevel=1\n"
+ON_INI = "Enabled=1\nAtlasScale=3\nFastTAA=1\nSniperShadowFocus=1\nTAASharpness=3\nLogLevel=1\n"
 
 
 def ini_bytes(case):
@@ -202,7 +202,7 @@ class NativeSettingsTests(unittest.TestCase):
         ini = game / "win64/eu_shadow_proxy.ini"
 
         def lines(case):
-            return case["lines"] + ("" if case["lines"].startswith("TAA") else ON_INI)
+            return case["lines"] + ("" if case["lines"].startswith("TAA") else ON_INI.replace("TAASharpness=3\n", ""))
 
         # Every INI against the value it runs with and one it does not; every saved value against its own INI.
         cases = [(c["name"], {**ON, "taa_sharpness": want}, lines(c).encode(), want == c["runs"] and "[Shadow" in c["lines"])
