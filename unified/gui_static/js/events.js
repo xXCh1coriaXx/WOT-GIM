@@ -54,6 +54,10 @@ import { openTextureComparison } from "../comparison.js";
       fallback.textContent = "Preview unavailable";
       event.target.replaceWith(fallback);
     }, true);
+    // Image loads don't bubble either. The slot's loading ring stops here.
+    document.addEventListener("load", (event) => {
+      if (event.target.matches?.(".catalog-preview-image, .attachment-thumb")) event.target.parentElement.classList.add("is-loaded");
+    }, true);
 
     bindInspectorEvents();
 

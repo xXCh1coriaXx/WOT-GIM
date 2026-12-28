@@ -311,7 +311,7 @@ import { openTextureComparison } from "../comparison.js";
 
   // The game's own picture of an attachment; events.js hides it when the game has none.
   function attachmentThumb(id) {
-    return `<img class="attachment-thumb" src="${gameArtUrl("attachment", id)}" alt="" loading="lazy" decoding="async">`;
+    return `<span class="thumb-slot"><img class="attachment-thumb" src="${gameArtUrl("attachment", id)}" alt="" loading="lazy" decoding="async"></span>`;
   }
 
   // The detail chosen in Settings, Quality (unsaved choice included).
