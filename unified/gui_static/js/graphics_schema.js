@@ -283,7 +283,7 @@ export const DEFAULT_GRAPHICS_SCHEMA = {
     {
       "key": "taa_sharpness",
       "type": "int",
-      "default": 0,
+      "default": 3,
       "allowed_values": [
         0,
         1,

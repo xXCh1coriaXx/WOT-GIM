@@ -23,7 +23,7 @@ def exe(**kw):
 
 
 def ini(**kw):
-    base = dict(enabled=False, atlas_scale=3, fast_taa=False, taa_sharpness=0, ssr_v34=False,
+    base = dict(enabled=False, atlas_scale=3, fast_taa=False, taa_sharpness=3, ssr_v34=False,
                 ssr_surfaces=True, ssr_water_rec=True, water_surface=False)
     base.update(kw)
     return SimpleNamespace(**base)

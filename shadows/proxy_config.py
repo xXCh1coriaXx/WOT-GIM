@@ -55,7 +55,7 @@ class ProxySettings:
     sniper_shadow_focus: bool = True
     own_tank_sss: bool = False
     fast_taa: bool = False
-    taa_sharpness: int = 0
+    taa_sharpness: int = 3
     foliage_cull: bool = False
     ssr_v34: bool = False
     ssr_surfaces: bool = True
@@ -120,7 +120,7 @@ def load_ini(ini_path: Path) -> ProxySettings:
     s.sniper_shadow_focus = _bool("SniperShadowFocus", s.sniper_shadow_focus)
     s.own_tank_sss = _bool("OwnTankSSS", s.own_tank_sss)
     s.fast_taa = _bool("FastTAA", s.fast_taa)
-    s.taa_sharpness = _int("TAASharpness", s.taa_sharpness, 0, 10)
+    s.taa_sharpness = _int("TAASharpness", 0, 0, 10)  # 0 is the DLL fallback
     s.foliage_cull = _bool("FoliageOcclusionCull", s.foliage_cull)
     s.ssr_v34 = _bool("SSRv34", s.ssr_v34)
     s.ssr_surfaces = _bool("SSRSurfaces", s.ssr_surfaces)
