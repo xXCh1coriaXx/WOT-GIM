@@ -1435,8 +1435,15 @@ pub fn get_unified_status(
     // Core package
     let (core_built, core_copy_synced, core_client_exists, core_size) = inspect_pkg(CORE_WOTMOD);
     let studio_path = Path::new(out_dir).join(REPLAY_STUDIO_WOTMOD);
-    let signatures = if core_built || studio_path.is_file() {
-        expected_signatures(app_root, cfg)
+    // Texture packages depend on settings (detail scales, models, overrides) only Python can turn into a recipe.
+    let has_textures = Path::new(out_dir).join(CAMOS_WOTMOD).is_file()
+        || cfg["tanks"].as_array().is_some_and(|tanks| !tanks.is_empty());
+    let signatures = if core_built || has_textures || studio_path.is_file() {
+        let mut request = cfg.clone();
+        if let Some(obj) = request.as_object_mut() {
+            obj.insert("_out_dir".to_string(), Value::from(out_dir));
+        }
+        expected_signatures(app_root, &request)
     } else {
         None
     };
@@ -1489,7 +1496,8 @@ pub fn get_unified_status(
             let dir = entry.get("vehicle_dir").and_then(Value::as_str).unwrap_or("");
             let equipped = styles.get(dir).unwrap_or(&no_styles);
             let matches = built && has_dds && marked == want_badges
-                && meta.as_ref().is_some_and(|m| mode_matches(&m.meta_xml) && tank_styles_match(m, equipped));
+                && meta.as_ref().is_some_and(|m| mode_matches(&m.meta_xml) && tank_styles_match(m, equipped))
+                && signatures.as_ref().and_then(|s| s["tanks"][key.as_str()].as_bool()) != Some(false);
             let rebuild = built && !matches;
             let synced = copy_synced && matches;
 
@@ -1553,7 +1561,8 @@ pub fn get_unified_status(
         && c_meta
             .as_ref()
             .map(|m| mode_matches(&m.meta_xml) && camos_entries_match(m, &camo_paths))
-            .unwrap_or(false);
+            .unwrap_or(false)
+        && signatures.as_ref().and_then(|s| s["camos"].as_bool()) != Some(false);
     let camos_rebuild = camos_built && include_camos && (!selection_matches || camos_marked != want_camo_badges);
     let camos_synced = camos_copy_synced && selection_matches && !camos_rebuild;
     let camo_scale_override = cfg

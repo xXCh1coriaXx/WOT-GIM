@@ -41,21 +41,20 @@ Everything is built on your PC from your own game files, and one button removes 
 <img src="docs/images/compare-ssr-v35.jpg" alt="Water on Cliff: stock beside WOT G.I.M reflections with finer waves and sharper foam" width="100%" />
 <sub>Water on Cliff: rendered offline from a captured frame. The new water surface is off by default.</sub>
 
-<img src="docs/images/ingame-lineup.jpg" alt="Tanks lined up on a snow map at the start of a battle, in game with WoT G.I.M" width="100%" />
-<img src="docs/images/ingame-ice.jpg" alt="A tank crossing ice that reflects the low sun and the wrecked ships, in game with WoT G.I.M" width="100%" />
-
-<sub>Replay frames with the mod on, HUD hidden. These are not stock comparisons.</sub>
-
-<img src="docs/images/ice-stock-vs-gim.jpg" alt="A frozen river and an ice mound, the stock game beside WoT G.I.M" width="100%" />
-<sub>One moment of one replay, cropped: stock game on the left, mod on the right. With the mod the ice on the river reflects the rocks, and the pale patch at the foot of the mound is gone.</sub>
-
 ## Frame rate
 
-<img src="docs/images/stock-vs-gim-fps.jpg" alt="Stock game against WoT G.I.M over four replays: average 246 and 250 FPS, 1% low 132 and 150, 0.1% low 75 and 107" width="100%" />
-<sub>The stock game against the whole mod. Four replays, one run each, on the same PC as below. Average FPS is about the same overall and was lower with the mod on one replay; the lows are higher with the mod. Your numbers will differ.</sub>
+Replays on two PCs, game 2.4.2.2, average, 1% low and 0.1% low FPS. Your numbers will differ. More runs: [performance results](docs/PERFORMANCE.md).
 
-<img src="docs/images/cpu-optimizer-fps.jpg" alt="CPU optimizer off and on over four replays: average 212 and 250 FPS, 1% low 116 and 150, 0.1% low 73 and 107" width="100%" />
-<sub>The CPU optimizer off and on, with the graphics mod installed both times. Four replays, one run each, on one PC (RX 9070 XT, Core Ultra 5 250K Plus, 2560×1440, VSync off). Your numbers will differ.</sub>
+### Desktop: RX 9070 XT, Core Ultra 5 250K Plus, 1440p
+
+<img src="docs/images/fps-vanilla-vs-full.png" alt="Desktop, vanilla against the full mod: average 246 and 249 FPS, 1% low 132 and 150, 0.1% low 76 and 107" width="100%" />
+<img src="docs/images/fps-vanilla-vs-cpu.png" alt="Desktop, vanilla against the CPU optimizer only: average 246 and 257 FPS, 1% low 132 and 157, 0.1% low 76 and 102" width="100%" />
+<img src="docs/images/fps-cpu-optimizer.png" alt="Desktop, CPU optimizer off and on with the graphics mod in both: average 212 and 250 FPS, 1% low 116 and 150, 0.1% low 73 and 107" width="100%" />
+
+### Laptop: RTX 2070, Core i7-10750H, 1080p
+
+<img src="docs/images/fps-laptop-vanilla-vs-full.png" alt="Laptop, vanilla against the full mod: average 142 and 147 FPS, 1% low 74 and 83, 0.1% low 44 and 53" width="100%" />
+<img src="docs/images/fps-laptop-vanilla-vs-cpu.png" alt="Laptop, vanilla against the CPU optimizer only: average 141 and 144 FPS, 1% low 71 and 84, 0.1% low 41 and 53" width="100%" />
 
 ## Quick start
 
