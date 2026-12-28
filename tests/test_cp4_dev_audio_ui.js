@@ -8,9 +8,9 @@ import {
   classifyEvidenceKind, parseTaskTitle, summarizeBoardSnapshot, taskArea, taskBucket,
 } from "../unified/gui_static/js/developer.js";
 
-test("audio defaults: Garage ambience OFF, volume clamped", () => {
+test("audio defaults: Garage ambience ON, volume clamped", () => {
   assert.equal(DEFAULT_AUDIO_PREFS.muted, undefined);
-  assert.equal(DEFAULT_AUDIO_PREFS.ambience, false);
+  assert.equal(DEFAULT_AUDIO_PREFS.ambience, true);
   assert.equal(DEFAULT_AUDIO_PREFS.ambience_volume, 0.2);
   assert.deepEqual(normalizeAudioPrefs(null), DEFAULT_AUDIO_PREFS);
   assert.equal(normalizeAudioPrefs({ ambience_volume: 4 }).ambience_volume, 1);

@@ -2,11 +2,11 @@ import { $, state, toast } from "./state.js";
 import { apiFetch } from "./api.js";
 
 // Web Audio module:
-// - Optional background music (the game's Garage ambience) defaults OFF and plays on every page
+// - Optional background music (the game's Garage ambience) defaults ON and plays on every page
 // - Volume & master mute persisted in gui_state.json (never touches config.json)
 
 export const DEFAULT_AUDIO_PREFS = Object.freeze({
-  ambience: false,
+  ambience: true,
   ambience_volume: 0.2,
 });
 
