@@ -2,7 +2,7 @@
 
 From download to your first sharper tank. Follow the numbers in each picture.
 
-[Install](#1-install) · [Get ready](#2-get-this-pc-ready) · [Add a tank](#3-add-a-tank) · [Graphics](#4-pick-graphics-options) · [Apply](#5-apply-to-the-game) · [Play](#6-play) · [After a game update](#after-a-game-update) · [Remove](#remove-the-mod)
+[Install](#1-install) · [Get ready](#2-get-this-pc-ready) · [Add a tank](#3-add-a-tank) · [Graphics](#4-pick-graphics-options) · [Apply](#5-apply-to-the-game) · [Play](#6-play) · [Update](#update-from-an-earlier-version) · [After a game update](#after-a-game-update) · [Remove](#remove-the-mod)
 
 You need Windows 10 or 11 (64-bit) and World of Tanks EU. Keep 20 GB free for finished textures.
 
@@ -67,6 +67,13 @@ If something looks wrong, open **Tools → Check installation**:
 <img src="images/guide-7-check.jpg" alt="Tools menu: 1 Check installation, 2 Quit" width="100%" />
 
 Closing the window can leave the app running in the tray. **Tools → Quit** closes it fully.
+
+## Update from an earlier version
+
+1. Close World of Tanks and quit WOT G.I.M from its tray icon.
+2. Download the new installer and run it. Keep the same data folder, so your tanks, settings and finished textures stay.
+3. Open WOT G.I.M and press **Apply to game**. The app rebuilds what the new version changed.
+4. Open **Tools → Check installation** to confirm that every check passes.
 
 ## After a game update
 
