@@ -2,7 +2,7 @@
 
 ## 2.1.0 (in development)
 
-**Water and wet tanks** (measured on captured frames; not tried in the game yet)
+**Water and wet tanks** (measured on captured frames; water checked in a battle on Lakeville)
 
 - **Steadier water:** with **Enhanced water surface, waves & foam** on, glints and reflections on moving water shimmer about 10 to 20% less in most captured views, at the same GPU cost. Water that was already calm stays the same. Distant small waves look a little flatter.
 - **Moving tanks in water reflections** no longer leave holes in front of them and a ghost behind them.
