@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 import xml.etree.ElementTree as ET
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -32,6 +33,12 @@ _REQUIRED_GAME_FILES = (
     "res/packages/misc.pkg",
     "res/packages/scripts.pkg",
 )
+sys.path.insert(0, str(ROOT))
+from shadows.wet_tanks import WET_PRESETS  # noqa: E402
+
+# Gigabyte packages the build reads a few members of: the fixture holds only those members.
+_SLIM_PACKAGES = {f"res/packages/{name}": members for name, members in WET_PRESETS.items()}
+_FIXTURE_FILES = (*_REQUIRED_GAME_FILES, *_SLIM_PACKAGES)
 _FIXTURE_DEPENDENT_TESTS = {"test_asm_kernel.py", "test_particle_kernel.py", "test_unified.py"}
 _SLOW_TEST_PRIORITY = (
     "test_unified.py",
@@ -134,7 +141,7 @@ def _pid_alive(pid: int) -> bool:
 
 def _validate_game_dir(game_dir: Path, manifest: dict, full_hash: bool = False) -> list[str]:
     missing: list[str] = []
-    for rel in _REQUIRED_GAME_FILES:
+    for rel in _FIXTURE_FILES:
         if not (game_dir / rel).is_file():
             missing.append(rel)
     if missing:
@@ -212,17 +219,29 @@ def _acquire_lock(lock_path: Path, run_id: str, timeout: float = 30.0) -> None:
             time.sleep(0.05)
 
 
+def _remove_tree(path: Path) -> None:
+    """Fixture files are read-only, and Windows does not delete those."""
+    def retry(remove, name, _error) -> None:
+        try:
+            os.chmod(name, stat.S_IWRITE)
+            remove(name)
+        except OSError:
+            pass  # still in use: a later run sweeps it
+
+    shutil.rmtree(path, onexc=retry)
+
+
 def _cleanup_stale_staging(fixture_root: Path) -> None:
-    for entry in fixture_root.glob(".staging-*"):
+    for entry in (*fixture_root.glob(".staging-*"), *fixture_root.glob(".old-*")):
         if not entry.is_dir():
             continue
-        pid_part = entry.name[len(".staging-") :].split("-", 1)[0]
+        pid_part = entry.name.split("-", 2)[1]
         try:
             pid = int(pid_part)
         except ValueError:
             pid = 0
         if pid == 0 or not _pid_alive(pid):
-            shutil.rmtree(entry, ignore_errors=True)
+            _remove_tree(entry)
 
 
 def _fixture_store_valid(store_dir: Path, manifest: dict) -> bool:
@@ -236,10 +255,12 @@ def _fixture_store_valid(store_dir: Path, manifest: dict) -> bool:
     if ready.get("version") != manifest["CLIENT_VERSION"] or ready.get("build") != manifest["CLIENT_BUILD"]:
         return False
     files_meta = ready.get("files") or {}
-    for rel in _REQUIRED_GAME_FILES:
+    for rel in _FIXTURE_FILES:
         p = store_dir / rel
         meta = files_meta.get(rel)
         if not p.is_file() or not meta or p.stat().st_size != meta.get("size"):
+            return False
+        if meta.get("members", []) != list(_SLIM_PACKAGES.get(rel, ())):
             return False
     return True
 
@@ -268,20 +289,26 @@ def _stage_fixture_store(fixture_root: Path, manifest: dict, source_dir: Path | 
 
         stage_dir = fixture_root / f".staging-{os.getpid()}-{run_id}"
         if stage_dir.exists():
-            shutil.rmtree(stage_dir, ignore_errors=True)
+            _remove_tree(stage_dir)
         stage_dir.mkdir(parents=True, exist_ok=True)
         files_meta = {}
         try:
-            for rel in _REQUIRED_GAME_FILES:
+            for rel in _FIXTURE_FILES:
                 src = source_dir / rel
                 dst = stage_dir / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, dst)
+                members = _SLIM_PACKAGES.get(rel, ())
+                if members:
+                    with zipfile.ZipFile(src) as full, zipfile.ZipFile(dst, "w") as slim:
+                        for member in members:
+                            slim.writestr(member, full.read(member))
+                else:
+                    shutil.copy2(src, dst)
                 try:
                     os.chmod(dst, stat.S_IREAD)
                 except OSError:
                     pass
-                files_meta[rel] = {"size": dst.stat().st_size}
+                files_meta[rel] = {"size": dst.stat().st_size, "members": list(members)}
             (stage_dir / "fixture_ready.json").write_text(
                 json.dumps(
                     {
@@ -297,10 +324,10 @@ def _stage_fixture_store(fixture_root: Path, manifest: dict, source_dir: Path | 
             if store_dir.exists():
                 old_dir = fixture_root / f".old-{os.getpid()}-{int(time.time())}"
                 store_dir.rename(old_dir)
-                shutil.rmtree(old_dir, ignore_errors=True)
+                _remove_tree(old_dir)
             stage_dir.rename(store_dir)
         except Exception as exc:
-            shutil.rmtree(stage_dir, ignore_errors=True)
+            _remove_tree(stage_dir)
             return store_dir, [f"fixture_stage_failed:{exc}"]
         return store_dir, []
     finally:
@@ -313,11 +340,11 @@ def _populate_run_game_dir(store_dir: Path, run_game_dir: Path, mod_dir: str) ->
     (run_game_dir / ".shadow-port").mkdir(parents=True, exist_ok=True)
     same_vol = os.path.splitdrive(str(store_dir))[0].lower() == os.path.splitdrive(str(run_game_dir))[0].lower()
     if not same_vol:
-        needed = sum((store_dir / rel).stat().st_size for rel in _REQUIRED_GAME_FILES)
+        needed = sum((store_dir / rel).stat().st_size for rel in _FIXTURE_FILES)
         free_b = shutil.disk_usage(run_game_dir).free
         if free_b < needed + 64 * 1024 * 1024:
             return [f"insufficient_disk_space:need={needed},free={free_b}"]
-    for rel in _REQUIRED_GAME_FILES:
+    for rel in _FIXTURE_FILES:
         src = store_dir / rel
         dst = run_game_dir / rel
         dst.parent.mkdir(parents=True, exist_ok=True)

@@ -473,6 +473,17 @@ class CoreSignatureVerificationTests(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("shaders/ssao/ao.10.dx11.fxo", detail)
 
+    def test_wet_tank_presets_match_the_water_effects_switch(self):
+        members = [member for names in vu.WET_PRESETS.values() for member in names]
+        self.assertIn("wet tank presets that are switched off", self.check(extra=members)[1])
+        self.config["shadows"]["water_effects"] = True
+        effects = "scripts/item_defs/vehicles/common/trackSlip_effects.xml"
+        ok, detail = self.check(extra=(effects, *members[1:]))
+        self.assertFalse(ok)
+        self.assertIn(f"Missing entries in {core.CORE_WOTMOD}: ['res/{members[0]}']", detail)
+        ok, detail = self.check(extra=(effects, *members))
+        self.assertTrue(ok, detail)
+
     def test_feature_membership_is_exact_for_enabled_and_disabled_features(self):
         ok, detail = self.check(extra=core.SCENERY_SHADOW_MEMBERS)  # soft scenery shadows are off
         self.assertFalse(ok)

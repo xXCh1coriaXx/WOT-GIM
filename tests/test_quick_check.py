@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -31,6 +32,10 @@ def _make_fake_game(base: Path, version: str, build: str, exe_bytes: bytes = b"E
     (base / "res" / "streaming_config.xml").write_bytes(strm_bytes)
     for pkg in ("shaders.pkg", "misc.pkg", "scripts.pkg"):
         (base / "res" / "packages" / pkg).write_bytes(b"PKG")
+    for rel, members in quick_check._SLIM_PACKAGES.items():
+        with zipfile.ZipFile(base / rel, "w") as package:
+            for member in (*members, "content/unread.dds"):
+                package.writestr(member, member.encode())
     return {
         "CLIENT_VERSION": version,
         "CLIENT_BUILD": build,
@@ -128,6 +133,21 @@ class QuickCheckIsolationTests(unittest.TestCase):
             self.assertEqual(ok_issues, [])
             self.assertTrue((store_dir / "fixture_ready.json").is_file())
             self.assertTrue(quick_check._fixture_store_valid(store_dir, manifest))
+
+            # Big packages are staged with only the members the build reads, and restaged when that list changes
+            rel, members = next(iter(quick_check._SLIM_PACKAGES.items()))
+            with zipfile.ZipFile(store_dir / rel) as package:
+                self.assertEqual({n: package.read(n) for n in package.namelist()}, {m: m.encode() for m in members})
+            with mock.patch.dict(quick_check._SLIM_PACKAGES, {rel: (*members, "content/unread.dds")}):
+                self.assertFalse(quick_check._fixture_store_valid(store_dir, manifest))
+
+            # A replaced store is deleted although its files are read-only, and so is one that an earlier run left behind
+            left = fixture_root / ".old-999999-1"
+            shutil.copytree(store_dir, left)
+            (store_dir / "fixture_ready.json").unlink()
+            with mock.patch.object(quick_check, "_pid_alive", return_value=False):
+                self.assertEqual(quick_check._stage_fixture_store(fixture_root, manifest, valid_src, "r4")[1], [])
+            self.assertEqual([p.name for p in fixture_root.iterdir()], [store_dir.name])
 
     def test_insufficient_disk_space_aborts_cleanly(self):
         with tempfile.TemporaryDirectory() as tmp:

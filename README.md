@@ -81,7 +81,7 @@ You need Windows 10 or 11 (64-bit), World of Tanks EU and about 20 GB of free sp
 |---|---|---|
 | <!--opt:dynamic_shadows-->**Improved shadow filtering** | Smoother tank and tree shadow edges | Mod |
 | <!--opt:soft_scenery_shadows-->**Realistic soft shadows** | Building shadows soften with distance. Needs Shadow Quality on Maximum | Mod |
-| <!--opt:water_effects-->**Water trails for every tank** | All tracked tanks leave wakes, not just yours | Mod |
+| <!--opt:water_effects-->**Water trails for every tank** | All tracked tanks leave wakes, not just yours, and wet hulls take longer to dry | Mod |
 | <!--opt:terrain_visuals-->**Smoother ground blending** | Softer changes between ground textures | Mod |
 | <!--opt:universal_atlas-->**High-resolution shadows** | 2× to 4× shadow detail. Start with 3× | Game program |
 | <!--opt:exe_shadow_patch-->**Longer shadow distance** | Tank shadows up to 600 m | Game program |

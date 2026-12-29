@@ -85,6 +85,13 @@ float4 main(float4 position : SV_Position, float3 unused : TEXCOORD0, float2 uv 
             if (prevD > 0.0 && recPrev.z > 0.1 && abs(prevD * farPlane - recPrev.z) > max(1.5, recPrev.z * 0.08)) {
                 motion = 0.55;
             }
+        } else {
+            // Water is a clean mirror: history outside the range of the five current hits means the reflected object moved.
+            // Averaging then left holes in front of a moving tank's reflection and a ghost behind it.
+            float4 near = float4(h0.w, h1.w, h2.w, h3.w);
+            float2 low2 = min(near.xy, near.zw), high2 = max(near.xy, near.zw);
+            float least = min(hit.w, min(low2.x, low2.y)), most = max(hit.w, max(high2.x, high2.y));
+            if (old.w < least - 0.35 || old.w > most + 0.35) motion = 1.0;
         }
     }
 
