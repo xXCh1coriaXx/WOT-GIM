@@ -234,6 +234,50 @@ def run_profiler_test(zig: Path, tmp: Path) -> None:
     # Loaded machines sample late, so judge the best-covered 90 ms hitch.
     if min(items[0]["elapsed_ms"] for items in frames.values()) > 4 or max(s["elapsed_ms"] for s in samples) < 80:
         raise RuntimeError("a 90 ms hitch is not covered from start to end")
+    run_steady_profiler_test(binary, tmp)
+
+
+def run_steady_profiler_test(binary: Path, tmp: Path) -> None:
+    """Every frame sampled: readable lines while the process runs and after it is killed."""
+    out = tmp / "wot_cpu_opt_profile.jsonl"
+    process = subprocess.Popen([str(binary), "steady"], cwd=tmp,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        deadline = time.monotonic() + 30
+        while not (out.exists() and out.read_bytes().count(b'"role": "main"') > 200):
+            if process.poll() is not None or time.monotonic() > deadline:
+                raise RuntimeError("test_profiler steady stopped or saved nothing")
+            time.sleep(0.1)
+    finally:
+        process.kill()
+        process.wait()
+    lines = out.read_text(encoding="utf-8").split("\n")[:-1]  # the last one may be cut off by the kill
+    header, rows = json.loads(lines[0]), [json.loads(line) for line in lines[1:]]
+    modules = {row["module"] for row in rows if "module" in row}
+    samples = [row for row in rows if "module" not in row]
+    if header["tsc_per_ms"] <= 0 or header["every_ms"] != 2 or "test_profiler.exe" not in modules:
+        raise RuntimeError("bad steady profile header or modules")
+    by_role = {role: [s for s in samples if s["role"] == role] for role in ("main", "worker")}
+    if not all(by_role.values()) or any(s["stack"][0].split("+")[0] not in modules for s in samples):
+        raise RuntimeError("steady profile lacks a role or a module line")
+    main = by_role["main"]
+    if min(s["frame"] for s in samples) < 60 or len({s["frame"] for s in main}) < 50:
+        raise RuntimeError("steady samples are not spread over the frames")
+    ms_cycles = header["tsc_per_ms"] * 1000 / header["qpc_freq"]
+
+    def busy(rows: list) -> float:
+        """Median share of the time between two samples that the thread was on a processor."""
+        shares = sorted((b["cycles"] - a["cycles"]) / ((b["qpc"] - a["qpc"]) * ms_cycles) for a, b in zip(rows, rows[1:]))
+        return shares[len(shares) // 2]
+
+    # Suspending a sleeping thread wakes it for a moment, so its share is small but not zero.
+    if busy(main) < 0.5 or busy(by_role["worker"]) > 0.2:
+        raise RuntimeError(f"thread cycles do not tell the busy main thread ({busy(main):.2f}) "
+                           f"from the sleeping worker ({busy(by_role['worker']):.2f})")
+    # 2 running, 5 waiting: the busy thread and the sleeping one.
+    if sum(s["state"] == 2 for s in main) < len(main) / 2 or sum(s["state"] == 5 for s in by_role["worker"]) < len(by_role["worker"]) / 2:
+        raise RuntimeError("thread states in the steady profile are wrong")
+    print(f"[PASS] steady profiler: {len(samples)} samples, main busy {busy(main):.2f}, sleeping worker {busy(by_role['worker']):.3f}")
 
 
 def ensure_cpu_opt_dll_is_ours(dll: Path, action: str) -> None:
@@ -314,11 +358,13 @@ def main() -> None:
         if not args.skip_tests:
             run_smoke_tests(out_dll, out_ini, out_test, client, python27=args.python27)
             with TemporaryDirectory(prefix="wot_cpu_tests_") as tmp:
-                for name in ("test_playlist", "test_frame_clock", "test_ui_pacer", "test_hidden_ui"):
+                for name in ("test_playlist", "test_frame_clock", "test_ui_pacer", "test_hidden_ui", "test_sched"):
                     binary = Path(tmp) / (name + ".exe")
                     sources = [TESTS_DIR / (name + ".cpp")]
                     if name == "test_frame_clock":
                         sources.extend(SRC_DIR / f"{unit}.cpp" for unit in ("config", "hook_utils", "os_sched"))
+                    if name == "test_sched":
+                        sources.append(SRC_DIR / "config.cpp")
                     run_cmd([str(zig), "c++", "-target", "x86_64-windows-gnu", "-O2", "-UNDEBUG",
                              f"-I{PROXY_DIR}", *map(str, sources), "-lavrt", "-luser32", "-lshell32",
                              "-o", str(binary)], cwd=PROJECT_DIR)

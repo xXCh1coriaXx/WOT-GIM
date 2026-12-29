@@ -1,6 +1,7 @@
 #include "proxy_d3d11.h"
 #include "config.h"
 #include "proxy_shared.h"
+#include "shader_override.h"
 
 #include <math.h>
 #include <string.h>
@@ -159,6 +160,8 @@ ProxyDevice::ProxyDevice(ID3D11Device* realDevice, ID3D11DeviceContext* realImme
         }
     }
     m_dsvEvictLink->dev = this;
+    // On Intel, RepeatedUploads leaves stale rows (test_proxy --check-copies, UHD Graphics); the cause is not known.
+    if (m_real && shader_override::CardVendor(m_real) == shader_override::kIntel) m_repeatedUploads.Disable();
     m_immCtx = new ProxyContext(this, realImmediateContext, true);
     if (GetProxyConfig().enabled) {
         ApplyWotBinaryPatches();

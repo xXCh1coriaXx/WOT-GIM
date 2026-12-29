@@ -32,6 +32,20 @@ static bool ParseBoolVal(const char* v) {
     return (strcmp(v, "1") == 0 || _stricmp(v, "true") == 0 || _stricmp(v, "yes") == 0);
 }
 
+// "auto" or -1 gives -1.
+static int ParseAutoBool(const char* v) {
+    if (_stricmp(v, "auto") == 0 || strcmp(v, "-1") == 0) return -1;
+    return ParseBoolVal(v) ? 1 : 0;
+}
+
+// Which threads: "main", "render", 1 for both, 0 for neither, or auto.
+static int ParseThreadMask(const char* v) {
+    if (_stricmp(v, "main") == 0) return kSchedMain;
+    if (_stricmp(v, "render") == 0) return kSchedRender;
+    const int on = ParseAutoBool(v);
+    return on == 1 ? kSchedMain | kSchedRender : on;
+}
+
 static bool CheckSafeModeLaunch() {
     int count = 0;
     wchar_t** arguments = CommandLineToArgvW(GetCommandLineW(), &count);
@@ -47,7 +61,7 @@ static bool CheckSafeModeLaunch() {
     return safeMode;
 }
 
-static void ParseIniFile(const wchar_t* iniPath) {
+static void ParseIniFileImpl(const wchar_t* iniPath) {
     FILE* f = _wfopen(iniPath, L"rb");
     if (!f) return;
     char line[512];
@@ -82,11 +96,22 @@ static void ParseIniFile(const wchar_t* iniPath) {
             int n = atoi(val);
             if (n >= 0) g_cfg.profileFromFrame = n;
         }
+        else if (_stricmp(key, "ProfileEveryMs") == 0) {
+            double d = atof(val);
+            if (d >= 0.0 && d <= 100.0) g_cfg.profileEveryMs = d;
+        }
         else if (_stricmp(key, "TimerRes05ms") == 0) g_cfg.timerRes05ms = ParseBoolVal(val);
         else if (_stricmp(key, "DisableEcoQoS") == 0) g_cfg.disableEcoQoS = ParseBoolVal(val);
-        else if (_stricmp(key, "PinThreads") == 0) g_cfg.pinThreads = ParseBoolVal(val);
+        else if (_stricmp(key, "ProcessPriority") == 0) g_cfg.processPriority = ParseAutoBool(val);
+        else if (_stricmp(key, "ThreadPriority") == 0) g_cfg.threadPriority = ParseThreadMask(val);
+        else if (_stricmp(key, "Mmcss") == 0) g_cfg.mmcss = ParseThreadMask(val);
+        else if (_stricmp(key, "PinMainRender") == 0) g_cfg.pinMainRender = ParseAutoBool(val);
+        else if (_stricmp(key, "PinTbbWorkers") == 0) g_cfg.pinTbbWorkers = ParseAutoBool(val);
+        else if (_stricmp(key, "PinThreads") == 0) g_cfg.pinThreads = ParseAutoBool(val);
         else if (_stricmp(key, "TbbOptimize") == 0) g_cfg.tbbOptimize = ParseBoolVal(val);
         else if (_stricmp(key, "TbbThreads") == 0) g_cfg.tbbThreads = atoi(val);
+        else if (_stricmp(key, "TbbSpin") == 0) g_cfg.tbbSpin = ParseAutoBool(val);
+        else if (_stricmp(key, "TbbWorkerPriority") == 0) g_cfg.tbbWorkerPriority = ParseAutoBool(val);
         else if (_stricmp(key, "PythonGcOpt") == 0) g_cfg.pythonGcOpt = ParseBoolVal(val);
         else if (_stricmp(key, "PythonEnterOpt") == 0) g_cfg.pythonEnterOpt = ParseBoolVal(val);
         else if (_stricmp(key, "MarkerIdleOpt") == 0) g_cfg.markerIdleOpt = ParseBoolVal(val);
@@ -127,7 +152,7 @@ void InitCpuOptConfigAndLog(HMODULE selfModule) {
 
     wchar_t iniPath[MAX_PATH] = {};
     _snwprintf_s(iniPath, MAX_PATH, _TRUNCATE, L"%s\\wot_cpu_opt.ini", g_win64Dir);
-    ParseIniFile(iniPath);
+    ParseIniFileImpl(iniPath);
 
     _snwprintf_s(g_logPath, MAX_PATH, _TRUNCATE, L"%s\\wot_cpu_opt.log", g_win64Dir);
     if (g_cfg.logLevel > 0) {
@@ -142,6 +167,7 @@ void InitCpuOptConfigAndLog(HMODULE selfModule) {
     }
 }
 
+void ParseCpuOptIni(const wchar_t* iniPath) { ParseIniFileImpl(iniPath); }
 const CpuOptConfig& GetCpuOptConfig() { return g_cfg; }
 const wchar_t* GetWin64Dir() { return g_win64Dir; }
 bool IsTargetGameExe() { return g_isWotExe; }

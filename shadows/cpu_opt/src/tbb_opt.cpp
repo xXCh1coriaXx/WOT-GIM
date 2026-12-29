@@ -33,8 +33,9 @@ static unsigned __stdcall TbbWorkerEntryWrapper(void* rawArg) {
     void* realArg = arg->realArg;
     HeapFree(GetProcessHeap(), 0, arg);
 
-    PinThreadToPCores(GetCurrentThread());
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
+    if (GetSchedPolicy().pinWorkers) PinThreadToPCores(GetCurrentThread());
+    SetThreadPriority(GetCurrentThread(), GetCpuOptConfig().tbbWorkerPriority == 1 ? THREAD_PRIORITY_ABOVE_NORMAL
+                                                                                  : THREAD_PRIORITY_NORMAL);
     InterlockedIncrement(&g_workerCount);
     int slot = 0;
     while (slot < kMaxTbbWorkers &&
@@ -63,6 +64,18 @@ static uintptr_t __cdecl Hook_TbbBeginThreadEx(
     }
     return ret;
 }
+
+// Main and TBB workers together when TbbThreads=0: two P cores stay free for render and the driver, as with the 4
+// measured on 6 P cores, and more than 4 is not taken without a measurement.
+static constexpr int AutoTbbThreads(const CpuTopology& topo) {
+    const int free = topo.pPhysicalCount - 2;
+    return topo.pPhysicalCount == 0 || free > 4 ? 4 : free < 3 ? 3 : free;
+}
+static_assert(AutoTbbThreads({{}, 6, 6, 12, 0x3f, 0x3ffc0}) == 4);  // 6 P + 12 E cores
+static_assert(AutoTbbThreads({{}, 12, 6, 0, 0xfff, 0}) == 4);      // 6 cores with SMT
+static_assert(AutoTbbThreads({{}, 8, 4, 0, 0xff, 0}) == 3);        // 4 cores with SMT
+static_assert(AutoTbbThreads({{}, 32, 16, 0, 0, 0}) == 4);
+static_assert(AutoTbbThreads({}) == 4);                             // nothing could be read
 
 static int ClampTbbThreads(int requested) {
     if (g_targetTbbThreads <= 0) return requested;
@@ -148,13 +161,7 @@ static void PatchTbbSpinWindow(HMODULE hTbb) {
 void InitTbbOptimizer(HMODULE tbbModOverride, HMODULE callerModOverride) {
     const CpuOptConfig& cfg = GetCpuOptConfig();
     const CpuTopology& topo = GetCpuTopology();
-    if (cfg.tbbThreads > 0) {
-        g_targetTbbThreads = cfg.tbbThreads;
-    } else if (topo.pCoreCount > 2) {
-        g_targetTbbThreads = topo.pCoreCount - 2; // leave 2 P-cores for Main + Render
-    } else {
-        g_targetTbbThreads = 4;
-    }
+    g_targetTbbThreads = cfg.tbbThreads > 0 ? cfg.tbbThreads : AutoTbbThreads(topo);
 
     HMODULE hTbb = tbbModOverride ? tbbModOverride : GetModuleHandleW(L"tbb.dll");
     HMODULE hCaller = callerModOverride ? callerModOverride : GetModuleHandleW(nullptr);
@@ -164,9 +171,9 @@ void InitTbbOptimizer(HMODULE tbbModOverride, HMODULE callerModOverride) {
         if (HookModuleIAT(hTbb, "api-ms-win-crt-runtime-l1-1-0.dll", "_beginthreadex",
                           reinterpret_cast<void*>(&Hook_TbbBeginThreadEx), &origBt)) {
             if (origBt) g_origBeginThreadEx = reinterpret_cast<PFN_beginthreadex>(origBt);
-            OptLog(1, "Hooked tbb.dll!_beginthreadex IAT (pin TBB workers to P-cores)");
+            OptLog(1, "Hooked tbb.dll!_beginthreadex IAT (TBB worker scheduling)");
         }
-        PatchTbbSpinWindow(hTbb);
+        if (cfg.tbbSpin != 0) PatchTbbSpinWindow(hTbb);
     }
 
     if (hCaller) {
