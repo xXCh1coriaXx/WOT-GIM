@@ -17,6 +17,7 @@ REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
 from shadows import patch_water_effects  # noqa: E402
 from shadows import profile_apply as spg  # noqa: E402
+from shadows import wet_tanks  # noqa: E402
 import shadows  # noqa: E402
 from unified import unified_core as core  # noqa: E402
 from textures.scripts import wot_common  # noqa: E402
@@ -24,6 +25,7 @@ from tests._rust_host import RustHostServer  # noqa: E402
 
 TERRAIN = "res/system/data/terrain2.xml"
 TRACKSLIP = patch_water_effects.TRACKSLIP_WOTMOD_MEMBER
+WET_PRESETS = {f"res/{member}" for members in wet_tanks.WET_PRESETS.values() for member in members}
 
 
 from unified.core import deployer as core_deployer, recipe as core_recipe  # noqa: E402
@@ -174,6 +176,7 @@ class CoreBuildToggleTests(unittest.TestCase):
             mock.patch.object(core_recipe, "_patch_terrain2_bytes", side_effect=lambda raw: (raw, None)),
             mock.patch.object(patch_water_effects, "verified_water_package",
                               side_effect=lambda client: self._zip_bytes({TRACKSLIP: b"water"})),
+            mock.patch.object(core_recipe, "make_wet_tank_presets", return_value=dict.fromkeys(WET_PRESETS, b"wet")),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -242,7 +245,7 @@ class CoreBuildToggleTests(unittest.TestCase):
         res = core.build_unified_core_wotmod(str(self.game), cfg, str(self.out))
         names = set(res["entries"])
         self.assertFalse([n for n in names if n.startswith("res/shaders/")])
-        self.assertNotIn(TRACKSLIP, names)
+        self.assertFalse(({TRACKSLIP} | WET_PRESETS) & names)
         self.assertIn("res/engine_config.xml", names)
         self.assertIn("res/system/data/texture_detail_levels.xml", names)
         self.assertFalse([n for n in names if "/foam_" in n])
@@ -252,10 +255,10 @@ class CoreBuildToggleTests(unittest.TestCase):
     def test_each_toggle_is_independent(self):
         names, _, _ = self._build(dynamic_shadows=True)
         self.assertTrue(any(n.startswith("res/shaders/") for n in names))
-        self.assertNotIn(TRACKSLIP, names)
+        self.assertFalse(({TRACKSLIP} | WET_PRESETS) & names)
         self.assertNotIn(TERRAIN, names)
         names, _, _ = self._build(water_effects=True)
-        self.assertIn(TRACKSLIP, names)
+        self.assertLessEqual({TRACKSLIP} | WET_PRESETS, names)
         self.assertFalse(any(n.startswith("res/shaders/") for n in names))
         names, _, _ = self._build(terrain_visuals=True)
         self.assertIn(TERRAIN, names)

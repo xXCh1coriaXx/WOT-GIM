@@ -2,6 +2,13 @@
 
 ## 2.1.0 (in development)
 
+**Water and wet tanks** (measured on captured frames; not tried in the game yet)
+
+- **Steadier water:** with **Enhanced water surface, waves & foam** on, glints and reflections on moving water shimmer about 30% less at the same GPU cost. Small waves look slightly softer.
+- **Moving tanks in water reflections** no longer leave holes in front of them and a ghost behind them.
+- **Reflection brightness:** blurred reflections were up to 3% too dark and slightly yellow; they now keep the scene's brightness.
+- **Wet hulls last longer:** with **Water trails for every tank** on, a tank leaves a ford with a wetter lower hull that dries over two and a half minutes, exposed plates first and crevices last, instead of being dry after about 20 seconds. A tank standing in water stays wet. No GPU cost.
+
 **Tank shadows** (needs **High-resolution shadows** and **Adaptive sniper shadows**; not tried in the game yet)
 
 - **Zoomed and moving:** the sharp shadow area now stays still while a tank moves inside it, so shadow edges flicker much less.
