@@ -86,11 +86,12 @@ float3 wave(Texture2D a,Texture2D b,SamplerState sa,SamplerState sb,Layer l,floa
     return normalize(float3(dot(float2(l.turn.x,-l.turn.y),n.xy),n.z,dot(l.turn.yx,n.xy)));
 }
 // Fades a layer to a flat, rougher surface as its texels get smaller than a pixel. It starts two mips early: the slope
-// moves the reflection by many pixels, so waves shimmer well before their own texels alias. xyz: normal, w: roughness.
+// moves the reflection by many pixels, so waves shimmer well before their own texels alias. A faster fade calms the water
+// further but irons distant waves flat. xyz: normal, w: roughness.
 float4 settle(float3 n,float4 scale,float amplitude,float footprint,out float level){
     float tile=scale.z*scale.x*.00390625;
     level=.5*log2(footprint/(tile*tile));
-    float faded=saturate((level+2)*.2);
+    float faded=saturate((level+2)*.15);
     n=normalize(lerp(n,UP,faded));
     n.y/=max(scale.w,1e-5);
     return float4(normalize(amplitude*(n-UP)+UP),saturate(scale.w)*faded*amplitude);
@@ -322,20 +323,20 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
     float3 shine=shadow*clamp(light*(lit*spec),0,200000);
 
     // The reflection is read off the wave slope, nearer the centre when that lands on something in front of the water.
-    float blur=2*lerp(rough,1,saturate(foam*50));
+    float calm=2*lerp(rough,1,saturate(foam*50));
     float bend=sqrt(max(min(cb3[8].x,cb3[9].y),1))*10/(p.x*cb3[0].z+p.y*cb3[1].z+p.z*cb3[2].z+cb3[3].z);
     float2 slope=(N.x*cb3[0].xz+N.z*cb3[2].xz)*bend;
     float cap=rcp(max(length(slope)/SLOPE_LIMIT,1));
     slope*=cap;bend*=cap*screen;
     // Waves spread neighbouring pixels over the half-size reflection, so read the mip that covers most of that spread.
-    // Two levels sharper than a full average (TAA does the rest), and only mips 0 to 3 are filled.
-    blur=clamp(.5*log2(bend*bend*max(dot(Nx,Nx),dot(Ny,Ny)))-3.4,blur,3);
+    // Three levels sharper than a full average (TAA does the rest), and only mips 0 to 3 are filled.
+    float blur=clamp(.5*log2(bend*bend*max(dot(Nx,Nx),dot(Ny,Ny)))-4.4,calm,3);
     float2 at=clamp(uv+slope,0,texLimit);
     float3 hit=eye-worldAt(at-cb1[3].xy,saturate(at)*texScale);
     [branch] if(dot(hit,hit)<dist2){
         at=clamp(uv-.5*slope,0,texLimit);
         hit=eye-worldAt(at-cb1[3].xy,saturate(at)*texScale);
-        if(dot(hit,hit)<dist2)at=uv;
+        if(dot(hit,hit)<dist2){at=uv;blur=calm;}
     }
     float3 reflection=tReflection.SampleLevel(sReflection,at,blur).xyz;
     float open=1-foam;open*=open;open*=open;

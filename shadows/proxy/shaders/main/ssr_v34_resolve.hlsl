@@ -86,7 +86,7 @@ float4 main(float4 position : SV_Position, float3 unused : TEXCOORD0, float2 uv 
                 motion = 0.55;
             }
         } else {
-            // Water is a clean mirror: when all five hits agree and the history does not, the reflected object moved.
+            // Water is a clean mirror: history outside the range of the five current hits means the reflected object moved.
             // Averaging then left holes in front of a moving tank's reflection and a ghost behind it.
             float4 near = float4(h0.w, h1.w, h2.w, h3.w);
             float2 low2 = min(near.xy, near.zw), high2 = max(near.xy, near.zw);

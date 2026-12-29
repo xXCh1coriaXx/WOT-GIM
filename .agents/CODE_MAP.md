@@ -41,7 +41,7 @@ setup_assistant.py: directml_version:55,webview2_version:77,+5
 types.py: ShadowsConfig:6,Config:30,+2
 unified_core.py: main:110
 uninstall_restore.py: read_applied_clients:11,drop_undo_files:22,+1
-verify_unified.py: get_git_info:94,get_unified_status:631,+2
+verify_unified.py: get_git_info:95,get_unified_status:632,+2
 worker.py: build_parser:1104,main:1181
 
 ## textures/scripts/

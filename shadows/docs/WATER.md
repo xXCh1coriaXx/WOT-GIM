@@ -1,26 +1,35 @@
 # Water, reflections and wet hulls
 
-Measured on 34 consecutive F10 captures (canada_a replay, 1440p, RX 9070 XT): burst A 8283-8290 (shore, sun glitter), burst B 17098-17105 (tank in a lake). Offline only.
+Measured offline on F10 captures (RX 9070 XT, 1440p): 34 from one canada_a replay, two of them runs of 8 consecutive frames (burst A 8283-8290, shore and sun glitter; burst B 17098-17105, tank in a lake), plus three older captures from other battles. Not seen in the game yet.
 
 ## Why water shimmered
 
 Terms swapped out one at a time, each frame of a burst through a simulated TAA, against a supersampled reference:
 
 - Main cause: the distorted reflection lookup. Neighbouring pixels land many texels apart on the half-size reflection, but the mip came from roughness alone. `water_surface.hlsl` now adds the slope spread (`Nx`, `Ny`, projected by `bend`).
-- Then the sun glint and a little Fresnel: waves aliased before their own texels did. `settle()` fades a layer from two mips early, over five mips.
+- Then the sun glint and a little Fresnel: waves aliased before their own texels did. `settle()` fades a layer from two mips early, over almost seven mips.
 - Foam: almost nothing in these frames.
 
-| After TAA, shipped to new | Burst A (8285) | Burst B (17100) |
-|---|---|---|
-| Flicker | .00391 to .00286 (-27%) | .00202 to .00138 (-32%) |
-| Aliasing error | .0228 to .0154 | .0135 to .0085 |
-| Detail (reference .0176, .0118) | .0184 to .0141 | .0125 to .0092 |
+Shipped to new, water pixels only. Flicker: frame-to-frame change after TAA over 8 jitters. Errors: against 64 samples per pixel of the shipped shader, for one frame and for the mean of the 8 jitters. Detail: local contrast against that reference.
 
-Trade-off: slightly softer than the reference. The `-3.4` mip offset sets it (higher is sharper and noisier). Only mips 0 to 3 of the reflection are filled.
+| Frame (water variant) | Flicker | One-frame error | 8-jitter error | Detail |
+|---|---|---|---|---|
+| 8285 (DASX) | -19% | .0162 to .0152 | .0027 to .0089 | +4% to -9% |
+| 17100 (DASX) | -22% | .0095 to .0087 | .0019 to .0054 | +6% to -10% |
+| 2521 (DASX) | -15% | .0132 to .0122 | .0025 to .0067 | +6% to -7% |
+| 16492 (AX, one wave layer) | -15% | .0065 to .0073 | .0012 to .0044 | +4% to -6% |
+| 4376 (DASCX) | -4% | .0052 to .0063 | .0008 to .0042 | +4% to -8% |
+| 10943, not used for tuning | -16% | .0118 to .0113 | .0022 to .0060 | +5% to -6% |
+| 21947, not used for tuning | -11% | .0067 to .0069 | .0013 to .0035 | +5% to -3% |
+| 47564, not used for tuning | -16% | .0069 to .0068 | .0014 to .0036 | +6% to -7% |
+| 51611, not used for tuning, calm | 0% | .0012 to .0013 | .0003 to .0004 | +2% to +3% |
 
-- Mips lost 1.5% light (blue 3%) because R11G11B10F writes cut the low bits. The filter rounds, also before the texture write.
-- `ssr_v34_resolve.hlsl`, water only: history alpha was never compared, so a moving tank left holes ahead of its reflection and a ghost behind. History is dropped when it lies more than 0.35 outside all five current hits. Solid surfaces keep the old rule; what leaves the screen cannot be reflected.
-- Cost, 60 interleaved runs, normalised by unchanged passes: water, resolve and filter together -0.74% on both frames.
+- Trade-off: less shimmer for a small loss of accuracy once TAA has settled. Distant small waves are flatter than the reference.
+- Two constants set it: `.15` in `settle()` (higher calms and flattens distant waves) and the `-4.4` mip offset (higher is softer). Tuned on burst A and B alone, `.2` and `-3.4` cut flicker by 27% and 32% but raised the one-frame error on every frame above, by 16% to 41%. Check any new value on captures from several battles.
+- Only these variants and their `F` twins were drawn; all 96 compile. Only mips 0 to 3 of the reflection are filled.
+- R11G11B10F writes cut the low bits, so each reflection mip lost another 1.5% light (blue 3%): 4.5% (blue 9%) at mip 3. The filter rounds, also before the texture write.
+- `ssr_v34_resolve.hlsl`, water only: history alpha was never compared, so a moving tank left holes ahead of its reflection and a ghost behind. History is dropped when it lies more than 0.35 outside the range of the five current hits. In burst B, history lag fell 11% (18% around the tank) and frame-to-frame change rose 8%, because about 0.5% of water pixels also drop good history. Solid surfaces keep the old rule; what leaves the screen cannot be reflected.
+- Cost, 40 interleaved runs: water, resolve and filter together -0.6% (8285) and -0.5% (17100), water alone -0.6% (16492). All within noise: no slower.
 - Rejected: more normal-map mip bias, no fine ripples, extra taps, quad averaging, glint compression, flatter Fresnel.
 
 ## Wet hulls
