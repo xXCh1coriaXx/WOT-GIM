@@ -16,7 +16,7 @@ const previews = {
   fast_taa: ["taa/Cliff-Stock", "taa/Cliff-V8", "TAA V8", "compareTaa"],
 };
 const scenes = { water_effects: "06", terrain_visuals: "02", particle_optimization: "08",
-  foliage_cull: "07", soft_scenery_shadows: "10", sharp_scenery_shadows: "10" };
+  soft_scenery_shadows: "10", sharp_scenery_shadows: "10" };
 // Real replay frames, each with its caption.
 const shots = {
   ssr_surface_reflections: ["ice-stock-vs-gim", "Left: stock game. Right: WoT G.I.M"],

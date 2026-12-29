@@ -1184,7 +1184,6 @@ fn inspect_native_shadow(
     let want_sss = shadows.get("own_tank_sss").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_fast_taa = shadows.get("fast_taa").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_taa_sharpness = shadow_int(shadows, "taa_sharpness");
-    let want_foliage = shadows.get("foliage_cull").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_reflections = ["screen_space_reflections", "ssr_surface_reflections", "ssr_water_reflections", "ssr_water_shader"]
         .map(|key| shadows.get(key).and_then(Value::as_bool).unwrap_or(false));
     let want_logs = shadows.get("diagnostic_logs").and_then(|v| v.as_bool()).unwrap_or(true);
@@ -1231,7 +1230,6 @@ fn inspect_native_shadow(
     let ini_own_tank_sss = ini_on("OwnTankSSS", 0);
     let ini_fast_taa = ini_on("FastTAA", 0);
     let ini_taa_sharpness = i64::from(ini_int("TAASharpness", 0).min(10));
-    let ini_foliage = ini_on("FoliageOcclusionCull", 0);
     // The proxy ignores the parts unless SSRv34 is on.
     let ini_ssr_v34 = ini_on("SSRv34", 0);
     let ini_reflections = [
@@ -1265,7 +1263,6 @@ fn inspect_native_shadow(
             && ini_own_tank_sss == want_sss
             && ini_fast_taa == want_fast_taa
             && ini_taa_sharpness == want_taa_sharpness
-            && ini_foliage == want_foliage
             && ini_reflections == want_reflections
             && ini_logs == want_logs
     } else {
@@ -1293,7 +1290,6 @@ fn inspect_native_shadow(
     let focus_active = atlas_active && ini_sniper_shadow_focus;
     let sss_active = atlas_active && ini_own_tank_sss;
     let fast_taa_active = atlas_active && ini_fast_taa;
-    let foliage_active = atlas_active && ini_foliage;
     let [ssr_active, surfaces_active, water_active, water_shader_active] = ini_reflections.map(|on| atlas_active && on);
 
     let native_shadow = json!({
@@ -1331,7 +1327,6 @@ fn inspect_native_shadow(
             "sniper_shadow_focus" => focus_active,
             "own_tank_sss" => sss_active,
             "fast_taa" => fast_taa_active,
-            "foliage_cull" => foliage_active,
             "screen_space_reflections" => ssr_active,
             "ssr_surface_reflections" => surfaces_active,
             "ssr_water_reflections" => water_active,
@@ -1347,7 +1342,6 @@ fn inspect_native_shadow(
             "sniper_shadow_focus" => proxy_matches && focus_active == want,
             "own_tank_sss" => proxy_matches && sss_active == want,
             "fast_taa" => proxy_matches && fast_taa_active == want,
-            "foliage_cull" => proxy_matches && foliage_active == want,
             "screen_space_reflections" | "ssr_surface_reflections" | "ssr_water_reflections" | "ssr_water_shader" => {
                 proxy_matches && active == want
             }

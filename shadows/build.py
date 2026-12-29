@@ -493,7 +493,6 @@ def main() -> None:
                 own_tank_sss=installed_ini.own_tank_sss if ini_path.is_file() else False,
                 fast_taa=installed_ini.fast_taa if ini_path.is_file() else False,
                 taa_sharpness=installed_ini.taa_sharpness if ini_path.is_file() else ProxySettings().taa_sharpness,
-                foliage_cull=installed_ini.foliage_cull if ini_path.is_file() else False,
                 ssr_v34=installed_ini.ssr_v34 if ini_path.is_file() else False,
                 ssr_surfaces=installed_ini.ssr_surfaces if ini_path.is_file() else True,
                 ssr_water_rec=installed_ini.ssr_water_rec if ini_path.is_file() else True,

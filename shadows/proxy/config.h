@@ -49,8 +49,6 @@ struct ProxyConfig {
     bool ssrWaterRec;
     // Our water surface shader in place of the game's (water_surface.cpp). Needs ssrV34.
     bool waterSurface;
-    // Skip SpeedTree leaf triangles hidden behind last frame's depth (foliage_cull.cpp).
-    bool foliageCull;
     // Same picture for less GPU work (empty_pass.cpp, fast_surfaces.cpp).
     bool losslessGpuOpt;
 };

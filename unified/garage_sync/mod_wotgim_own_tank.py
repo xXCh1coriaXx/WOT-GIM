@@ -4,6 +4,7 @@
 import math
 import mmap
 import os
+import re
 import struct
 import time
 
@@ -45,6 +46,8 @@ SHM_OBB_MAX = 3
 SHM_FLOATS_PER_OBB = 16
 SHM_FLAG_ACTIVE = 1  # the own-tank boxes are valid
 SHM_FLAG_REPLAY = 2  # a battle replay is playing: the proxy may spend more on tank shadows
+
+PROXY_INI = 'win64/eu_shadow_proxy.ini'  # from the game folder, where the client runs
 
 _ACTIVE_INTERVAL = 0.0
 _IDLE_INTERVAL = 0.25
@@ -540,9 +543,19 @@ def _tick():
             _cb_id = None
 
 
+def _switched_off(ini_path=PROXY_INI):
+    """The proxy reads this setting once, at launch, and never looks at the boxes when it is 0. No file: not known."""
+    try:
+        with open(ini_path, 'rb') as ini:
+            value = re.search(br'(?im)^[ \t]*OwnTankSSS[ \t]*=[ \t]*(\d+)', ini.read())
+        return value is not None and int(value.group(1)) == 0
+    except (EnvironmentError, ValueError):
+        return False
+
+
 def init():
     global _publisher, _cb_id, _running
-    if _running:
+    if _running or _switched_off():
         return
     try:
         pub = _ShmPublisher()

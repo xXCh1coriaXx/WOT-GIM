@@ -38,6 +38,7 @@
 | Front-face caster draw | Worse; keep targeted back-face rule. |
 | Tank/building parallax | No height maps; terrain relief unverified. |
 | `0x32cef20` query early abort | Early `S_FALSE` forces `0xffff` overdraw. `DONOTFLUSH` retries are safe (2 s). |
+| Foliage occlusion culling | Removed: 0 ms saved, holes in leaves (`docs/PERFORMANCE.md`). |
 | Render-thread wake-up | 0.005 ms; wait = GFx work. |
 | SHD-013 rejected | AMD: `nvidia` `HIGHEST_DEPTH` (slower), atlas bounds (+1.7–6.2%), `kFastTankShadow` MAD (+0%), #7 branches/qBlend, `float3` quintic `Fade` (+14.3%), null caster PS (+1%), OBB near-clip/pow LUT (0 ms), replay `DrawInstancedIndirect` (+35–58%), 8×8 tile jump (+41–126%), non-`pow` `linearStep` (5 px diff). |
 

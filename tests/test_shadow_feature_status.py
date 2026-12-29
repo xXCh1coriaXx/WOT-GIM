@@ -102,7 +102,7 @@ class VfsFeatureTests(NativeFixture):
             "water_effects", "terrain_visuals", "particle_optimization",
             "screen_space_reflections", "ssr_surface_reflections", "ssr_water_reflections", "ssr_water_shader",
             "exe_shadow_patch", "extend_shadow_detail", "universal_atlas",
-            "sharp_scenery_shadows", "sniper_shadow_focus", "own_tank_sss", "fast_taa", "foliage_cull", "cpu_opt"])
+            "sharp_scenery_shadows", "sniper_shadow_focus", "own_tank_sss", "fast_taa", "cpu_opt"])
 
     def test_particle_optimization_states_and_duplicate_standalone_mods(self):
         off, _ = self.features(cfg())

@@ -296,13 +296,6 @@ SHADERS = {
         ("kFastTankShadow", "../../../shadow_resolve.hlsl", "main", "ps_5_0",
          ("MAD(a, b, c) mad(a, b, c)", *(f"{name} {value}" for name, value in _resolve_defines(TANK_SHADOW_STAGE).items()))),
     ),
-    "foliage_cull": (
-        ("kFoliageGsPrepass", "foliage_cull.hlsl", "gs_prepass", "gs_5_0", ()),
-        ("kFoliageGsShade", "foliage_cull.hlsl", "gs_shade", "gs_5_0", ()),
-        ("kFoliageCsCapture", "foliage_cull.hlsl", "cs_capture", "cs_5_0", ()),
-        ("kFoliageCsBase", "foliage_cull.hlsl", "cs_base", "cs_5_0", ()),
-        ("kFoliageCsReduce", "foliage_cull.hlsl", "cs_reduce", "cs_5_0", ()),
-    ),
 }
 
 
@@ -593,7 +586,6 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         PROXY_DIR / "used_tiles.cpp",
         PROXY_DIR / "unread_copy.cpp",
         PROXY_DIR / "scenery_shadow.cpp",
-        PROXY_DIR / "foliage_cull.cpp",
         PROXY_DIR / "pass_checks.cpp",
         PROXY_DIR / "empty_pass.cpp",
         PROXY_DIR / "grading_copy.cpp",
@@ -1381,41 +1373,6 @@ def run_scenery_shadow_test(out_dll: Path, out_test: Path, client: Path) -> None
     print("[PASS] scenery shadows: the shortcut (NVIDIA) and fast filter (AMD) draw what the filter draws")
 
 
-def run_foliage_cull_test(out_dll: Path, out_test: Path, client: Path) -> None:
-    from shadows.effect import extract_stages  # noqa: PLC0415
-
-    with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg:
-        with ZipFile(BytesIO(pkg.read("shaders/speedtree/wg_spt_leaves.10.dx11.fxo"))) as fxo:
-            leaf_vs = extract_stages(fxo.read("effect"))[4]
-        with ZipFile(BytesIO(pkg.read("shaders/auxiliary/hierarchical_z.10.dx11.fxo"))) as fxo:
-            pyramid_ps = extract_stages(fxo.read("effect"))[8]
-    for enabled, brand in ((1, "amd"), (1, "nvidia"), (0, "amd")):
-        runs = bool(enabled) and brand != "nvidia"  # it costs NVIDIA cards more than it saves
-        with TemporaryDirectory(prefix="eu_shadow_proxy_foliage_") as tmp_dir:
-            tmp = Path(tmp_dir)
-            shutil.copy2(out_dll, tmp / "d3d11.dll")
-            shutil.copy2(out_test, tmp / "test_proxy.exe")
-            (tmp / "leaf_vs.dxbc").write_bytes(leaf_vs)
-            (tmp / "pyramid_ps.dxbc").write_bytes(pyramid_ps)
-            (tmp / "eu_shadow_proxy.ini").write_text(
-                f"[ShadowProxy]\nEnabled=1\nFoliageOcclusionCull={enabled}\nSniperShadowFocus=0\nLogLevel=2\n",
-                encoding="ascii")
-            print(f"--- Running WARP test: foliage occlusion cull (FoliageOcclusionCull={enabled}, {brand}) ---")
-            run_cmd([str(tmp / "test_proxy.exe"), "--check-foliage-cull", str(tmp), str(enabled), *vendor_option(brand)],
-                    env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
-            log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
-            expected = ("Foliage cull leaf VS b5ff76de0506ac02 registered", "Depth pyramid PS registered",
-                        "Foliage cull: pyramid 256x128", "Foliage cull: first culled leaf draw (kind 1)")
-            if f"FoliageOcclusionCull={enabled}" not in log:
-                raise RuntimeError("Proxy did not log the FoliageOcclusionCull setting")
-            for line in expected:
-                # The pyramid shader is noted whenever the option is on.
-                if (line in log) != (bool(enabled) if line.startswith("Depth pyramid") else runs):
-                    raise RuntimeError(f"Foliage cull log is wrong about: {line}")
-            if ("Foliage cull: off on NVIDIA cards" in log) != (bool(enabled) and not runs):
-                raise RuntimeError("Foliage cull did not follow the graphics card")
-
-
 def run_own_tank_sss_test(out_dll: Path, out_test: Path) -> None:
     for own_tank_sss in (1, 0):
         with TemporaryDirectory(prefix="eu_shadow_proxy_sss_") as tmp_dir:
@@ -1435,6 +1392,8 @@ def run_own_tank_sss_test(out_dll: Path, out_test: Path) -> None:
                 raise RuntimeError("Proxy did not log the OwnTankSSS setting")
             if own_tank_sss and any(f"mode={mode}" not in log for mode in ("fallback", "OBB", "replay")):
                 raise RuntimeError("Proxy did not log every own-tank SSS mode")
+            if log.count("replay buffers made") != own_tank_sss:
+                raise RuntimeError("Own-tank SSS did not keep its replay buffers between frames")
 
 
 def run_query_poll_test(out_dll: Path, out_test: Path) -> None:
@@ -1490,7 +1449,6 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
     run_copies_test(out_dll, out_test, client)
     run_scenery_shadow_test(out_dll, out_test, client)
     run_tank_shadow_test(out_dll, out_test, client)
-    run_foliage_cull_test(out_dll, out_test, client)
     run_scenery_detail_test(out_test, client)
     stage7_dxbc = extract_patched_stage7_dxbc(client)
     dll_bytes = out_dll.read_bytes()

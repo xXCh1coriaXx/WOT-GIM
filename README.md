@@ -93,7 +93,6 @@ You need Windows 10 or 11 (64-bit), World of Tanks EU and about 20 GB of free sp
 | <!--opt:own_tank_sss-->**Crisp own-tank shadows** | Fine shadows on your own tank ¹ | Game program, experimental |
 | <!--opt:particle_optimization-->**Particle optimization V3** | Cheaper smoke and fire | Mod, experimental |
 | <!--opt:fast_taa-->**TAA V8** | Faster anti-aliasing with adjustable sharpening ¹ | Game program, experimental |
-| <!--opt:foliage_cull-->**Faster bushes** | Skips hidden leaves on AMD cards; stays off on NVIDIA, where it costs more than it saves ¹ | Game program, experimental |
 
 ¹ Needs High-resolution shadows.
 

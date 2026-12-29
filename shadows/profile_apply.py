@@ -241,7 +241,6 @@ def stage_client_files(
             own_tank_sss=settings.own_tank_sss,
             fast_taa=settings.fast_taa,
             taa_sharpness=settings.taa_sharpness,
-            foliage_cull=settings.foliage_cull,
             ssr_v34=settings.ssr_v34,
             ssr_surfaces=settings.ssr_surfaces,
             ssr_water_rec=settings.ssr_water_rec,

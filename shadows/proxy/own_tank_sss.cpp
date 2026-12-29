@@ -342,6 +342,7 @@ bool Pass::EnsureReplayBuffers(ID3D11Device* device, UINT tilesX, UINT tilesY) {
     }
     m_replayTilesX = tilesX;
     m_replayTilesY = tilesY;
+    ProxyLog(2, "Own-Tank SSS: replay buffers made (%ux%u tiles)", tilesX, tilesY);
     return true;
 }
 
@@ -689,8 +690,8 @@ void Pass::ReleaseSnapshot() {
 }
 
 void Pass::ReleaseBorrowedTargets() {
+    // The replay buffers stay: they are the pass's own, and this runs at the end of every frame.
     ReleaseSnapshot();
-    ReleaseReplayBuffers();
     SafeRelease(m_gb0Srv);
     SafeRelease(m_gb1Srv);
     SafeRelease(m_gb0);

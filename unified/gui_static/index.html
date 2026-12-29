@@ -546,18 +546,6 @@
               <small class="muted" id="shTaaSharpnessDesc">0 = none, 10 = strongest. The comparison shows sharpness 0.</small>
             </div>
           </div>
-          <div class="option" data-option="foliage_cull">
-            <label class="option-main">
-              <input type="checkbox" role="switch" id="shFoliageCull" aria-describedby="shFoliageCullDesc" />
-              <span class="option-text">
-                <strong>Faster bushes</strong>
-                <span class="option-desc" id="shFoliageCullDesc">Skips bush and grass leaves hidden behind other leaves or terrain.</span>
-                <small class="field-hint warn" id="shFoliageCullHint" hidden></small>
-              </span>
-            </label>
-            <details class="option-more"><summary>More</summary><p>For AMD cards: looking through dense bushes costs much less GPU power. It does nothing on NVIDIA cards, where it costs more than it saves. A leaf can appear one frame late after a very fast camera move. Measured on saved frames only.</p></details>
-            <div class="sh-state" data-sh-state="foliage_cull"></div>
-          </div>
           </section>
 
             </div>
@@ -1386,7 +1374,7 @@
       <div class="modal-header"><h3 id="releaseTitle">What’s new in Beta 3</h3></div>
       <div class="modal-body">
         <p><strong>Tanks</strong> · Apply no longer fails on tanks whose normal maps are BC7.</p>
-        <p><strong>NVIDIA cards</strong> · Faster graphics code. Faster bushes now stays off on them, where it cost more than it saved.</p>
+        <p><strong>NVIDIA cards</strong> · Faster graphics code.</p>
         <p><strong>Camera Studio</strong> · Choose Cinema, Realistic, Action or Steady in the Camera tab. Custom brings back your manual motion settings for this replay.</p>
         <p><strong>Replay controls</strong> · Back starts at 5 seconds. For longer rewinds, restart and jump forward. Rewinding over 10 seconds can crash the game.</p>
         <p><strong>Apply</strong> · See elapsed time while changes install. Apply pending Camera Studio changes before opening a replay.</p>

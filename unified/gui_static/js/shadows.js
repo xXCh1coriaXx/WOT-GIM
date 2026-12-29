@@ -128,7 +128,6 @@ import { patchDayLine } from "./apply.js";
     "sharp_scenery_shadows",
     "particle_optimization",
     "fast_taa",
-    "foliage_cull",
     "ssr_water_shader",
   ]);
 
@@ -164,11 +163,6 @@ import { patchDayLine } from "./apply.js";
       gpu: "−11.5% GPU time",
       scope: "Saved frames · 1440p · DEV-013",
       detail: "TAA V8 across 7 interleaved scenes: 175.4 µs vs 198.3 µs stock (DEV-013). About 70 MB VRAM at 2560×1440. Saved frames only; live check open.",
-    },
-    foliage_cull: {
-      status: "Not measured in battle",
-      scope: "Saved frames",
-      detail: "In-battle GPU saving is not measured yet.",
     },
     cpu_opt: {
       status: "No fixed VRAM/GPU cost",

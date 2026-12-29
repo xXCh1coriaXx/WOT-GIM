@@ -187,7 +187,6 @@ def apply_native_profile(game_dir: str, config: dict[str, Any], out_dir: str = D
         own_tank_sss=bool(shadows.get("own_tank_sss", False)),
         fast_taa=bool(shadows.get("fast_taa", False)),
         taa_sharpness=shadow_int(shadows, "taa_sharpness"),
-        foliage_cull=bool(shadows.get("foliage_cull", False)),
         ssr_v34=bool(shadows.get("screen_space_reflections", False)),
         ssr_surfaces=bool(shadows.get("ssr_surface_reflections", False)),
         ssr_water_rec=bool(shadows.get("ssr_water_reflections", False)),

@@ -22,7 +22,7 @@ def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None, marker_idle=Fal
         'sticker_parks': 0, 'sticker_unparks': 0,
         'dmg_kept': 0, 'descr_hits': 0, 'descr_misses': 0,
         'tab_loaded': 0, 'tab_skips': 0, 'tab_flushes': 0,
-        'slot_hits': 0, 'slot_misses': 0, 'vc_cache_hits': 0, 'cb_cache_hits': 0, 'sf_py_deferred': 0,
+        'slot_hits': 0, 'slot_misses': 0, 'vc_cache_hits': 0, 'sf_py_deferred': 0,
         'hud_queued': 0, 'hud_splits': 0, 'postmortem_warm': 0,
         'ribbons_queued': 0, 'msgs_queued': 0,
         'postmortem_queued': 0, 'action_markers_queued': 0,
@@ -580,35 +580,6 @@ def _wot_cpu_opt_install(enable_gc, enable_enter, log_path=None, marker_idle=Fal
         except Exception as e:
             if len(stats['errors']) < 8:
                 stats['errors'].append('vc_init:' + repr(e))
-
-        try:
-            from gui.Scaleform.managers.ColorSchemeManager import ColorSchemeManager as _CSM
-            _cb_cache = {}
-            _orig_get_cb = _CSM.getIsColorBlind
-
-            def _opt_get_cb(self, *args, **kwargs):
-                if not args and not kwargs:
-                    sid = id(self)
-                    if sid in _cb_cache:
-                        stats['cb_cache_hits'] += 1
-                        return _cb_cache[sid]
-                    res = _orig_get_cb(self)
-                    _cb_cache[sid] = res
-                    return res
-                return _orig_get_cb(self, *args, **kwargs)
-
-            _CSM.getIsColorBlind = _opt_get_cb
-            for _cm in ('update', 'onSettingsChanged', '_onSettingsChanged'):
-                _orig_cm = getattr(_CSM, _cm, None)
-                if _orig_cm is not None:
-                    def _make_cb_inval(fn):
-                        def _wrapped_cm(self, *args, **kwargs):
-                            _cb_cache.pop(id(self), None)
-                            return fn(self, *args, **kwargs)
-                        return _wrapped_cm
-                    setattr(_CSM, _cm, _make_cb_inval(_orig_cm))
-        except Exception:
-            pass
 
         try:
             import BigWorld as _BW

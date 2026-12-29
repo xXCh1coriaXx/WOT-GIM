@@ -688,10 +688,10 @@ test("apply summary names exact pending graphics options, combined native+CPU ch
   const subsetOff = run({
     status: { ...okStatus(), native_shadow: { ...nsBase, proxy_matches: false } },
     plan: { ...emptyPlan(), native_apply: true },
-    diff: { hasChanges: true, items: ["Graphics options"], payload: { patch: { shadows: { foliage_cull: false } } } },
-    shadows: { universal_atlas: true, foliage_cull: false },
+    diff: { hasChanges: true, items: ["Graphics options"], payload: { patch: { shadows: { sharp_scenery_shadows: false } } } },
+    shadows: { universal_atlas: true, sharp_scenery_shadows: false },
   });
-  assert.equal(subsetOff.text, "Turns off Faster bushes. Saves your settings too.");
+  assert.equal(subsetOff.text, "Turns off Extended scenery detail. Saves your settings too.");
 
   // Reverting a saved-pending option in draft omits it from the summary
   const reverted = run({
@@ -754,10 +754,10 @@ test("apply summary names exact pending graphics options, combined native+CPU ch
       diff: {
         hasChanges: true,
         items: ["Graphics options"],
-        payload: { patch: { shadows: { fast_taa: true, own_tank_sss: true, foliage_cull: true, cpu_opt: true } } },
+        payload: { patch: { shadows: { fast_taa: true, own_tank_sss: true, sharp_scenery_shadows: true, cpu_opt: true } } },
       },
-      shadows: { universal_atlas: true, fast_taa: true, own_tank_sss: true, foliage_cull: true, cpu_opt: true },
+      shadows: { universal_atlas: true, fast_taa: true, own_tank_sss: true, sharp_scenery_shadows: true, cpu_opt: true },
     },
   );
-  assert.equal(manyPlusCpu[0].label, "Crisp own-tank shadows, TAA V8, CPU optimizer and 1 more");
+  assert.equal(manyPlusCpu[0].label, "Extended scenery detail, Crisp own-tank shadows, CPU optimizer and 1 more");
 });
