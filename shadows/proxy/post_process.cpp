@@ -205,13 +205,6 @@ void STDMETHODCALLTYPE ProxyContext::PSSetShader(
     m_ssrStage = m_isImmediate && pPixelShader ? m_device->SsrStage(pPixelShader) : ssr_v34::Stage::None;
 }
 
-void ProxyContext::FlushOwnTankSSS() {
-    if (m_sssState == 1) {
-        m_device->FlushOwnTankSSS(m_real);
-    }
-    m_sssState = 0;
-}
-
 void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
     UINT IndexCount, UINT StartIndexLocation, INT BaseVertexLocation) {
     if (m_sssState == 1 && !m_dynAtlasBound) {

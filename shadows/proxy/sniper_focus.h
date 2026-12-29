@@ -115,6 +115,8 @@ private:
     WideEnd m_wideEnd;
     float m_foregroundFar = 0.0f;  // last pick's foreground layer, 0 = no split
     ID3D11Texture2D* m_depthTex = nullptr;  // identity of the pyramid the SRV below views
+    UINT m_depthWidth = 0;
+    UINT m_depthHeight = 0;
     ID3D11ShaderResourceView* m_depthSrv = nullptr;
     ID3D11RenderTargetView* m_lastGBufferView = nullptr;  // identity only, not held
     ID3D11Texture2D* m_gbuffer = nullptr;

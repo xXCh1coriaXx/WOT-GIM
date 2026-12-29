@@ -112,29 +112,19 @@ void Pass::RegisterShader(ID3D11Device* device, uint64_t hash, ID3D11PixelShader
     }
 }
 
-void Pass::BindShader(ID3D11PixelShader* shader) {
-    m_bound = nullptr;
-    const LONG n = m_count;
-    for (LONG i = 0; i < n; ++i) {
-        if (m_entries[i].game == shader) m_bound = &m_entries[i];
-    }
-}
-
-void Pass::SetDepthTarget(ID3D11DepthStencilView* view) {
+void Pass::SetDepthTargetSlow(ID3D11DepthStencilView* view) {
+    m_lastDsv = view;
     m_drawsAtlas = m_atlas && view && ResourceOf(view) == m_atlas;
 }
 
-void Pass::Cleared(ID3D11DepthStencilView* view) {
-    if (m_atlas && view) Written(ResourceOf(view));
+void Pass::ClearedSlow(ID3D11DepthStencilView* view) {
+    Written(ResourceOf(view));
 }
 
 void Pass::StateCleared() {
     m_bound = nullptr;
     m_drawsAtlas = false;
-}
-
-void Pass::Written(ID3D11Resource* resource) {
-    if (m_atlas && resource == m_atlas) MarkAll();
+    m_lastDsv = nullptr;
 }
 
 bool Pass::Adopt(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* atlas) {
@@ -206,6 +196,8 @@ bool Pass::Adopt(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* atlas) {
     m_height = desc.Height;
     m_groupsX = desc.Width / (kCell * kGroup);
     m_groupsY = desc.Height / (kCell * kGroup);
+    m_tracksAtlas = true;
+    m_lastDsv = nullptr;
     MarkAll();
     return true;
 }
@@ -268,8 +260,7 @@ bool Pass::Update(ID3D11DeviceContext* ctx) {
     return true;
 }
 
-bool Pass::BeginMark(ID3D11DeviceContext* ctx) {
-    if (!m_drawsAtlas || m_off || m_allStale || !m_drawnUav) return false;
+bool Pass::BeginMarkSlow(ID3D11DeviceContext* ctx) {
     ID3D11RenderTargetView* target = nullptr;
     ID3D11UnorderedAccessView* uavs[D3D11_PS_CS_UAV_REGISTER_COUNT] = {};
     ctx->OMGetRenderTargetsAndUnorderedAccessViews(1, &target, &m_saved.depth, 0, D3D11_PS_CS_UAV_REGISTER_COUNT, uavs);
@@ -302,9 +293,8 @@ void Pass::EndMark(ID3D11DeviceContext* ctx) {
     SafeRelease(m_saved.raster);
 }
 
-void Pass::Before(ID3D11DeviceContext* ctx) {
-    if (m_off) return;
-    if (!m_bound || pass_checks::EnginePredicates(ctx)) return;
+void Pass::BeforeSlow(ID3D11DeviceContext* ctx) {
+    if (pass_checks::EnginePredicates(ctx)) return;
     ID3D11ShaderResourceView* atlas = nullptr;
     ctx->PSGetShaderResources(m_bound->atlasSlot, 1, &atlas);
     if (!atlas) return;
@@ -325,8 +315,7 @@ void Pass::Before(ID3D11DeviceContext* ctx) {
     m_asked = ask;
 }
 
-void Pass::After(ID3D11DeviceContext* ctx) {
-    if (!m_ourPass) return;
+void Pass::AfterSlow(ID3D11DeviceContext* ctx) {
     m_ourPass = false;
     if (m_bound && m_bound->useHighest && !m_counted && ++m_draws % kCountEvery == 0) Count(ctx);
     if (!m_swapped) return;
@@ -399,6 +388,8 @@ void Pass::ReleaseAtlas() {
     SafeRelease(m_drawnUav);
     SafeRelease(m_constantsRead);
     m_drawsAtlas = false;
+    m_tracksAtlas = false;
+    m_lastDsv = nullptr;
     m_detail = 0;
 }
 
