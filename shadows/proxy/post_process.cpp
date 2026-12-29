@@ -232,7 +232,7 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
         m_device->AfterSsrDraw(m_real, m_ssrStage);
         return;
     }
-    if (m_isImmediate && !m_inShadowPass) m_device->ObserveSsrLitTarget(m_real);
+    if (m_isImmediate && !m_inShadowPass) m_device->ObserveSsrLitTarget(m_real, &m_notLitTarget);
     if (BindCasterFill()) {
         m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation);
         ApplyScaledRS();
@@ -280,7 +280,7 @@ void STDMETHODCALLTYPE ProxyContext::Draw(UINT VertexCount, UINT StartVertexLoca
         m_device->AfterSsrDraw(m_real, m_ssrStage);
         return;
     }
-    if (m_isImmediate && !m_inShadowPass) m_device->ObserveSsrLitTarget(m_real);
+    if (m_isImmediate && !m_inShadowPass) m_device->ObserveSsrLitTarget(m_real, &m_notLitTarget);
     if (BindCasterFill()) {
         m_real->Draw(VertexCount, StartVertexLocation);
         ApplyScaledRS();

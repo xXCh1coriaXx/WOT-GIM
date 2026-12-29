@@ -1435,6 +1435,8 @@ def run_own_tank_sss_test(out_dll: Path, out_test: Path) -> None:
                 raise RuntimeError("Proxy did not log the OwnTankSSS setting")
             if own_tank_sss and any(f"mode={mode}" not in log for mode in ("fallback", "OBB", "replay")):
                 raise RuntimeError("Proxy did not log every own-tank SSS mode")
+            if log.count("replay buffers made") != own_tank_sss:
+                raise RuntimeError("Own-tank SSS did not keep its replay buffers between frames")
 
 
 def run_query_poll_test(out_dll: Path, out_test: Path) -> None:

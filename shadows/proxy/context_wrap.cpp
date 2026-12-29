@@ -31,6 +31,7 @@ ProxyContext::ProxyContext(ProxyDevice* device, ID3D11DeviceContext* realContext
       m_pyramidPending(false),
       m_taaStage(fast_taa::Stage::None),
       m_ssrStage(ssr_v34::Stage::None),
+      m_notLitTarget(false),
       m_ownTankSSS(isImmediate && GetProxyConfig().ownTankSSS),
       m_foliageKind(0),
       m_dynAtlasBound(0),
@@ -212,6 +213,7 @@ void ProxyContext::ResetTrackedState() {
     m_pyramidPending = false;
     m_taaStage = fast_taa::Stage::None;
     m_ssrStage = ssr_v34::Stage::None;
+    m_notLitTarget = false;
     m_foliageKind = 0;
     m_dynAtlasBound = 0;
     m_sssState = 0;
@@ -560,6 +562,7 @@ bool ProxyContext::UpdateShadowPassState(ID3D11DepthStencilView* pDepthStencilVi
 void STDMETHODCALLTYPE ProxyContext::OMSetRenderTargets(
     UINT NumViews, ID3D11RenderTargetView* const* ppRenderTargetViews, ID3D11DepthStencilView* pDepthStencilView) {
     FlushOwnTankSSS();
+    m_notLitTarget = false;
     bool changed = UpdateShadowPassState(pDepthStencilView);
 
     m_real->OMSetRenderTargets(NumViews, ppRenderTargetViews, pDepthStencilView);
@@ -586,6 +589,7 @@ void STDMETHODCALLTYPE ProxyContext::OMSetRenderTargetsAndUnorderedAccessViews(
     }
     if (NumRTVs != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL) {
         FlushOwnTankSSS();
+        m_notLitTarget = false;
         bool changed = UpdateShadowPassState(pDepthStencilView);
 
         m_real->OMSetRenderTargetsAndUnorderedAccessViews(

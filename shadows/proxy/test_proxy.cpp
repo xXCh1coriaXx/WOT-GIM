@@ -1352,9 +1352,14 @@ int CheckSsrV34(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile,
         ctx->PSSetShaderResources(0, 12, nullSrvs);
         if (int rc = filterChain(tSsr, tHits, DXGI_FORMAT_R16G16B16A16_FLOAT, "SSR", (parts & 1) != 0)) return rc;
 
-        // 5. ObserveLitTarget (water_base half-res R11G11B10F with full-res lit scene at t0)
+        // 5. ObserveLitTarget (water_base half-res R11G11B10F with full-res lit scene at t0). Plain draws come first:
+        // into another target, then into this one with something else bound.
         ctx->PSSetShaderResources(0, 12, nullSrvs);
+        ctx->PSSetShader(dummyPs, nullptr, 0);
+        ctx->OMSetRenderTargets(1, &rLit, nullptr);
+        ctx->Draw(3, 0);
         ctx->OMSetRenderTargets(1, &rWater0, nullptr);
+        ctx->Draw(3, 0);
         ctx->PSSetShader(ps[4], nullptr, 0);  // the game uses the filter copy shader here too
         auto refs = [](IUnknown* o) { o->AddRef(); return o->Release(); };
         const ULONG litRefs = refs(sLit);
@@ -3976,14 +3981,7 @@ int CheckOwnTankSss(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DComp
         rig.ctx->Unmap(cntRead, 0);
         CHECK(gotCount == 42u, "Replay pass corrupted slot-1 UAV counter on restore");
 
-        ID3D11UnorderedAccessView* clearUavs[2] = {};
-        ID3D11ShaderResourceView* clearSrv = nullptr;
-        ID3D11Buffer* clearCb = nullptr;
-        const UINT keepZero[2] = {~0u, ~0u};
-        rig.ctx->CSSetShader(nullptr, nullptr, 0);
-        rig.ctx->CSSetConstantBuffers(0, 1, &clearCb);
-        rig.ctx->CSSetShaderResources(0, 1, &clearSrv);
-        rig.ctx->CSSetUnorderedAccessViews(0, 2, clearUavs, keepZero);
+        rig.ctx->ClearState();  // the game does this at the end of every frame; the replay buffers must stay (log)
     }
     SafeRelease(cntRead);
     SafeRelease(cntUav);

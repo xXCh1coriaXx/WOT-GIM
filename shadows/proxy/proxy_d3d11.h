@@ -245,14 +245,13 @@ public:
         EmptyPasses().Written(m_ssrV34.WaterTarget());
     }
     void AfterSsrDraw(ID3D11DeviceContext* ctx, ssr_v34::Stage stage) { m_ssrV34.AfterDraw(ctx, stage); }
-    void ObserveSsrLitTarget(ID3D11DeviceContext* ctx) {
-        if (!m_ssrV34.NeedsLitCapture()) return;
+    // Sets *notLit once the bound target is known not to be the water's: one look per target, not per draw.
+    void ObserveSsrLitTarget(ID3D11DeviceContext* ctx, bool* notLit) {
+        if (*notLit || !m_ssrV34.NeedsLitCapture()) return;
         ID3D11RenderTargetView* rtv = nullptr;
         ctx->OMGetRenderTargets(1, &rtv, nullptr);
-        if (rtv) {
-            m_ssrV34.ObserveLitTarget(ctx, rtv);
-            rtv->Release();
-        }
+        *notLit = !rtv || !m_ssrV34.ObserveLitTarget(ctx, rtv);
+        if (rtv) rtv->Release();
     }
     bool IsGradingPS(ID3D11PixelShader* ps) const {
         const LONG n = __atomic_load_n(&m_gradingPsCount, __ATOMIC_ACQUIRE);  // published after its slot is written
@@ -999,6 +998,7 @@ private:
     bool m_pyramidPending;  // first pyramid draw of this run not seen yet
     fast_taa::Stage m_taaStage;  // bound PS is a TAA pass (immediate context only)
     ssr_v34::Stage m_ssrStage;  // bound PS is an SSR pass (immediate context only)
+    bool m_notLitTarget;  // the bound target was seen and is not the water's (immediate context only)
     bool m_ownTankSSS;  // immediate context && GetProxyConfig().ownTankSSS
     int m_foliageKind;  // bound VS is a leaf VS (foliage_cull::VsKind), immediate context only
     bool FoliageBefore();
