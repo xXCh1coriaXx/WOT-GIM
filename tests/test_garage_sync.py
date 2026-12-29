@@ -333,6 +333,21 @@ class TestGarageSync(unittest.TestCase):
             with mock.patch.object(ot, "BattleReplay", game):
                 self.assertIs(ot._replay_playing(), expected)
 
+    def test_own_tank_tracker_stays_off_when_its_shadows_are_off(self):
+        from unified.garage_sync import mod_wotgim_own_tank as ot
+        with tempfile.TemporaryDirectory() as tmp:
+            ini = Path(tmp) / "eu_shadow_proxy.ini"
+            self.assertFalse(ot._switched_off(str(ini)))  # no file: keep publishing
+            for text, off in (("[ShadowProxy]\r\nOwnTankSSS=0\r\n", True), ("[ShadowProxy]\r\nOwnTankSSS=1\r\n", False),
+                              ("[ShadowProxy]\n; OwnTankSSS=0\nowntanksss = 1\n", False), ("[ShadowProxy]\nEnabled=0\n", False)):
+                ini.write_text(text, encoding="utf-8", newline="")
+                self.assertIs(ot._switched_off(str(ini)), off, text)
+        for off in (True, False):
+            with mock.patch.object(ot, "_switched_off", return_value=off):
+                ot.init()
+                self.assertIs(ot._running, not off)
+                ot.fini()
+
     def test_own_tank_mod_imports_without_ctypes(self):
         """WoT's Python 2.7 has no _ctypes (game.log 2026-12-15); the mod must load and publish without it."""
         import importlib

@@ -2,6 +2,13 @@
 
 ## 2.1.0 (in development)
 
+**Performance and fixes** (not tried in the game yet)
+
+- **Crisp own-tank shadows** in replays no longer creates its working buffers again in every frame.
+- The small game script that follows your tank for **Crisp own-tank shadows** no longer runs every frame when that option is off.
+- **Better reflections** asks the graphics driver for the current target once per target, not before every draw.
+- **CPU & frame-time optimizer** no longer remembers an outdated colour-blind setting.
+
 **Tank shadows** (needs **High-resolution shadows** and **Adaptive sniper shadows**; not tried in the game yet)
 
 - **Zoomed and moving:** the sharp shadow area now stays still while a tank moves inside it, so shadow edges flicker much less.
