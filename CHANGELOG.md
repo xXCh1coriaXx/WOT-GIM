@@ -9,8 +9,9 @@
 - **Wide camera close to a tank:** the sharp area ends just behind that tank, for up to 3.6 times finer shadows with the same video memory.
 - **Backing the camera up:** a tank 20 to 40 m away no longer drops to the coarser shadow area as soon as it passes 20 m.
 - **Lit armour** no longer shows fine stripes where the shadow map is coarse.
-- **Crisp own-tank shadows** in replays now cover every tank near the camera, with longer and finer shadows. This adds up to about 1 ms on an RX 9070 XT, in replays only.
-- **Less overhead:** finding the tank in the shadow view takes less graphics time on AMD cards (about 0.072 to 0.044 ms on an RX 9070 XT, same result), and the replay own-tank shadows are 5 to 16% faster with the same picture.
+- **Crisp own-tank shadows** in replays now cover every tank near the camera, with longer and finer shadows. A two-pass compute tile cull and 8-step depth chunking cut replay contact-shadow GPU time by ~73% on an RX 9070 XT (median 0.469 to 0.125–0.130 ms, every capture faster) while capping soft-union saturation in the ray-end tail so contact shadows fade smoothly without a hard cutoff.
+- **Smoother shadow joins:** vehicle shadow cascades now use a C2 quintic box fade and a smooth final-distance fade (582–600 m) in `shadow_resolve.hlsl` with identical detail outside the join areas.
+- **Less overhead:** on AMD cards, scenery shadow filtering (`scenery_shadow_amd.hlsl`, −13.1%, 0 diff), parallel tree-reduction tank probing (`kTankProbeAmdCs`, 0.045 to 0.023 ms), and volumetric early-exit (`shadow_resolve.hlsl` #1, −3.7%, 0 diff) cut non-caster outside-replay shadow GPU time by ~11% (same pixels). Proxy shadow CPU overhead is roughly halved (probe readback 61.1 to 14.5 µs bit-identical over 120k steps; wrapper calls 43.5 to 38.5 µs).
 
 ## 2.0.0-beta.3
 
