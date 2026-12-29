@@ -35,7 +35,7 @@ void Pass::RegisterShader(ID3D11Device* device, uint64_t hash, ID3D11PixelShader
     if (InterlockedCompareExchangePointer(reinterpret_cast<void* volatile*>(&m_shader), shader, nullptr)) shader->Release();
 }
 
-bool Pass::Skip(ID3D11DeviceContext* ctx) {
+bool Pass::SkipSlow(ID3D11DeviceContext* ctx) {
     if (!m_bound && !m_target) return false;
     ID3D11RenderTargetView* target = OnlyTarget(ctx);
     ID3D11Resource* const written = ResourceOf(target);

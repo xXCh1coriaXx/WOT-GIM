@@ -88,7 +88,7 @@ void Pass::Swap(ID3D11DeviceContext* ctx) {
     ctx->PSSetShader(m_ours, nullptr, 0);
 }
 
-void Pass::After(ID3D11DeviceContext* ctx) {
+void Pass::AfterSlow(ID3D11DeviceContext* ctx) {
     if (!m_savedView) return;
     ctx->PSSetShaderResources(kSlot, 1, &m_savedView);
     ctx->PSSetShader(m_game, nullptr, 0);

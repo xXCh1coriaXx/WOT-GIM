@@ -16,6 +16,7 @@ public:
     // Around a draw into a target that is already zero wherever input 0 is zero. No depth test of the game's (Replaces).
     void Begin(ID3D11DeviceContext* ctx);
     void End(ID3D11DeviceContext* ctx);
+    bool Active() const { return m_limited; }
     void Release();
 
 private:

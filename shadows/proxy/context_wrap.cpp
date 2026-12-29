@@ -758,13 +758,17 @@ void STDMETHODCALLTYPE ProxyContext::UpdateSubresource(
     if (m_isImmediate) m_device->GradingCopy().BeforeUpdate(m_real, pDstResource);
     if (m_isImmediate) m_device->Uploads().Written(pDstResource);
     m_upload.invalidate(pDstResource);
-    if (!g_binaryPatchAActive && m_inShadowPass && DstSubresource == 0 && !pDstBox && pSrcData &&
-        IsPerViewConstantBuffer(pDstResource)) {
-        alignas(16) uint8_t tempBuf[kPerViewCbSize];
-        memcpy(tempBuf, pSrcData, kPerViewCbSize);
-        PatchPerViewShadowBias(tempBuf, m_activeShadowScale, &m_loggedPerViewBiasCount);
-        m_real->UpdateSubresource(pDstResource, DstSubresource, nullptr, tempBuf, SrcRowPitch, SrcDepthPitch);
-        return;
+    if (!g_binaryPatchAActive && m_inShadowPass && DstSubresource == 0 && !pDstBox && pSrcData) {
+        bool overflow = false;
+        const bool isPerView = m_device->IsPerViewCbFast(pDstResource, &overflow) ||
+                               (overflow && IsPerViewConstantBuffer(pDstResource));
+        if (isPerView) {
+            alignas(16) uint8_t tempBuf[kPerViewCbSize];
+            memcpy(tempBuf, pSrcData, kPerViewCbSize);
+            PatchPerViewShadowBias(tempBuf, m_activeShadowScale, &m_loggedPerViewBiasCount);
+            m_real->UpdateSubresource(pDstResource, DstSubresource, nullptr, tempBuf, SrcRowPitch, SrcDepthPitch);
+            return;
+        }
     }
     m_real->UpdateSubresource(pDstResource, DstSubresource, pDstBox, pSrcData, SrcRowPitch, SrcDepthPitch);
 }

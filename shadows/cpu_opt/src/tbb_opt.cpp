@@ -57,7 +57,11 @@ static uintptr_t __cdecl Hook_TbbBeginThreadEx(
     }
     wrap->realStart = start_address;
     wrap->realArg = arglist;
-    return g_origBeginThreadEx(security, stack_size, TbbWorkerEntryWrapper, wrap, initflag, thrdaddr);
+    const uintptr_t ret = g_origBeginThreadEx(security, stack_size, TbbWorkerEntryWrapper, wrap, initflag, thrdaddr);
+    if (ret == 0 || ret == static_cast<uintptr_t>(-1)) {
+        HeapFree(GetProcessHeap(), 0, wrap);
+    }
+    return ret;
 }
 
 static int ClampTbbThreads(int requested) {

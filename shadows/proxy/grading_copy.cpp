@@ -52,14 +52,6 @@ void Pass::RegisterShader(uint64_t hash, ID3D11PixelShader* shader) {
     ReleaseSRWLockExclusive(&m_lock);
 }
 
-void Pass::BindShader(ID3D11PixelShader* shader) {
-    m_role = Role::None;
-    const LONG n = m_shaderCount;
-    for (LONG i = 0; i < n; ++i) {
-        if (m_shaders[i] == shader) m_role = m_roles[i];
-    }
-}
-
 bool Pass::EnsureOwn(ID3D11DeviceContext* ctx, const D3D11_TEXTURE2D_DESC& desc, DXGI_FORMAT view) {
     if (view != desc.Format) return false;
     if (m_ownInput && m_ownDesc.Width == desc.Width && m_ownDesc.Height == desc.Height && m_ownDesc.Format == desc.Format) {
@@ -124,13 +116,13 @@ bool Pass::RedirectGrading(ID3D11DeviceContext* ctx) {
     return true;
 }
 
-void Pass::BeforeDraw(ID3D11DeviceContext* ctx, bool cinema) {
+void Pass::BeforeDrawSlow(ID3D11DeviceContext* ctx, bool cinema) {
     if (m_state == State::Copied && m_role == Role::Grading && RedirectGrading(ctx)) return;
     Flush(ctx);
-    if (m_role == Role::Scene && !m_off && !cinema) RedirectScene(ctx);
+    if (m_role == Role::Scene && !__atomic_load_n(&m_off, __ATOMIC_RELAXED) && !cinema) RedirectScene(ctx);
 }
 
-void Pass::AfterDraw(ID3D11DeviceContext* ctx) {
+void Pass::AfterDrawSlow(ID3D11DeviceContext* ctx) {
     if (m_savedTarget) {
         SetTarget(ctx, m_savedTarget);
         m_savedTarget->Release();

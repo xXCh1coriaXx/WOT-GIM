@@ -51,7 +51,7 @@ class RepeatedUploads {
         texture->GetDesc(&desc);
         if (desc.Usage != D3D11_USAGE_STAGING || desc.CPUAccessFlags != D3D11_CPU_ACCESS_WRITE ||
             desc.Format != DXGI_FORMAT_R32G32B32A32_FLOAT || desc.Width > kMaxSize || desc.Height > kMaxSize ||
-            desc.MipLevels > kMips || desc.ArraySize != 1) {
+            desc.MipLevels > kMips || desc.ArraySize != 1 || desc.MiscFlags != 0) {
             return nullptr;
         }
         Source& oldest = m_sources[m_next];  // loading screens leave textures behind that never come again

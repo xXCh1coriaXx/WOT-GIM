@@ -17,8 +17,12 @@ namespace unread_copy {
 class Pass {
 public:
     void RegisterShader(ID3D11Device* device, uint64_t hash, ID3D11PixelShader* shader);  // any thread
-    void BindShader(ID3D11PixelShader* shader) { m_bound = shader && shader == m_shader; }
-    bool Skip(ID3D11DeviceContext* ctx);  // true: leave this draw out
+    void BindShader(ID3D11PixelShader* shader) {
+        m_bound = shader && shader == __atomic_load_n(&m_shader, __ATOMIC_ACQUIRE);
+    }
+    bool Skip(ID3D11DeviceContext* ctx) {  // true: leave this draw out
+        return (m_bound || m_target) ? SkipSlow(ctx) : false;
+    }
     // Before a draw, clear or copy can read it, or write it in another way.
     template <class View> void BeforeRead(ID3D11DeviceContext* ctx, UINT count, View* const* views) {
         for (UINT i = 0; m_copy && views && i < count; ++i) {
@@ -37,6 +41,7 @@ public:
     void Release();
 
 private:
+    bool SkipSlow(ID3D11DeviceContext* ctx);
     bool IsCopy(ID3D11View* view) const;
     void Read(ID3D11DeviceContext* ctx);
     void DrawLate(ID3D11DeviceContext* ctx);

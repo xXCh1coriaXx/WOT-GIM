@@ -87,15 +87,6 @@ void Skipper::RegisterVertexShader(ID3D11Device* device, uint64_t hash, ID3D11Ve
     ReleaseSRWLockExclusive(&m_lock);
 }
 
-void Skipper::BindShader(ID3D11PixelShader* shader) {
-    m_shader = shader;
-    m_pass = nullptr;
-    const LONG n = m_shaderCount;
-    for (LONG i = 0; i < n; ++i) {
-        if (m_shaders[i] == shader) m_pass = m_passes[i];
-    }
-}
-
 Skipper::Zero* Skipper::Find(ID3D11Resource* resource) {
     if (resource) {
         for (Zero& z : m_zeros) {
@@ -111,7 +102,10 @@ bool Skipper::SetZero(ID3D11Resource* resource, int predicate) {
         if (!m_zeros[i].resource) z = &m_zeros[i];
     }
     if (!z) return false;
-    if (!z->resource) resource->AddRef();
+    if (!z->resource) {
+        resource->AddRef();
+        ++m_zeroCount;
+    }
     *z = {resource, predicate};
     return true;
 }
@@ -122,6 +116,7 @@ void Skipper::Written(ID3D11Resource* resource) {
     if (Zero* z = Find(resource)) {
         z->resource->Release();
         z->resource = nullptr;
+        --m_zeroCount;
     }
 }
 
@@ -167,6 +162,7 @@ void Skipper::DropFrame(ID3D11DeviceContext* ctx) {
         if (z.resource && !(m_interfaceValid && z.resource == m_interfaceOut)) {
             z.resource->Release();
             z.resource = nullptr;
+            --m_zeroCount;
         }
     }
 }
@@ -190,7 +186,11 @@ void Skipper::EndFrame(ID3D11DeviceContext* ctx) {
 }
 
 void Skipper::Release() {
-    for (Zero& z : m_zeros) SafeRelease(z.resource);
+    for (Zero& z : m_zeros) {
+        SafeRelease(z.resource);
+        z.resource = nullptr;
+    }
+    m_zeroCount = 0;
     for (LONG i = 0; i < m_shaderCount; ++i) m_shaders[i]->Release();
     for (ID3D11Predicate* p : m_predicates) SafeRelease(p);
     SafeRelease(m_shapesVs);
@@ -253,9 +253,11 @@ void Skipper::ClearTarget(ID3D11DeviceContext* ctx) {
     CloseCount(ctx);
     ID3D11RenderTargetView* view = nullptr;
     ctx->OMGetRenderTargets(1, &view, nullptr);
-    const FLOAT zero[4] = {};
-    ctx->ClearRenderTargetView(view, zero);
-    view->Release();
+    if (view) {
+        const FLOAT zero[4] = {};
+        ctx->ClearRenderTargetView(view, zero);
+        view->Release();
+    }
     Written(m_targets[0]);
 }
 
@@ -365,8 +367,7 @@ bool Skipper::CountPass(ID3D11DeviceContext* ctx, bool interfaceLayer) {
     return true;
 }
 
-bool Skipper::Before(ID3D11DeviceContext* ctx) {
-    if (m_off) return true;
+bool Skipper::BeforeSlow(ID3D11DeviceContext* ctx) {
     if (!m_pass || m_targetCount != 1 || EnginePredicates(ctx)) {
         OtherDraw(ctx);
         return true;
@@ -381,7 +382,7 @@ bool Skipper::Before(ID3D11DeviceContext* ctx) {
     return SkipPass(ctx);
 }
 
-void Skipper::After(ID3D11DeviceContext* ctx) {
+void Skipper::AfterSlow(ID3D11DeviceContext* ctx) {
     if (m_predicated) ctx->SetPredication(nullptr, FALSE);
     if (m_counting) {
         CloseCount(ctx);

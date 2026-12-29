@@ -22,21 +22,40 @@ class Skipper {
 public:
     void RegisterShader(ID3D11Device* device, uint64_t hash, ID3D11PixelShader* shader);  // any thread
     void RegisterVertexShader(ID3D11Device* device, uint64_t hash, ID3D11VertexShader* shader);  // any thread
-    void BindShader(ID3D11PixelShader* shader);
+    void BindShader(ID3D11PixelShader* shader) {
+        m_shader = shader;
+        m_pass = nullptr;
+        const LONG n = __atomic_load_n(&m_shaderCount, __ATOMIC_ACQUIRE);
+        if (!shader || n == 0) return;
+        for (LONG i = 0; i < n; ++i) {
+            if (m_shaders[i] == shader) m_pass = m_passes[i];
+        }
+    }
     void SetTargets(ID3D11DeviceContext* ctx, UINT count, ID3D11RenderTargetView* const* views);
     void Cleared(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* view, const FLOAT color[4]);
     void Written(ID3D11Resource* resource);
     // Around every draw. Before returns false if the draw must be left out.
-    bool Before(ID3D11DeviceContext* ctx);
-    void After(ID3D11DeviceContext* ctx);
+    bool Before(ID3D11DeviceContext* ctx) {
+        if (__atomic_load_n(&m_off, __ATOMIC_RELAXED)) return true;
+        if (!m_pass && (!m_targetCount || !m_targets[0] || m_open != kNone ||
+                        (m_zeroCount == 0 && m_targets[0] != m_interfaceOut))) {
+            return true;
+        }
+        return BeforeSlow(ctx);
+    }
+    void After(ID3D11DeviceContext* ctx) {
+        if (m_predicated || m_counting || m_dropping || m_tiles.Active()) AfterSlow(ctx);
+    }
     void DrawLeftOut(ID3D11DeviceContext* ctx);  // our pass stood in for this draw and wrote its targets
     void DropFrame(ID3D11DeviceContext* ctx);  // forgets all but the interface layer
     void DropAll(ID3D11DeviceContext* ctx);
     void EndFrame(ID3D11DeviceContext* ctx);   // ClearState: nothing stays bound
-    void Disable() { m_off = true; }           // the game can now write textures unseen; any thread
+    void Disable() { __atomic_store_n(&m_off, true, __ATOMIC_RELAXED); }  // the game can now write textures unseen; any thread
     void Release();
 
 private:
+    bool BeforeSlow(ID3D11DeviceContext* ctx);
+    void AfterSlow(ID3D11DeviceContext* ctx);
     static constexpr int kMaxShaders = 32, kMaxZeros = 24, kMaxWatched = 8, kMaxTargets = D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT;
     static constexpr int kFramePredicates = 16, kInterfacePredicate = kFramePredicates, kCertain = -1, kNone = -2;
     struct Zero {
@@ -76,6 +95,7 @@ private:
     UINT m_targetCount = 0;
     ID3D11Resource* m_targets[kMaxTargets] = {};  // bound, so alive; compared and used only while bound
     Zero m_zeros[kMaxZeros] = {};
+    int m_zeroCount = 0;
     ID3D11Resource* m_watched[kMaxWatched] = {};  // compared only: inputs worth following from their clear
     int m_nextWatched = 0;
     ID3D11Predicate* m_predicates[kFramePredicates + 1] = {};

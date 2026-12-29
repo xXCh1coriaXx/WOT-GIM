@@ -267,9 +267,29 @@ def _export_garage():
             fh.write(raw)
         finally:
             fh.close()
-        if os.path.exists(dst):
-            os.remove(dst)
-        os.rename(tmp, dst)
+        bak = dst + '.bak'
+        if os.path.exists(bak):
+            try:
+                os.remove(bak)
+            except OSError:
+                pass
+        had_dst = os.path.exists(dst)
+        if had_dst:
+            os.rename(dst, bak)
+        try:
+            os.rename(tmp, dst)
+        except OSError:
+            if had_dst and os.path.exists(bak) and not os.path.exists(dst):
+                try:
+                    os.rename(bak, dst)
+                except OSError:
+                    pass
+            raise
+        if had_dst and os.path.exists(bak):
+            try:
+                os.remove(bak)
+            except OSError:
+                pass
     except Exception as exc:
         LOG_WARNING('[WOT-GIM] Garage export failed: %s' % (exc,))
 

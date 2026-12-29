@@ -20,21 +20,41 @@ namespace depth_redo {
 class Pass {
 public:
     void RegisterPixelShader(ID3D11Device* device, uint64_t hash, ID3D11PixelShader* shader);  // any thread
-    void BindShader(ID3D11PixelShader* shader);
+    void BindShader(ID3D11PixelShader* shader) {
+        m_role = Role::None;
+        const LONG n = __atomic_load_n(&m_count, __ATOMIC_ACQUIRE);
+        if (!shader || n == 0) return;
+        for (LONG i = 0; i < n; ++i) {
+            if (m_shaders[i] == shader) m_role = m_roles[i];
+        }
+    }
     // Around every draw, after water_skip has seen it.
-    void Before(ID3D11DeviceContext* ctx, const water_skip::Pass& water);
-    void After(ID3D11DeviceContext* ctx);
+    void Before(ID3D11DeviceContext* ctx, const water_skip::Pass& water) {
+        if (!__atomic_load_n(&m_off, __ATOMIC_RELAXED) && (m_role != Role::None || (m_distance && !m_changed))) {
+            BeforeSlow(ctx, water);
+        }
+    }
+    void After(ID3D11DeviceContext* ctx) {
+        if (m_predicated || m_savedTarget) AfterSlow(ctx);
+    }
     // Around every clear of a view.
     void BeforeClear(ID3D11DeviceContext* ctx, ID3D11View* view, const water_skip::Pass& water);
-    void AfterClear(ID3D11DeviceContext* ctx) { EndPredication(ctx); }
-    void Written(ID3D11Resource* resource);  // a copy or an update
+    void AfterClear(ID3D11DeviceContext* ctx) {
+        if (m_predicated) EndPredication(ctx);
+    }
+    void Written(ID3D11Resource* resource) {  // a copy or an update
+        if (resource && (resource == m_depth || resource == m_distance || resource == m_halfDepth)) m_changed = true;
+    }
     void EndFrame();                         // also when anything may have been written
-    void Disable() { m_off = true; }         // the game can now write textures unseen; any thread
+    void Disable() { __atomic_store_n(&m_off, true, __ATOMIC_RELAXED); }  // the game can now write textures unseen; any thread
     void Release();
 
 private:
     enum class Role { None, Full, Half };
     static constexpr int kMaxShaders = 8;
+
+    void BeforeSlow(ID3D11DeviceContext* ctx, const water_skip::Pass& water);
+    void AfterSlow(ID3D11DeviceContext* ctx);
 
     void BeforeFull(ID3D11DeviceContext* ctx, ID3D11Predicate* hidden);
     void BeforeHalf(ID3D11DeviceContext* ctx, ID3D11Predicate* hidden);

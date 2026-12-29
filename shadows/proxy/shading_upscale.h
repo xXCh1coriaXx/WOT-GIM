@@ -17,7 +17,9 @@ namespace shading_upscale {
 class Pass {
 public:
     void RegisterShader(ID3D11Device* device, uint64_t hash, ID3D11PixelShader* shader);  // any thread
-    void BindShader(ID3D11PixelShader* shader) { m_bound = shader && shader == m_game; }
+    void BindShader(ID3D11PixelShader* shader) {
+        m_bound = shader && shader == __atomic_load_n(&m_game, __ATOMIC_ACQUIRE);
+    }
     // Around every draw.
     void Before(ID3D11DeviceContext* ctx) {
         if (m_bound) Swap(ctx);

@@ -66,14 +66,6 @@ void Pass::RegisterPixelShader(ID3D11Device* device, uint64_t hash, ID3D11PixelS
     ReleaseSRWLockExclusive(&m_lock);
 }
 
-void Pass::BindShader(ID3D11PixelShader* shader) {
-    m_role = Role::None;
-    const LONG n = m_count;
-    for (LONG i = 0; i < n; ++i) {
-        if (m_shaders[i] == shader) m_role = m_roles[i];
-    }
-}
-
 void Pass::Predicate(ID3D11DeviceContext* ctx, ID3D11Predicate* hidden) {
     ctx->SetPredication(hidden, FALSE);  // the GPU skips it if no water can be on screen
     m_predicated = true;
@@ -193,8 +185,7 @@ void Pass::OtherDraw(ID3D11DeviceContext* ctx, const water_skip::Pass& water) {
     }
 }
 
-void Pass::Before(ID3D11DeviceContext* ctx, const water_skip::Pass& water) {
-    if (m_off) return;
+void Pass::BeforeSlow(ID3D11DeviceContext* ctx, const water_skip::Pass& water) {
     if (m_role != Role::None && EnginePredicates(ctx)) {
         EndFrame();
     } else if (m_role == Role::Full) {
@@ -206,7 +197,7 @@ void Pass::Before(ID3D11DeviceContext* ctx, const water_skip::Pass& water) {
     }
 }
 
-void Pass::After(ID3D11DeviceContext* ctx) {
+void Pass::AfterSlow(ID3D11DeviceContext* ctx) {
     EndPredication(ctx);
     if (!m_savedTarget) return;
     ctx->OMSetRenderTargets(1, &m_savedTarget, nullptr);
@@ -230,10 +221,6 @@ void Pass::BeforeClear(ID3D11DeviceContext* ctx, ID3D11View* view, const water_s
             m_changed = true;
         }
     }
-}
-
-void Pass::Written(ID3D11Resource* resource) {
-    if (resource && (resource == m_depth || resource == m_distance || resource == m_halfDepth)) m_changed = true;
 }
 
 void Pass::EndFrame() {

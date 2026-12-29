@@ -524,9 +524,9 @@ void Pass::DispatchReceivers(ID3D11DeviceContext* ctx) {
 
 void Pass::DispatchFusedFilter(ID3D11DeviceContext* ctx, MipViews& views, bool isSsr) {
     // Unbind OM render targets to avoid RTV/UAV hazard on the multi-mip reflection target.
-    ID3D11RenderTargetView* savedRtv[1] = {};
+    ID3D11RenderTargetView* savedRtv[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
     ID3D11DepthStencilView* savedDsv = nullptr;
-    ctx->OMGetRenderTargets(1, savedRtv, &savedDsv);
+    ctx->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, savedRtv, &savedDsv);
     ctx->OMSetRenderTargets(0, nullptr, nullptr);
 
     const UINT tile = isSsr ? 24u : 16u;
@@ -548,8 +548,8 @@ void Pass::DispatchFusedFilter(ID3D11DeviceContext* ctx, MipViews& views, bool i
         }
     }
 
-    ctx->OMSetRenderTargets(1, savedRtv, savedDsv);
-    SafeRelease(savedRtv[0]);
+    ctx->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, savedRtv, savedDsv);
+    for (ID3D11RenderTargetView* rtv : savedRtv) SafeRelease(rtv);
     SafeRelease(savedDsv);
 
     // Interleave water tile coarse + packet after SSR filter mips when water was active.

@@ -151,9 +151,12 @@ void BoostRenderCommandThreadCurrent() {
     DWORD tid = GetCurrentThreadId();
     SetThreadPriority(hSelf, THREAD_PRIORITY_ABOVE_NORMAL);
     PinThreadToPCores(hSelf);
-    if (!g_mmcssRender) {
+    if (!InterlockedCompareExchangePointer(&g_mmcssRender, nullptr, nullptr)) {
         DWORD taskIdx = 0;
-        g_mmcssRender = AvSetMmThreadCharacteristicsW(L"Games", &taskIdx);
+        HANDLE hMmcss = AvSetMmThreadCharacteristicsW(L"Games", &taskIdx);
+        if (hMmcss && InterlockedCompareExchangePointer(&g_mmcssRender, hMmcss, nullptr) != nullptr) {
+            AvRevertMmThreadCharacteristics(hMmcss);
+        }
     }
     SetDiscoveredRenderThreadId(tid);
     OptLog(1, "Render Command Thread tid=%lu assigned to all P-cores + ABOVE_NORMAL + MMCSS(Games)=%p",

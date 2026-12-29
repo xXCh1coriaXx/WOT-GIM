@@ -18,18 +18,23 @@ namespace sky_light {
 class Pass {
 public:
     void RegisterShader(ID3D11Device* device, uint64_t hash, const void* code, SIZE_T size, ID3D11PixelShader* shader);  // any thread
-    void BindShader(ID3D11PixelShader* shader) { m_bound = shader && shader == m_game; }
+    void BindShader(ID3D11PixelShader* shader) {
+        m_bound = shader && shader == __atomic_load_n(&m_game, __ATOMIC_ACQUIRE);
+    }
     void Written(ID3D11Resource* resource) { m_stale = m_stale || resource == m_volume; }  // a copy or an update
     void MarkStale() { m_stale = true; }  // any write may have happened
     // Around every draw.
     void Before(ID3D11DeviceContext* ctx) {
-        if (m_bound && !m_off) Swap(ctx);
+        if (m_bound && !__atomic_load_n(&m_off, __ATOMIC_RELAXED)) Swap(ctx);
     }
-    void After(ID3D11DeviceContext* ctx);
-    void Disable() { m_off = true; }  // the game can now write textures unseen; any thread
+    void After(ID3D11DeviceContext* ctx) {
+        if (m_savedView) AfterSlow(ctx);
+    }
+    void Disable() { __atomic_store_n(&m_off, true, __ATOMIC_RELAXED); }  // the game can now write textures unseen; any thread
     void Release();
 
 private:
+    void AfterSlow(ID3D11DeviceContext* ctx);
     void Swap(ID3D11DeviceContext* ctx);
     bool Adopt(ID3D11DeviceContext* ctx, ID3D11Resource* volume);
     void ReleaseVolume();

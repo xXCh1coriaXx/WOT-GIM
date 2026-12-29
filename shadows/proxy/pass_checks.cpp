@@ -36,7 +36,7 @@ ID3D11Resource* ResourceOf(ID3D11View* view) {
     ID3D11Resource* resource = nullptr;
     if (view) {
         view->GetResource(&resource);
-        resource->Release();  // the view keeps it
+        if (resource) resource->Release();  // the view keeps it
     }
     return resource;
 }

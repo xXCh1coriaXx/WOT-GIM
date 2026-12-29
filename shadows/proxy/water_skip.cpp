@@ -81,14 +81,6 @@ void Pass::RegisterPixelShader(uint64_t hash, ID3D11PixelShader* shader) {
     ReleaseSRWLockExclusive(&m_lock);
 }
 
-void Pass::BindShader(ID3D11PixelShader* shader) {
-    m_role = Role::None;
-    const LONG n = m_psCount;
-    for (LONG i = 0; i < n; ++i) {
-        if (m_ps[i] == shader) m_role = m_roles[i];
-    }
-}
-
 uint64_t Pass::WaterShader(ID3D11DeviceContext* ctx) const {
     ID3D11VertexShader* bound = nullptr;
     ctx->VSGetShader(&bound, nullptr, nullptr);
@@ -129,7 +121,7 @@ bool Pass::EnsurePipeline(ID3D11DeviceContext* ctx) {
     return ok;
 }
 
-bool Pass::BeginCount(ID3D11DeviceContext* ctx) {
+bool Pass::BeginCountSlow(ID3D11DeviceContext* ctx) {
     if (m_role != Role::Stencil || m_off || WaterShader(ctx) != kStencilVs || EnginePredicates(ctx) || !EnsurePipeline(ctx)) {
         return false;
     }
@@ -184,7 +176,7 @@ void Pass::EndCount(ID3D11DeviceContext* ctx) {
     SafeRelease(m_savedDepth);
 }
 
-void Pass::Before(ID3D11DeviceContext* ctx) {
+void Pass::BeforeSlow(ID3D11DeviceContext* ctx) {
     if (m_state == State::Idle || m_state == State::Drawn || m_role == Role::Stencil) return;
     ID3D11RenderTargetView* target = nullptr;
     ctx->OMGetRenderTargets(1, &target, nullptr);
@@ -207,7 +199,7 @@ void Pass::Before(ID3D11DeviceContext* ctx) {
     m_predicated = true;
 }
 
-void Pass::After(ID3D11DeviceContext* ctx) {
+void Pass::AfterSlow(ID3D11DeviceContext* ctx) {
     if (m_predicated) ctx->SetPredication(nullptr, FALSE);
     m_predicated = false;
 }

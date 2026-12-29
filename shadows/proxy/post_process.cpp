@@ -188,21 +188,22 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreatePixelShader(
 void STDMETHODCALLTYPE ProxyContext::PSSetShader(
     ID3D11PixelShader* pPixelShader, ID3D11ClassInstance* const* ppClassInstances, UINT NumClassInstances) {
     m_real->PSSetShader(pPixelShader, ppClassInstances, NumClassInstances);
-    if (m_isImmediate) m_device->EmptyPasses().BindShader(pPixelShader);
-    if (m_isImmediate) m_device->GradingCopy().BindShader(pPixelShader);
-    if (m_isImmediate) m_device->WaterSkip().BindShader(pPixelShader);
-    if (m_isImmediate) m_device->DepthRedo().BindShader(pPixelShader);
-    if (m_isImmediate) m_device->SkyLight().BindShader(pPixelShader);
-    if (m_isImmediate) m_device->ShadingUpscale().BindShader(pPixelShader);
-    if (m_isImmediate) m_device->UnreadCopy().BindShader(pPixelShader);
-    if (m_isImmediate) m_device->SceneryShadow().BindShader(pPixelShader);
-    m_gradingBound = m_isImmediate && pPixelShader && m_device->IsGradingPS(pPixelShader);
-    const bool pyramid = m_isImmediate && m_device->IsDepthPyramidPS(pPixelShader);
+    if (!m_isImmediate) return;
+    m_device->EmptyPasses().BindShader(pPixelShader);
+    m_device->GradingCopy().BindShader(pPixelShader);
+    m_device->WaterSkip().BindShader(pPixelShader);
+    m_device->DepthRedo().BindShader(pPixelShader);
+    m_device->SkyLight().BindShader(pPixelShader);
+    m_device->ShadingUpscale().BindShader(pPixelShader);
+    m_device->UnreadCopy().BindShader(pPixelShader);
+    m_device->SceneryShadow().BindShader(pPixelShader);
+    m_gradingBound = pPixelShader && m_device->IsGradingPS(pPixelShader);
+    const bool pyramid = pPixelShader && m_device->IsDepthPyramidPS(pPixelShader);
     // Mip 0 is complete when the mip builder first runs: read it once per run of pyramid draws.
     m_pyramidPending = pyramid && (m_pyramidPending || !m_pyramidBound);
     m_pyramidBound = pyramid;
-    m_taaStage = m_isImmediate && pPixelShader ? m_device->TaaStage(pPixelShader) : fast_taa::Stage::None;
-    m_ssrStage = m_isImmediate && pPixelShader ? m_device->SsrStage(pPixelShader) : ssr_v34::Stage::None;
+    m_taaStage = pPixelShader ? m_device->TaaStage(pPixelShader) : fast_taa::Stage::None;
+    m_ssrStage = pPixelShader ? m_device->SsrStage(pPixelShader) : ssr_v34::Stage::None;
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawIndexed(

@@ -65,7 +65,8 @@ public:
                                              int casterCull, int fillStep = kFillSteps);
     // 0 = stock culling, 1 = FrontCullCasterVS, 2 = ZoomFrontCullCasterVS.
     int CasterCullKind(ID3D11VertexShader* vs) const {
-        const LONG n = m_frontCullVsCount;  // published after its slot is written
+        const LONG n = __atomic_load_n(&m_frontCullVsCount, __ATOMIC_ACQUIRE);  // published after its slot is written
+        if (!vs || n == 0) return 0;
         for (LONG i = 0; i < n; ++i) {
             if (m_frontCullVs[i] == vs) {
                 return m_frontCullZoomOnly[i] ? 2 : 1;
@@ -74,7 +75,7 @@ public:
         return 0;
     }
     bool IsDepthPyramidPS(ID3D11PixelShader* ps) const {
-        const LONG n = m_depthPyramidPsCount;  // published after its slot is written
+        const LONG n = __atomic_load_n(&m_depthPyramidPsCount, __ATOMIC_ACQUIRE);  // published after its slot is written
         if (!ps || n == 0) {
             return false;
         }
@@ -95,7 +96,8 @@ public:
     }
     // 0 = not a leaf VS, else foliage_cull::VsKind of it.
     int FoliageVsKind(ID3D11VertexShader* vs) const {
-        const LONG n = m_foliageVsCount;  // published after its slot is written
+        const LONG n = __atomic_load_n(&m_foliageVsCount, __ATOMIC_ACQUIRE);  // published after its slot is written
+        if (!vs || n == 0) return 0;
         for (LONG i = 0; i < n; ++i) {
             if (m_foliageVs[i] == vs) {
                 return m_foliageVsKind[i];
@@ -165,9 +167,9 @@ public:
         if (!srv) {
             return;
         }
-        const LONG n = m_dynAtlasSrvCount;
+        const LONG n = __atomic_load_n(&m_dynAtlasSrvCount, __ATOMIC_ACQUIRE);
         for (LONG i = 0; i < n; ++i) {
-            if (m_dynAtlasSrvs[i] == srv) {
+            if (__atomic_load_n(&m_dynAtlasSrvs[i], __ATOMIC_RELAXED) == srv) {
                 AcquireSRWLockExclusive(&m_frontCullLock);
                 for (LONG j = 0; j < m_dynAtlasSrvCount; ++j) {
                     if (m_dynAtlasSrvs[j] == srv) {
@@ -180,7 +182,8 @@ public:
         }
     }
     fast_taa::Stage TaaStage(ID3D11PixelShader* ps) const {
-        const LONG n = m_taaPsCount;  // published after its slot is written
+        const LONG n = __atomic_load_n(&m_taaPsCount, __ATOMIC_ACQUIRE);  // published after its slot is written
+        if (!ps || n == 0) return fast_taa::Stage::None;
         for (LONG i = 0; i < n; ++i) {
             if (m_taaPs[i] == ps) {
                 return m_taaPsStage[i];
@@ -225,7 +228,8 @@ public:
     bool BeforeTaaDraw(ID3D11DeviceContext* ctx, fast_taa::Stage stage) { return m_fastTaa.BeforeDraw(m_real, ctx, stage); }
     void AfterTaaDraw(ID3D11DeviceContext* ctx, fast_taa::Stage stage) { m_fastTaa.AfterDraw(ctx, stage); }
     ssr_v34::Stage SsrStage(ID3D11PixelShader* ps) const {
-        const LONG n = m_ssrPsCount;
+        const LONG n = __atomic_load_n(&m_ssrPsCount, __ATOMIC_ACQUIRE);
+        if (!ps || n == 0) return ssr_v34::Stage::None;
         for (LONG i = 0; i < n; ++i) {
             if (m_ssrPs[i] == ps) {
                 return m_ssrPsStage[i];
@@ -251,7 +255,8 @@ public:
         }
     }
     bool IsGradingPS(ID3D11PixelShader* ps) const {
-        const LONG n = m_gradingPsCount;  // published after its slot is written
+        const LONG n = __atomic_load_n(&m_gradingPsCount, __ATOMIC_ACQUIRE);  // published after its slot is written
+        if (!ps || n == 0) return false;
         for (LONG i = 0; i < n; ++i) {
             if (m_gradingPs[i] == ps) {
                 return true;
@@ -260,7 +265,7 @@ public:
         return false;
     }
     bool IsPerViewCbFast(ID3D11Resource* res, bool* outOverflow) const {
-        const LONG n = m_perViewCbCacheCount;
+        const LONG n = __atomic_load_n(&m_perViewCbCacheCount, __ATOMIC_ACQUIRE);
         if (n >= kMaxPerViewCbs) {
             *outOverflow = true;
             return false;
@@ -340,16 +345,18 @@ public:
             }
         }
         if (slot >= 0) {
+            const LONG s0 = m_shadowDsvFast[slot].seq;
+            __atomic_store_n(&m_shadowDsvFast[slot].seq, s0 + 1, __ATOMIC_RELEASE);
             m_shadowDsvFast[slot].tag = tag;
-            MemoryBarrier();
-            InterlockedExchangePointer(reinterpret_cast<PVOID volatile*>(&m_shadowDsvFast[slot].dsv), dsv);
+            __atomic_store_n(&m_shadowDsvFast[slot].dsv, dsv, __ATOMIC_RELAXED);
+            __atomic_store_n(&m_shadowDsvFast[slot].seq, s0 + 2, __ATOMIC_RELEASE);
         } else if (n < kShadowDsvFastCap) {
+            m_shadowDsvFast[n].seq = 0;
             m_shadowDsvFast[n].tag = tag;
-            MemoryBarrier();
-            InterlockedExchangePointer(reinterpret_cast<PVOID volatile*>(&m_shadowDsvFast[n].dsv), dsv);
-            InterlockedExchange(&m_shadowDsvFastCount, n + 1);
+            __atomic_store_n(&m_shadowDsvFast[n].dsv, dsv, __ATOMIC_RELAXED);
+            __atomic_store_n(&m_shadowDsvFastCount, n + 1, __ATOMIC_RELEASE);
         } else {
-            InterlockedExchange(&m_shadowDsvFastOverflow, 1);
+            __atomic_store_n(&m_shadowDsvFastOverflow, 1, __ATOMIC_RELEASE);
         }
         ReleaseSRWLockExclusive(&m_frontCullLock);
         auto* notifier = new (std::nothrow) DsvEvictNotifier(m_dsvEvictLink, dsv);
@@ -365,7 +372,10 @@ public:
         if (n > kShadowDsvFastCap) n = kShadowDsvFastCap;
         for (LONG i = 0; i < n; ++i) {
             if (m_shadowDsvFast[i].dsv == dsv) {
-                InterlockedExchangePointer(reinterpret_cast<PVOID volatile*>(&m_shadowDsvFast[i].dsv), nullptr);
+                const LONG s0 = m_shadowDsvFast[i].seq;
+                __atomic_store_n(&m_shadowDsvFast[i].seq, s0 + 1, __ATOMIC_RELEASE);
+                __atomic_store_n(&m_shadowDsvFast[i].dsv, nullptr, __ATOMIC_RELAXED);
+                __atomic_store_n(&m_shadowDsvFast[i].seq, s0 + 2, __ATOMIC_RELEASE);
             }
         }
         ReleaseSRWLockExclusive(&m_frontCullLock);
@@ -374,17 +384,27 @@ public:
         if (!dsv || !outTag) {
             return false;
         }
-        LONG n = m_shadowDsvFastCount;
+        LONG n = __atomic_load_n(&m_shadowDsvFastCount, __ATOMIC_ACQUIRE);
         if (n > kShadowDsvFastCap) n = kShadowDsvFastCap;
+        bool torn = false;
         for (LONG i = 0; i < n; ++i) {
-            ID3D11DepthStencilView* cached = m_shadowDsvFast[i].dsv;
+            const LONG s1 = __atomic_load_n(&m_shadowDsvFast[i].seq, __ATOMIC_ACQUIRE);
+            if (s1 & 1) {
+                torn = true;
+                continue;
+            }
+            ID3D11DepthStencilView* cached = __atomic_load_n(&m_shadowDsvFast[i].dsv, __ATOMIC_RELAXED);
             if (cached == dsv) {
-                asm volatile("" ::: "memory");
-                *outTag = m_shadowDsvFast[i].tag;
-                return true;
+                const ShadowAtlasTag tag = m_shadowDsvFast[i].tag;
+                const LONG s2 = __atomic_load_n(&m_shadowDsvFast[i].seq, __ATOMIC_ACQUIRE);
+                if (s1 == s2) {
+                    *outTag = tag;
+                    return true;
+                }
+                torn = true;
             }
         }
-        if (m_shadowDsvFastOverflow != 0) {
+        if (torn || __atomic_load_n(&m_shadowDsvFastOverflow, __ATOMIC_ACQUIRE) != 0) {
             return QueryShadowTag(dsv, outTag);
         }
         return false;
@@ -641,6 +661,7 @@ private:
     ID3D11Resource* m_perViewCbCache[kMaxPerViewCbs];
     static constexpr LONG kShadowDsvFastCap = 16;
     struct ShadowDsvFastEntry {
+        volatile LONG seq;
         ID3D11DepthStencilView* volatile dsv;
         ShadowAtlasTag tag;
     };
