@@ -12,7 +12,6 @@
 - Cinema hooks `wg_color_grading.10` PS #10–#24 on 8/10-bit targets while `cinema_filter.bin` exists; UI draws after.
 - D3D11 proxy fast paths: 16-slot `ProxyContext` RS cache, 32-slot `ProxyDevice` PerView CB pointer cache, lock-free shadow DSV tag cache, 32 KB `StagingUpload` partial-write redirect.
 - CPU opt (`version.dll` V18, V16 RC + garage/queue/sched fixes, shipped 1.3.0; V18 garage untested live): 17/17 exports; skips `-safe`/non-manifest. Never re-add `CustomAllocator` (`ucrtbase` mismatch) or `RenderSyncOpt` (0.1% lows). Keeps Render boost, Wwise preload, GFx `O(N)`/`MarkPlayList`/replay pacer, Py2.7 FIFO HUD, P-core pin (E-core CPUs), TBB 4+2048, GC/AoI/TabView. CPU-013: >12 ms 24→19, 13→10.
-- Frame CPU cost by part and switch (10750H): `docs/findings/cpu/`.
 
 ## Active Architecture & Limits
 
