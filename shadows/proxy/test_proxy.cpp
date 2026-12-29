@@ -3910,14 +3910,168 @@ int CheckOwnTankSss(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DComp
     CHECK(shadowed(px[0]) && shadowed(px[1]), "Stale shared memory did not fall back to close range");
 
     // A replay: every tank and the ground beside it, with or without own-tank boxes; back faces stay to the map.
+    // Also verify CS state and slot-1 counter UAV preservation (regression guard for CSSetUnorderedAccessViews keep[2]).
+    const char* dummyCsSrc = "RWStructuredBuffer<uint> u : register(u0); [numthreads(1,1,1)] void main() {}";
+    ID3D11ComputeShader* dummyCs = nullptr;
+    CHECK_HR(pD3DCompile(dummyCsSrc, std::strlen(dummyCsSrc), "cs", nullptr, nullptr, "main", "cs_5_0", 0, 0, &blob, nullptr),
+             "D3DCompile(dummyCs) failed");
+    CHECK_HR(device->CreateComputeShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &dummyCs), "CS failed");
+    SafeRelease(blob);
+    D3D11_BUFFER_DESC cntBufDesc{};
+    cntBufDesc.ByteWidth = 16;
+    cntBufDesc.Usage = D3D11_USAGE_DEFAULT;
+    cntBufDesc.BindFlags = D3D11_BIND_UNORDERED_ACCESS;
+    cntBufDesc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+    cntBufDesc.StructureByteStride = 4;
+    ID3D11Buffer* cntBuf = nullptr;
+    CHECK_HR(device->CreateBuffer(&cntBufDesc, nullptr, &cntBuf), "Counter buffer failed");
+    D3D11_UNORDERED_ACCESS_VIEW_DESC cntUavDesc{};
+    cntUavDesc.Format = DXGI_FORMAT_UNKNOWN;
+    cntUavDesc.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+    cntUavDesc.Buffer.NumElements = 4;
+    cntUavDesc.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_COUNTER;
+    ID3D11UnorderedAccessView* cntUav = nullptr;
+    CHECK_HR(device->CreateUnorderedAccessView(cntBuf, &cntUavDesc, &cntUav), "Counter UAV failed");
+    D3D11_BUFFER_DESC cntReadDesc{};
+    cntReadDesc.ByteWidth = 4;
+    cntReadDesc.Usage = D3D11_USAGE_STAGING;
+    cntReadDesc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ID3D11Buffer* cntRead = nullptr;
+    CHECK_HR(device->CreateBuffer(&cntReadDesc, nullptr, &cntRead), "Counter staging buffer failed");
+
     for (const uint32_t flags : {2u, 3u}) {
         publish(flags, 0);
+        ID3D11UnorderedAccessView* preUavs[2] = {nullptr, cntUav};
+        const UINT initCounts[2] = {~0u, 42u};
+        rig.ctx->CSSetShader(dummyCs, nullptr, 0);
+        rig.ctx->CSSetConstantBuffers(0, 1, &rig.perFrame);
+        rig.ctx->CSSetShaderResources(0, 1, &rig.hiz);
+        rig.ctx->CSSetUnorderedAccessViews(0, 2, preUavs, initCounts);
         CHECK(RunSssFrame(rig, SssEnd::TargetChange, probes, 5, px), "Read failed");
         CHECK(shadowed(px[0]) && shadowed(px[1]), "Replay: occluded tank pixel not darkened");
         CHECK(shadowed(px[2]), "Replay: ground beside a tank not darkened");
         CHECK(lit(px[3]) && lit(px[4]), "Replay: back-facing or unoccluded pixel darkened");
         CHECK(keptGb(px[0]) && keptGb(px[2]), "Replay pass changed G, B or A of the shadow mask");
+
+        ID3D11ComputeShader* gotCs = nullptr;
+        ID3D11Buffer* gotCsCb = nullptr;
+        ID3D11ShaderResourceView* gotCsSrv = nullptr;
+        ID3D11UnorderedAccessView* gotCsUavs[2] = {};
+        rig.ctx->CSGetShader(&gotCs, nullptr, nullptr);
+        rig.ctx->CSGetConstantBuffers(0, 1, &gotCsCb);
+        rig.ctx->CSGetShaderResources(0, 1, &gotCsSrv);
+        rig.ctx->CSGetUnorderedAccessViews(0, 2, gotCsUavs);
+        CHECK(gotCs == dummyCs && gotCsCb == rig.perFrame && gotCsSrv == rig.hiz &&
+              gotCsUavs[0] == nullptr && gotCsUavs[1] == cntUav,
+              "Replay pass did not restore CS state and UAV bindings");
+        SafeRelease(gotCs);
+        SafeRelease(gotCsCb);
+        SafeRelease(gotCsSrv);
+        SafeRelease(gotCsUavs[0]);
+        SafeRelease(gotCsUavs[1]);
+        rig.ctx->CopyStructureCount(cntRead, 0, cntUav);
+        D3D11_MAPPED_SUBRESOURCE cm{};
+        CHECK_HR(rig.ctx->Map(cntRead, 0, D3D11_MAP_READ, 0, &cm), "Map counter failed");
+        const uint32_t gotCount = *static_cast<const uint32_t*>(cm.pData);
+        rig.ctx->Unmap(cntRead, 0);
+        CHECK(gotCount == 42u, "Replay pass corrupted slot-1 UAV counter on restore");
+
+        ID3D11UnorderedAccessView* clearUavs[2] = {};
+        ID3D11ShaderResourceView* clearSrv = nullptr;
+        ID3D11Buffer* clearCb = nullptr;
+        const UINT keepZero[2] = {~0u, ~0u};
+        rig.ctx->CSSetShader(nullptr, nullptr, 0);
+        rig.ctx->CSSetConstantBuffers(0, 1, &clearCb);
+        rig.ctx->CSSetShaderResources(0, 1, &clearSrv);
+        rig.ctx->CSSetUnorderedAccessViews(0, 2, clearUavs, keepZero);
     }
+    SafeRelease(cntRead);
+    SafeRelease(cntUav);
+    SafeRelease(cntBuf);
+    SafeRelease(dummyCs);
+
+    // Replay regression: tail-only hits fade smoothly (not saturated black) AND close-range diagonal sun
+    // (depth = 0.25 m, L_vs.z < 0, span > 4 tiles) is not dropped by cs_replay_tiles scatter/strip culling.
+    {
+        uint32_t* gb0Tail = static_cast<uint32_t*>(std::malloc(kSssW * kSssH * 4));
+        uint32_t* gb1Tail = static_cast<uint32_t*>(std::malloc(kSssW * kSssH * 4));
+        float* hizTail = static_cast<float*>(std::malloc(kSssW * kSssH * 4));
+        CHECK(gb0Tail && gb1Tail && hizTail, "Out of memory");
+        for (UINT i = 0; i < kSssW * kSssH; ++i) {
+            gb0Tail[i] = 0x00808080u;
+            gb1Tail[i] = 0x00808080u;
+            hizTail[i] = 50.0f / kSssFar;
+        }
+        // Tail-only occluder at x in [174..177] for receiver at (200, 110) (startPix.x ~198.2, deltaPix.x -25.6 -> s in [0.81..0.95]).
+        const uint32_t normNegX = (0u << 16) | (128u << 8) | 128u;
+        for (int y = 100; y < 120; ++y) {
+            for (int x = 174; x < 210; ++x) {
+                if (x >= 178 && x < 198) continue;
+                const size_t idx = static_cast<size_t>(y) * kSssW + static_cast<size_t>(x);
+                const bool occ = x < 178;
+                gb0Tail[idx] = (5u << 24) | 0x808080u;
+                gb1Tail[idx] = normNegX;
+                hizTail[idx] = (occ ? 4.965f : 5.0f) / kSssFar;
+            }
+        }
+        rig.ctx->UpdateSubresource(rig.gb[0], 0, nullptr, gb0Tail, kSssW * 4, 0);
+        rig.ctx->UpdateSubresource(rig.gb[1], 0, nullptr, gb1Tail, kSssW * 4, 0);
+        rig.ctx->UpdateSubresource(rig.hizTex, 0, nullptr, hizTail, kSssW * 4, 0);
+        publish(2, 0);
+        const int tailProbe[1][2] = {{200, 110}};
+        uint32_t tailPx[1] = {};
+        CHECK(RunSssFrame(rig, SssEnd::TargetChange, tailProbe, 1, tailPx), "Tail read failed");
+        const int tailR = SssRed(tailPx[0]);
+        CHECK(tailR >= 10 && tailR <= 190, "Replay ray-end tail failed to fade smoothly (saturated or missing)");
+
+        // Close-range diagonal sun: depth = 0.25 m, L_ws = (-0.6, -0.5, -0.6245), N_ws = (0, 0, -1).
+        for (UINT i = 0; i < kSssW * kSssH; ++i) {
+            gb0Tail[i] = 0x00808080u;
+            gb1Tail[i] = 0x00808080u;
+            hizTail[i] = 50.0f / kSssFar;
+        }
+        const uint32_t normNegZ = (128u << 16) | (128u << 8) | 0u;
+        for (int y = 192; y < 208; ++y) {
+            for (int x = 352; x < 368; ++x) {
+                const size_t idx = static_cast<size_t>(y) * kSssW + static_cast<size_t>(x);
+                gb0Tail[idx] = (5u << 24) | 0x808080u;
+                gb1Tail[idx] = normNegZ;
+                hizTail[idx] = 0.25f / kSssFar;
+            }
+        }
+        for (int y = 224; y < 248; ++y) {
+            for (int x = 314; x < 338; ++x) {
+                const size_t idx = static_cast<size_t>(y) * kSssW + static_cast<size_t>(x);
+                gb0Tail[idx] = (5u << 24) | 0x808080u;
+                gb1Tail[idx] = normNegZ;
+                hizTail[idx] = 0.205f / kSssFar;
+            }
+        }
+        float diagFrame[38][4]{};
+        diagFrame[8][0] = diagFrame[8][1] = 1.0f;
+        diagFrame[37][0] = 0.6f;
+        diagFrame[37][1] = 0.5f;
+        diagFrame[37][2] = 0.6245f;
+        rig.ctx->UpdateSubresource(rig.perFrame, 0, nullptr, diagFrame, 0, 0);
+        rig.ctx->UpdateSubresource(rig.gb[0], 0, nullptr, gb0Tail, kSssW * 4, 0);
+        rig.ctx->UpdateSubresource(rig.gb[1], 0, nullptr, gb1Tail, kSssW * 4, 0);
+        rig.ctx->UpdateSubresource(rig.hizTex, 0, nullptr, hizTail, kSssW * 4, 0);
+        const int closeProbe[1][2] = {{360, 200}};
+        uint32_t closePx[1] = {};
+        CHECK(RunSssFrame(rig, SssEnd::TargetChange, closeProbe, 1, closePx), "Close diagonal read failed");
+        CHECK(shadowed(closePx[0]), "Replay close-range diagonal caster dropped by tile/strip cull");
+
+        // Restore original scene & PerFrame for the post-replay transition check below.
+        FillSssScene(gb0Tail, gb1Tail, hizTail, patches, 4);
+        rig.ctx->UpdateSubresource(rig.perFrame, 0, nullptr, frame, 0, 0);
+        rig.ctx->UpdateSubresource(rig.gb[0], 0, nullptr, gb0Tail, kSssW * 4, 0);
+        rig.ctx->UpdateSubresource(rig.gb[1], 0, nullptr, gb1Tail, kSssW * 4, 0);
+        rig.ctx->UpdateSubresource(rig.hizTex, 0, nullptr, hizTail, kSssW * 4, 0);
+        std::free(gb0Tail);
+        std::free(gb1Tail);
+        std::free(hizTail);
+    }
+
     publish(1, 0);  // back to normal play: the ground is left alone again
     CHECK(RunSssFrame(rig, SssEnd::TargetChange, probes, 5, px), "Read failed");
     CHECK(shadowed(px[0]) && lit(px[1]) && lit(px[2]), "The replay pass kept running after the replay");

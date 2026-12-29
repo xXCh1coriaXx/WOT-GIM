@@ -23,7 +23,7 @@ public:
     void RegisterShader(ID3D11Device* device, uint64_t hash, ID3D11PixelShader* shader);  // any thread
     void BindShader(ID3D11PixelShader* shader) {
         m_bound = nullptr;
-        const LONG n = m_count;
+        const LONG n = __atomic_load_n(&m_count, __ATOMIC_ACQUIRE);
         if (!shader || n == 0) return;
         for (LONG i = 0; i < n; ++i) {
             if (m_entries[i].game == shader) m_bound = &m_entries[i];
@@ -43,19 +43,21 @@ public:
     void StateCleared();                     // nothing stays bound
     // Before every draw. True: the caller draws once more, then calls EndMark.
     bool BeginMark(ID3D11DeviceContext* ctx) {
-        return (m_drawsAtlas && !m_off && !m_allStale && m_drawnUav) ? BeginMarkSlow(ctx) : false;
+        return (m_drawsAtlas && !__atomic_load_n(&m_off, __ATOMIC_RELAXED) && !m_allStale && m_drawnUav)
+                   ? BeginMarkSlow(ctx)
+                   : false;
     }
     void EndMark(ID3D11DeviceContext* ctx);
     // Around every draw.
     void Before(ID3D11DeviceContext* ctx) {
-        if (!m_bound || m_off) return;
+        if (!m_bound || __atomic_load_n(&m_off, __ATOMIC_RELAXED)) return;
         BeforeSlow(ctx);
     }
     void After(ID3D11DeviceContext* ctx) {
         if (!m_ourPass) return;
         AfterSlow(ctx);
     }
-    void Disable() { m_off = true; }  // the game can now write textures unseen; any thread
+    void Disable() { __atomic_store_n(&m_off, true, __ATOMIC_RELAXED); }  // the game can now write textures unseen; any thread
     void Release();
 
 private:

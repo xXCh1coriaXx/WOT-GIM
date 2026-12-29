@@ -180,7 +180,7 @@ float4 main(Input input) : SV_Target
     [branch] if (blend > 0)
         other = Filter(nextAt, second.z, nextX, nextY, depthX, depthY, next, texel);
     lit += blend * (other - lit);
-    float farDistFade = saturate((dot(away, away) - G[7].w * 0.94) / (G[7].w * 0.06));
+    float farDistFade = saturate((dot(away, away) - G[7].w * 0.94) / max(G[7].w * 0.06, 1e-6));
     lit += farDistFade > 0.0 ? (1.0 - lit) * Quintic(farT) * farDistFade : 0.0;
     return float4(1.0 - lit, 0, 0, 0);
 }

@@ -104,6 +104,7 @@ private:
     // Replay tile-culling buffers (lazily created only in replay mode; ~360 KB at 1440p)
     UINT m_replayTilesX = 0;
     UINT m_replayTilesY = 0;
+    bool m_replayBuffersFailed = false;
     ID3D11Buffer* m_replayBoundsInit = nullptr;
     ID3D11Buffer* m_replayBoundsBuf = nullptr;
     ID3D11ShaderResourceView* m_replayBoundsSrv = nullptr;

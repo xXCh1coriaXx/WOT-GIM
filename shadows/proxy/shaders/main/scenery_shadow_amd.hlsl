@@ -255,7 +255,7 @@ float4 main(Input input) : SV_Target
             lit = Filter2(at, tile.z + nearAt.z, tilt, texel);
         else
         {
-            float stride = radius > LARGE_RADIUS && size.x * asmTexel.x > 1.5 ? 2.0 : 1.0;
+            float stride = radius > LARGE_RADIUS && DETAIL > 1.5 ? 2.0 : 1.0;
             lit = Filter4(at, tile.z + nearAt.z, tilt, min(radius / stride, LARGE_RADIUS), stride, texel);
             float ease = level < 3.0 ? saturate((fit - level) * (1.0 / LEVEL_EASE) + 1.0) : 0.0;
             [branch] if (ease > 0)

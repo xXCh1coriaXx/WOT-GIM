@@ -125,12 +125,12 @@ public:
         m_ssrV34.ReleaseBorrowedTargets();
     }
     bool IsDynShadowAtlasSrv(ID3D11ShaderResourceView* srv) const {
-        const LONG n = m_dynAtlasSrvCount;  // published after its slot is written (x86-64 TSO aligned loads)
+        const LONG n = __atomic_load_n(&m_dynAtlasSrvCount, __ATOMIC_ACQUIRE);
         if (!srv || n == 0) {
             return false;
         }
         for (LONG i = 0; i < n; ++i) {
-            if (m_dynAtlasSrvs[i] == srv) {
+            if (__atomic_load_n(&m_dynAtlasSrvs[i], __ATOMIC_RELAXED) == srv) {
                 return true;
             }
         }

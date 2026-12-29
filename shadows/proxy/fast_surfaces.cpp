@@ -25,7 +25,7 @@ const Replacement kReplacements[] = {
     {0x36416086050dcb9eull, "leaf colour", PROXY_SHADER(kFastLeafColours), true},  // wg_spt_leaves #23
     {0xc7d8ea58909c1c85ull, "facing leaf colour", PROXY_SHADER(kFastFacingLeafColours), true},  // wg_spt_facingleaves #14
     {0x72a3ef887b52a50full, "smoke", PROXY_SHADER(kFastSmoke), true},  // resolve_oit #4
-    {0xa0c9537b744c20d3ull, "tank shadow", PROXY_SHADER(kFastTankShadow), true},  // dynamic_shadows #7 of the mod package
+    {0x8030f15682f4bda9ull, "tank shadow", PROXY_SHADER(kFastTankShadow), true},  // dynamic_shadows #7 of the mod package
 };
 
 // NVIDIA only, like the last ones above.

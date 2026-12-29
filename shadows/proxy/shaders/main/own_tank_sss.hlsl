@@ -239,7 +239,6 @@ float4 main(float4 position : SV_Position) : SV_Target
     const float invSteps = rcp(float(numSteps));
 
     float occ = 0.0;
-    float firstHitS = 2.0;
     [loop] for (int i = 0; i < numSteps; ++i)
     {
         const float lin = (float(i) + jitter) * invSteps;
@@ -267,12 +266,9 @@ float4 main(float4 position : SV_Position) : SV_Target
                 const float endFade = 1.0 - smoothstep(0.7, 1.0, s);
                 const float thickFade = 1.0 - smoothstep(thickness * 0.65, thickness, diff);
                 const float hit = endFade * thickFade;
-                if (hit > 0.0)
-                {
-                    firstHitS = min(firstHitS, s);
-                }
-                // Soft union: one thin-strand hit gives 0.6, solid casters (several hits) still reach ~1.
-                occ = 1.0 - (1.0 - occ) * (1.0 - 0.6 * hit);
+                // Soft union with monotonic ray-end envelope: identical for s <= 0.7, immune to grazing-hit
+                // bypass, and prevents multi-step tail hits from compounding back to solid black at s -> 1.
+                occ = max(occ, min(endFade, 1.0 - (1.0 - occ) * (1.0 - 0.6 * hit)));
                 if (occ >= 0.99)
                 {
                     break;
@@ -280,9 +276,6 @@ float4 main(float4 position : SV_Position) : SV_Target
             }
         }
     }
-
-    // Cap tail-only soft-union accumulation by the smooth ray-end envelope (unchanged when any hit has s <= 0.7).
-    occ = min(occ, 1.0 - smoothstep(0.7, 1.0, firstHitS));
 
     if (occ <= 0.002)
     {
@@ -305,7 +298,7 @@ float4 main(float4 position : SV_Position) : SV_Target
 // centimetre, and a replay can afford a ray that visits nearly every pixel.
 // Two tiny compute passes build a 16x16 conservative receiver-tile [minZ,maxZ] mask and 2x2-dilated 16px/32px tank
 // depth bounds (~0.015-0.035 ms total on RX 9070 XT), letting replay_main discard empty tiles wave-uniformly and
-// skip 8-step chunks whose depth range cannot intersect any tank (0 pixels changed, ~70% less GPU time).
+// skip 8-step chunks whose depth range cannot intersect any tank (~70% less GPU time, lossless tile/chunk cull).
 static const float kReplayMaxDist   = 40.0;
 static const float kReplayFadeStart = 25.0;
 static const float kReplaySteps     = 128.0;
@@ -425,8 +418,15 @@ void cs_replay_tiles(uint3 group : SV_GroupID, uint3 tid : SV_GroupThreadID, uin
     const float2 end0 = tileP0 + disp0;
     const float2 end1 = tileP1 + disp1;
 
-    const float2 minP = min(tileP0, min(end0, end1)) - 8.0;
-    const float2 maxP = max(tileP1, max(end0, end1)) + 8.0;
+    const float focalX = max(abs(projHalf.x) * usedSize.x, 1.0);
+    const float maxFocal = max(focalX, abs(projHalf.y) * usedSize.y);
+    const float maxDim = max(usedSize.x, usedSize.y);
+    const float zSafe = max(zStartMin - 0.02, 0.1);
+    // Bound |pix - startPix| from both the 4.2*pixelSize normal/light offset and the +0.001 m world bias.
+    const float pad = (0.001 / zSafe + 4.2 / focalX) * (maxFocal + maxDim) + 2.0;
+
+    const float2 minP = min(tileP0, min(end0, end1)) - pad;
+    const float2 maxP = max(tileP1, max(end0, end1)) + pad;
 
     const int tx0 = clamp((int)floor(minP.x / 16.0), 0, (int)tilesX - 1);
     const int ty0 = clamp((int)floor(minP.y / 16.0), 0, (int)tilesY - 1);
@@ -442,7 +442,7 @@ void cs_replay_tiles(uint3 group : SV_GroupID, uint3 tid : SV_GroupThreadID, uin
     const float2 dispC = 0.5 * (disp0 + disp1);
     const float dispLen2 = dot(dispC, dispC);
     const float2 perp = dispLen2 > 1e-4 ? (float2(-dispC.y, dispC.x) * rsqrt(dispLen2)) : float2(0.0, 0.0);
-    const float stripHalfW = 16.0 * 1.42 + 0.5 * length(disp1 - disp0) + 10.0;
+    const float stripHalfW = 16.0 * 1.42 + 0.5 * length(disp1 - disp0) + pad;
 
     for (uint k = gidx; k < count; k += 64u)
     {
@@ -605,7 +605,6 @@ float4 replay_main(float4 position : SV_Position) : SV_Target
     const float spread = max(log(pixels) / log(steps), 1.0);
 
     float occ = 0.0;
-    float firstHitS = 2.0;
     float lastZ = start.z;
     float2 atPrev = startPix;
     [loop] for (float i0 = 0.5; i0 < steps && occ < 0.99; i0 += 8.0)
@@ -661,14 +660,13 @@ float4 replay_main(float4 position : SV_Position) : SV_Target
             {
                 continue;
             }
+            const float endFade = 1.0 - smoothstep(0.6, 1.0, s);
             const float hit = smoothstep(bias, bias * 2.0, farZ - sceneZ) *
                               (1.0 - smoothstep(thickness * 0.6, thickness, nearZ - sceneZ)) *
-                              (1.0 - smoothstep(0.6, 1.0, s));
-            if (hit > 0.0)
-            {
-                firstHitS = min(firstHitS, s);
-            }
-            occ = 1.0 - (1.0 - occ) * (1.0 - 0.7 * hit);
+                              endFade;
+            // Soft union with monotonic ray-end envelope: identical for s <= 0.6, immune to grazing-hit
+            // bypass, and prevents multi-step tail hits from compounding back to solid black at s -> 1.
+            occ = max(occ, min(endFade, 1.0 - (1.0 - occ) * (1.0 - 0.7 * hit)));
         }
         if (exited)
         {
@@ -676,9 +674,6 @@ float4 replay_main(float4 position : SV_Position) : SV_Target
         }
         atPrev = at1;
     }
-
-    // Cap tail-only soft-union saturation by the smooth ray-end envelope (unchanged when any hit has s <= 0.6).
-    occ = min(occ, 1.0 - smoothstep(0.6, 1.0, firstHitS));
 
     const float shadow = occ * (1.0 - smoothstep(kReplayFadeStart, kReplayMaxDist, depth));
     if (shadow <= 0.002)

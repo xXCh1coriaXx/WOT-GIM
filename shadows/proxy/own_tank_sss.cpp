@@ -262,11 +262,15 @@ void Pass::ReleaseReplayBuffers() {
     SafeRelease(m_replayTank32Uav);
     m_replayTilesX = 0;
     m_replayTilesY = 0;
+    m_replayBuffersFailed = false;
 }
 
 bool Pass::EnsureReplayBuffers(ID3D11Device* device, UINT tilesX, UINT tilesY) {
     if (m_replayBoundsBuf && m_replayTilesX == tilesX && m_replayTilesY == tilesY) {
         return true;
+    }
+    if (m_replayBuffersFailed && m_replayTilesX == tilesX && m_replayTilesY == tilesY) {
+        return false;
     }
     ReleaseReplayBuffers();
     const UINT totalTiles = tilesX * tilesY;
@@ -331,6 +335,9 @@ bool Pass::EnsureReplayBuffers(ID3D11Device* device, UINT tilesX, UINT tilesY) {
         SUCCEEDED(device->CreateUnorderedAccessView(m_replayTank32, nullptr, &m_replayTank32Uav));
     if (!ok) {
         ReleaseReplayBuffers();
+        m_replayTilesX = tilesX;
+        m_replayTilesY = tilesY;
+        m_replayBuffersFailed = true;
         return false;
     }
     m_replayTilesX = tilesX;
@@ -456,6 +463,9 @@ bool Pass::NoteDynamicShadowsDraw(ID3D11Device* device, ID3D11DeviceContext* ctx
         static const char* const kNames[] = {"fallback", "skip (no own tank)", "OBB", "replay"};
         ProxyLog(1, "Own-Tank SSS mode=%s (%ux%u)", kNames[m_loggedState], targetW, targetH);
     }
+    if (state != ShmState::Replay && (m_replayBoundsBuf || m_replayBuffersFailed)) {
+        ReleaseReplayBuffers();
+    }
     if (state == ShmState::Skip || !EnsurePipeline(device) || !EnsureGBufferSrvs(device)) {
         SafeRelease(hizSrv);
         SafeRelease(cbs[0]);
@@ -575,7 +585,7 @@ void Pass::Flush(ID3D11DeviceContext* ctx) {
     ID3D11ShaderResourceView* noSrvs[6] = {};
 
     if (isReplay) {
-        const UINT keep = ~0u;
+        const UINT keep[2] = {~0u, ~0u};
         ID3D11UnorderedAccessView* noUavs[2] = {};
         ID3D11UnorderedAccessView* cs1Uavs[2] = {m_replayBoundsUav, m_replayTankRawUav};
         ID3D11UnorderedAccessView* cs2Uavs[2] = {m_replayTank2x2Uav, m_replayTank32Uav};
@@ -590,15 +600,15 @@ void Pass::Flush(ID3D11DeviceContext* ctx) {
         ctx->CSSetShader(m_replayTilesCs, nullptr, 0);
         ctx->CSSetConstantBuffers(0, 3, cbs);
         ctx->CSSetShaderResources(0, 2, srvs);
-        ctx->CSSetUnorderedAccessViews(0, 2, cs1Uavs, &keep);
+        ctx->CSSetUnorderedAccessViews(0, 2, cs1Uavs, keep);
         ctx->Dispatch(tilesX, tilesY, 1);
-        ctx->CSSetUnorderedAccessViews(0, 2, noUavs, &keep);
+        ctx->CSSetUnorderedAccessViews(0, 2, noUavs, keep);
 
         ctx->CSSetShader(m_replayDilateCs, nullptr, 0);
         ctx->CSSetShaderResources(0, 1, &m_replayTankRawSrv);
-        ctx->CSSetUnorderedAccessViews(0, 2, cs2Uavs, &keep);
+        ctx->CSSetUnorderedAccessViews(0, 2, cs2Uavs, keep);
         ctx->Dispatch((tilesX + 7u) / 8u, (tilesY + 7u) / 8u, 1);
-        ctx->CSSetUnorderedAccessViews(0, 2, noUavs, &keep);
+        ctx->CSSetUnorderedAccessViews(0, 2, noUavs, keep);
         ctx->CSSetShaderResources(0, 2, noSrvs);
     }
 
@@ -623,12 +633,12 @@ void Pass::Flush(ID3D11DeviceContext* ctx) {
     ctx->Draw(4, 0);
 
     if (isReplay) {
-        const UINT keep = ~0u;
+        const UINT keep[2] = {~0u, ~0u};
         ctx->PSSetShaderResources(3, 3, noSrvs);
         ctx->CSSetShader(savedCs, nullptr, 0);
         ctx->CSSetConstantBuffers(0, 3, savedCsCbs);
         ctx->CSSetShaderResources(0, 2, savedCsSrvs);
-        ctx->CSSetUnorderedAccessViews(0, 2, savedCsUavs, &keep);
+        ctx->CSSetUnorderedAccessViews(0, 2, savedCsUavs, keep);
         SafeRelease(savedCs);
         for (int i = 0; i < 3; ++i) SafeRelease(savedCsCbs[i]);
         for (int i = 0; i < 2; ++i) {
@@ -680,6 +690,7 @@ void Pass::ReleaseSnapshot() {
 
 void Pass::ReleaseBorrowedTargets() {
     ReleaseSnapshot();
+    ReleaseReplayBuffers();
     SafeRelease(m_gb0Srv);
     SafeRelease(m_gb1Srv);
     SafeRelease(m_gb0);
