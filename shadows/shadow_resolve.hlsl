@@ -49,10 +49,12 @@ float4 main(Input input) : SV_Target
         discard;
     float3 map = nearMap ? Transform(p, 13) : Transform(p, 6);
     float front = atlas.SampleLevel(depthSampler, map.xy, 0).x;
+    [branch] if (map.z < front)
+        return float4(0, 0, 0, 0);
     float2 amount = density.SampleLevel(densitySampler, map.xy, 0).xy;
     float value = saturate(saturate(map.z - front) * (G[12].z + G[12].z) - 1.0) * (amount.y - amount.x) + amount.x;
     float fade = 1.0 - saturate((depth * V[70].x - G[91].x * 0.9) / (G[91].x * 0.1));
-    return float4(map.z < front ? 0.0 : fade * value, 0, 0, 0);
+    return float4(fade * value, 0, 0, 0);
 }
 
 #else

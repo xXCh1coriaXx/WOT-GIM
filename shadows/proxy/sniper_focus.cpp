@@ -1002,11 +1002,15 @@ bool AimProbe::EnsurePipeline(ID3D11Device* device) {
         m_failed = true;
         return false;
     }
-    // Faster than the two drawn passes on both brands (RTX 2070; RX 9070 XT: 0.075 -> 0.046 ms, same grid).
+    // Faster than the two drawn passes on both brands (RTX 2070; RX 9070 XT: 0.075 -> 0.023 ms with parallel tree reduction).
     const UINT vendor = shader_override::CardVendor(device);
     if ((vendor == shader_override::kNvidia || vendor == shader_override::kAmd) &&
         SUCCEEDED(device->CreateUnorderedAccessView(m_grid, nullptr, &m_gridUav))) {
-        CREATE_PROXY_SHADER(device, CreateComputeShader, kTankProbeCs, &m_cs);  // on failure the pixel passes stay
+        if (vendor == shader_override::kAmd) {
+            CREATE_PROXY_SHADER(device, CreateComputeShader, kTankProbeAmdCs, &m_cs);
+        } else {
+            CREATE_PROXY_SHADER(device, CreateComputeShader, kTankProbeCs, &m_cs);  // on failure the pixel passes stay
+        }
     }
     return true;
 }

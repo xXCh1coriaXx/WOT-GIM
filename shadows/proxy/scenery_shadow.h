@@ -7,14 +7,14 @@
 #include <d3d11.h>
 #include <stdint.h>
 
-// Draws the core mod's scenery shadows (shadows/asm_soft.hlsl) with a faster version of that filter,
-// shaders/nvidia/scenery_shadow.hlsl. It is built for the two sizes the atlas can have, so nothing is swapped until the
-// game's constants have told which one this is.
-// Where a pixel is in full shadow, the filter reads up to 20 blocks of texels to find what one could tell. This class keeps
-// a small texture with the highest depth around each place in the atlas, for a second build that asks it first. The game
-// renews a few tiles of the atlas every few frames; each such draw is repeated to mark the tiles it touches in a tiny
-// texture. In sunny scenes the question costs more than it saves, so now and then a count of the dark pixels decides which
-// of the two builds draws. NVIDIA only: untimed on other brands.
+// Draws the core mod's scenery shadows (shadows/asm_soft.hlsl) with a faster version of that filter:
+// shaders/nvidia/scenery_shadow.hlsl on NVIDIA, shaders/main/scenery_shadow_amd.hlsl on AMD. It is built for
+// the two sizes the atlas can have, so nothing is swapped until the game's constants have told which one this is.
+// On NVIDIA, where a pixel is in full shadow, the filter reads up to 20 blocks of texels to find what one could tell.
+// This class keeps a small texture with the highest depth around each place in the atlas, for a second build that asks
+// it first. The game renews a few tiles of the atlas every few frames; each such draw is repeated to mark the tiles it
+// touches in a tiny texture. In sunny scenes the question costs more than it saves, so now and then a count of the dark
+// pixels decides which of the two builds draws. On AMD, only the filter swap runs (no highest-depth or counting passes).
 namespace scenery_shadow {
 
 // Everything but RegisterShader and Disable runs on the immediate context's thread.
@@ -42,6 +42,7 @@ private:
         ID3D11PixelShader* game;
         ID3D11PixelShader* ours[kDetails][2];  // [atlas texels per stock texel - 1][asks for the highest depth]
         UINT atlasSlot;
+        bool useHighest;  // true on NVIDIA (highest-depth shortcut), false on AMD (filter-only swap, no extra passes)
     };
 
     bool Adopt(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* atlas);
