@@ -31,6 +31,10 @@ WAITS = {"NtWaitForSingleObject", "NtWaitForMultipleObjects", "NtDelayExecution"
 FILES = {"NtReadFile", "NtWriteFile", "NtCreateFile", "NtOpenFile", "NtQueryAttributesFile",
          "NtQueryFullAttributesFile", "NtQueryInformationFile", "NtQueryDirectoryFile", "NtQueryDirectoryFileEx",
          "NtMapViewOfSection", "NtUnmapViewOfSection", "NtClose", "NtSetInformationFile", "NtFlushBuffersFile"}
+# KWAIT_REASON values that show up in a game; others print as numbers.
+WAIT_REASONS = {0: "Executive", 2: "PageIn", 4: "DelayExecution", 6: "UserRequest", 13: "WrUserRequest",
+                15: "WrQueue", 28: "WrPushLock", 30: "WrQuantumEnd", 31: "WrDispatchInt", 32: "WrPreempted",
+                33: "WrYieldExecution", 37: "WrAlertByThreadId"}
 # Modules whose time belongs to whoever called them.
 SYSTEM = {"ntdll", "kernel32", "kernelbase", "ucrtbase", "vcruntime140", "vcruntime140_1", "msvcp140", "win32u",
           "user32", "gdi32", "gdi32full", "combase", "advapi32", "msvcrt"}
@@ -252,7 +256,10 @@ class Threads:
 
     def __init__(self):
         self.samples = defaultdict(list)  # role -> (state, chain, python, frame_ms)
-        self.cycles = defaultdict(lambda: [0.0, 0.0])  # (role, run, tid) -> [on processor ms, ms]
+        self.cycles = defaultdict(lambda: [0.0, 0.0, 0])  # (role, run, tid) -> [on processor ms, ms, switches]
+        self.scheduler = defaultdict(Counter)  # role -> what the scheduler said at each sample
+        self.priorities = defaultdict(Counter)
+        self.paused = defaultdict(lambda: [0, 0])  # role -> [microseconds suspended by the profiler, samples]
         self.frames = []
         self.symbols = None
 
@@ -269,13 +276,17 @@ class Threads:
         last = {}
         for sample in samples:
             qpc, tid, role = sample["qpc"], sample["tid"], sample["role"]
-            before, last[tid] = last.get(tid), (qpc, sample["cycles"])
+            before, last[tid] = last.get(tid), (qpc, sample["cycles"], sample.get("switches", 0))
             if not low <= qpc < high:
                 continue
             if before and 0 < qpc - before[0] < freq / 20:
                 counted = self.cycles[role, str(folder), tid]
                 counted[0] += (sample["cycles"] - before[1]) / tsc
                 counted[1] += (qpc - before[0]) * 1000 / freq
+                counted[2] += sample.get("switches", 0) - before[2]
+            if "paused_us" in sample:
+                self.paused[role][0] += sample["paused_us"]
+                self.paused[role][1] += 1
             chain = tuple(symbols.resolve(frame, depth > 0) for depth, frame in enumerate(sample["stack"]))
             top = chain[0][2]
             state = "wait" if top in WAITS else "file" if top in FILES else "run"
@@ -283,6 +294,12 @@ class Threads:
             frame_ms = lengths[i] if i >= 0 and qpc < starts[i] + lengths[i] * freq / 1000 else None
             python = sample["py_stack"] if any(c[1] == "python27" for c in chain) else []
             self.samples[role].append((state, chain, python, frame_ms))
+            if sample.get("state", 255) != 255:
+                code = sample["state"]
+                seen = "running" if code == 2 else "ready" if code in (1, 3, 7) else (
+                    f"waiting {WAIT_REASONS.get(sample['wait'], sample['wait'])}" if code == 5 else f"state {code}")
+                self.scheduler[role][seen] += 1
+                self.priorities[role][sample["priority"]] += 1
 
 
 def owner(chain) -> str:
@@ -319,6 +336,16 @@ def report(threads: Threads, limit: int) -> str:
             each = sorted((v[0] / v[1] for k, v in threads.cycles.items() if k[0] == role and v[1]), reverse=True)
             out.append("  each worker on a processor: " + ", ".join(f"{value:.1%}" for value in each))
         total = len(samples)
+        paused, taken = threads.paused.get(role, (0, 0))
+        if taken and busy[1]:
+            out.append(f"  the profiler held it {paused / taken:.0f} us per sample, "
+                       f"{paused / 1000 / busy[1]:.1%} of its time")
+        seen = threads.scheduler.get(role)
+        if seen:
+            switches = sum(v[2] for k, v in threads.cycles.items() if k[0] == role)
+            out.append("  scheduler: " + ", ".join(f"{name} {n / sum(seen.values()):.1%}" for name, n in seen.most_common(6))
+                       + f"; {switches / busy[1] * 1000 if busy[1] else 0:.0f} context switches/s"
+                       + f"; priority {', '.join(str(p) for p, _ in threads.priorities[role].most_common(3))}")
         out.append("\nRunning, by the module that owns the work (% of all samples of this thread):\n"
                    + share(Counter(owner(s[1]) for s in running), total, 12))
         out.append("\nRunning, function at the top:\n"

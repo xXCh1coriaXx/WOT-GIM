@@ -16,6 +16,9 @@ int main() {
     RecordFramePresent(3606100, 3607100);
     assert(GetFrameCount() == 602 && g_writeIdx == 1 && row.idx == 0);
     assert(row.workMs == 5 && row.presentMs == 1 && row.frameMs == 6);
-    // No main thread handle here; the presenting thread is this one.
-    assert(row.mainCycles == 0 && row.presentCycles > 0 && row.mainCore == -1 && row.presentCore >= 0);
+    // No main thread here (its id and handle are unset), so nothing is charged to it or to a render thread yet.
+    assert(row.mainCycles == 0 && row.renderCycles == 0 && row.mainCore == -1);
+    g_writeIdx = 0;
+    RecordFramePresent(3612100, 3613100);
+    assert(row.renderCycles > 0);  // this thread, known as the render thread since the last frame
 }

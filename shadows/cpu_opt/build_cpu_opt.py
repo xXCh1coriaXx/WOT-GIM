@@ -274,6 +274,9 @@ def run_steady_profiler_test(binary: Path, tmp: Path) -> None:
     if busy(main) < 0.5 or busy(by_role["worker"]) > 0.2:
         raise RuntimeError(f"thread cycles do not tell the busy main thread ({busy(main):.2f}) "
                            f"from the sleeping worker ({busy(by_role['worker']):.2f})")
+    # 2 running, 5 waiting: the busy thread and the sleeping one.
+    if sum(s["state"] == 2 for s in main) < len(main) / 2 or sum(s["state"] == 5 for s in by_role["worker"]) < len(by_role["worker"]) / 2:
+        raise RuntimeError("thread states in the steady profile are wrong")
     print(f"[PASS] steady profiler: {len(samples)} samples, main busy {busy(main):.2f}, sleeping worker {busy(by_role['worker']):.3f}")
 
 

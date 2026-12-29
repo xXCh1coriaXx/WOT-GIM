@@ -33,6 +33,7 @@ rust/target/
 /docs/archive/
 /docs/findings/*
 !/docs/findings/asm/
+!/docs/findings/cpu/
 /docs/images/CAPTURE_CHECKLIST.md
 /directml_check.json
 

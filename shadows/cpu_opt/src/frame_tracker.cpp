@@ -19,9 +19,8 @@ struct FrameRecord {
     double presentMs;
     DWORD tid;
     uint64_t mainCycles;    // CPU cycles of the main thread since the last frame
-    uint64_t presentCycles; // and of the thread that presents
-    int mainCore;           // processor each last ran on, -1 if unknown
-    int presentCore;
+    uint64_t renderCycles;  // and of the Render Command Thread; 0 until that thread is known
+    int mainCore;           // processor the main thread presented from, -1 if another thread presents
 };
 
 static constexpr size_t kMaxFrames = 524288;
@@ -37,8 +36,9 @@ static volatile uint64_t g_prevExitQpc = 0;
 static volatile DWORD g_renderTid = 0;
 static DWORD g_mainTid = 0;
 static HANDLE g_mainThread = nullptr;
-static uint64_t g_prevMainCycles = 0, g_prevPresentCycles = 0;
-static volatile LONG g_mainCore = -1;
+static HANDLE g_renderThread = nullptr;
+static DWORD g_renderHandleTid = 0;
+static uint64_t g_prevMainCycles = 0, g_prevRenderCycles = 0;
 static uint64_t g_tsc0 = 0, g_qpc0 = 0;  // for cycles to ms
 
 static HANDLE g_writerThread = nullptr;
@@ -46,7 +46,6 @@ static HANDLE g_stopEvent = nullptr;
 static FILE* g_csvFile = nullptr;
 
 using PFN_GetProcAddress = FARPROC(WINAPI*)(HMODULE, LPCSTR);
-using PFN_PeekMessage = BOOL(WINAPI*)(LPMSG, HWND, UINT, UINT, UINT);
 using PFN_CreateDXGIFactory = HRESULT(WINAPI*)(REFIID, void**);
 using PFN_CreateDXGIFactory1 = HRESULT(WINAPI*)(REFIID, void**);
 using PFN_CreateDXGIFactory2 = HRESULT(WINAPI*)(UINT, REFIID, void**);
@@ -62,21 +61,7 @@ using PFN_Present = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
 using PFN_Present1 = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain1*, UINT, UINT, const DXGI_PRESENT_PARAMETERS*);
 
 static PFN_GetProcAddress g_origGetProcAddress = nullptr;
-static PFN_PeekMessage g_origPeekMessageW = nullptr;
-static PFN_PeekMessage g_origPeekMessageA = nullptr;
 
-// The main thread pumps messages every frame; only installed to record frames.
-static void NoteMainCore() {
-    if (GetCurrentThreadId() == g_mainTid) g_mainCore = static_cast<LONG>(GetCurrentProcessorNumber());
-}
-static BOOL WINAPI Hook_PeekMessageW(LPMSG msg, HWND hwnd, UINT lo, UINT hi, UINT flags) {
-    NoteMainCore();
-    return g_origPeekMessageW(msg, hwnd, lo, hi, flags);
-}
-static BOOL WINAPI Hook_PeekMessageA(LPMSG msg, HWND hwnd, UINT lo, UINT hi, UINT flags) {
-    NoteMainCore();
-    return g_origPeekMessageA(msg, hwnd, lo, hi, flags);
-}
 static PFN_CreateDXGIFactory g_origCreateDXGIFactory = nullptr;
 static PFN_CreateDXGIFactory1 g_origCreateDXGIFactory1 = nullptr;
 static PFN_CreateDXGIFactory2 g_origCreateDXGIFactory2 = nullptr;
@@ -105,13 +90,21 @@ static void RecordFramePresent(uint64_t enterQpc, uint64_t exitQpc) {
     g_frameCount = g_frameCount + 1;
 
     if (!g_frames) return;
-    ULONG64 mainCycles = 0, presentCycles = 0;
+    // The Render Command Thread, not the presenting one: WoT presents from its main thread.
+    const DWORD renderTid = g_renderTid;
+    if (renderTid != g_mainTid && renderTid != g_renderHandleTid) {
+        if (g_renderThread) CloseHandle(g_renderThread);
+        g_renderThread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, renderTid);
+        g_renderHandleTid = renderTid;
+        g_prevRenderCycles = 0;
+    }
+    ULONG64 mainCycles = 0, renderCycles = 0;
     if (g_mainThread) QueryThreadCycleTime(g_mainThread, &mainCycles);
-    QueryThreadCycleTime(GetCurrentThread(), &presentCycles);
+    if (g_renderThread) QueryThreadCycleTime(g_renderThread, &renderCycles);
     const uint64_t mainUsed = mainCycles - g_prevMainCycles;
-    const uint64_t presentUsed = presentCycles - g_prevPresentCycles;
+    const uint64_t renderUsed = g_prevRenderCycles ? renderCycles - g_prevRenderCycles : 0;
     g_prevMainCycles = mainCycles;
-    g_prevPresentCycles = presentCycles;
+    g_prevRenderCycles = renderCycles;
     if (prevEnter == 0) return;
 
     LONG64 idx = g_writeIdx;
@@ -125,9 +118,8 @@ static void RecordFramePresent(uint64_t enterQpc, uint64_t exitQpc) {
     rec.presentMs = static_cast<double>(exitQpc - enterQpc) * g_invFreqMs;
     rec.tid = g_renderTid;
     rec.mainCycles = mainUsed;
-    rec.presentCycles = presentUsed;
-    rec.mainCore = static_cast<int>(g_mainCore);
-    rec.presentCore = static_cast<int>(GetCurrentProcessorNumber());
+    rec.renderCycles = renderUsed;
+    rec.mainCore = GetCurrentThreadId() == g_mainTid ? static_cast<int>(GetCurrentProcessorNumber()) : -1;
     // Single Present producer. Publish only after the CSV row is complete.
     _WriteBarrier();
     g_writeIdx = idx + 1;
@@ -344,13 +336,13 @@ static void FlushFramesToCsv() {
     const double msPerCycle = elapsedMs > 0 ? elapsedMs / static_cast<double>(__rdtsc() - g_tsc0) : 0.0;
     while (g_flushIdx < target) {
         const FrameRecord& r = g_frames[g_flushIdx];
-        fprintf(g_csvFile, "%llu,%llu,%.4f,%.4f,%.4f,%lu,%.4f,%.4f,%d,%d\n",
+        fprintf(g_csvFile, "%llu,%llu,%.4f,%.4f,%.4f,%lu,%.4f,%.4f,%d\n",
                 static_cast<unsigned long long>(r.idx),
                 static_cast<unsigned long long>(r.qpcStart),
                 r.frameMs, r.workMs, r.presentMs,
                 static_cast<unsigned long>(r.tid),
-                static_cast<double>(r.mainCycles) * msPerCycle, static_cast<double>(r.presentCycles) * msPerCycle,
-                r.mainCore, r.presentCore);
+                static_cast<double>(r.mainCycles) * msPerCycle, static_cast<double>(r.renderCycles) * msPerCycle,
+                r.mainCore);
         ++g_flushIdx;
     }
     fflush(g_csvFile);
@@ -383,7 +375,7 @@ void InitFrameTracker(DWORD mainThreadId) {
         g_tsc0 = __rdtsc();
         g_mainThread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, mainThreadId);
         if (g_csvFile) {
-            fprintf(g_csvFile, "frame_idx,qpc_start,frame_ms,work_ms,present_ms,tid,main_cpu_ms,present_cpu_ms,main_core,present_core\n");
+            fprintf(g_csvFile, "frame_idx,qpc_start,frame_ms,work_ms,present_ms,tid,main_cpu_ms,render_cpu_ms,main_core\n");
             fflush(g_csvFile);
         }
         g_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -391,15 +383,6 @@ void InitFrameTracker(DWORD mainThreadId) {
     }
 
     HMODULE hExe = GetModuleHandleW(nullptr);
-    if (g_frames) {
-        void* orig = nullptr;
-        if (HookModuleIAT(hExe, "USER32.dll", "PeekMessageW", reinterpret_cast<void*>(&Hook_PeekMessageW), &orig) && orig) {
-            g_origPeekMessageW = reinterpret_cast<PFN_PeekMessage>(orig);
-        }
-        if (HookModuleIAT(hExe, "USER32.dll", "PeekMessageA", reinterpret_cast<void*>(&Hook_PeekMessageA), &orig) && orig) {
-            g_origPeekMessageA = reinterpret_cast<PFN_PeekMessage>(orig);
-        }
-    }
     void* origGPA = nullptr;
     if (HookModuleIAT(hExe, "KERNEL32.dll", "GetProcAddress", reinterpret_cast<void*>(&Hook_GetProcAddress), &origGPA)) {
         g_origGetProcAddress = reinterpret_cast<PFN_GetProcAddress>(origGPA);
@@ -434,6 +417,10 @@ void ShutdownFrameTracker() {
     if (g_mainThread) {
         CloseHandle(g_mainThread);
         g_mainThread = nullptr;
+    }
+    if (g_renderThread) {
+        CloseHandle(g_renderThread);
+        g_renderThread = nullptr;
     }
 }
 

@@ -13,7 +13,7 @@ the EXE is the stock one, and no proxy or mod package is installed.
   low1_fps, low01_fps   average FPS over the slowest 1% and 0.1% of frames; higher is better
   over7, over12   frames longer than 7 ms and 12 ms in the measured window
   cpu_ms   time from the end of one Present to the start of the next
-  main_ms, render_ms   processor time of the main thread and of the presenting thread per frame
+  main_ms, render_ms   processor time per frame of the main thread, which presents, and of the Render Command Thread
   cpu_speed   processor speed in % of the base clock: runs at different speeds do not compare
   core_ms  processor time of the whole process per frame, over all threads
   gpu_ms   graphics card load times frame time. The load comes from the NVIDIA driver, or MSI Afterburner on other cards,
@@ -465,13 +465,13 @@ def summarize(raw, frames_csv, begin, end):
     load = statistics.fmean(loads) / 100 if loads else counter_load
     speeds = [s["speed"] for s in samples[1:] if s.get("speed")]
     main = [float(row["main_cpu_ms"]) for row in frames if "main_cpu_ms" in row]  # older builds do not record it
-    present = [float(row["present_cpu_ms"]) for row in frames if "present_cpu_ms" in row]
+    render = [value for row in frames if (value := float(row.get("render_cpu_ms") or 0))]  # 0: thread not known
     return dict(
         frames=len(frames), seconds=round(last["t"] - first["t"], 2),
         low1_fps=low_fps(frame_times, 0.01), low01_fps=low_fps(frame_times, 0.001),
         over7=sum(t > 7 for t in frame_times), over12=sum(t > 12 for t in frame_times),
         main_ms=statistics.fmean(main) if main else None, main_p99_ms=percentile(main, 0.99) if main else None,
-        render_ms=statistics.fmean(present) if present else None,
+        render_ms=statistics.fmean(render) if render else None,
         cpu_speed=statistics.fmean(speeds) if speeds else None,
         cpu_ms=statistics.fmean(work), cpu_median_ms=statistics.median(work), cpu_p99_ms=percentile(work, 0.99),
         core_ms=(last["cpu"] - first["cpu"]) * 1000 / len(frames),

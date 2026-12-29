@@ -4,6 +4,8 @@
 #include "tbb_opt.h"
 
 #include <intrin.h>
+#define PSAPI_VERSION 2  // EnumProcessModules from kernel32, no psapi.dll import
+#include <psapi.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -26,12 +28,28 @@ static constexpr int kMaxDepth = 20;
 static constexpr int kMaxPyDepth = 12;
 static constexpr const char* kRoles[] = {"main", "render", "worker"};
 
+// SYSTEM_THREAD_INFORMATION, what NtQueryInformationThread class 40 returns.
+struct ThreadInfo {
+    LARGE_INTEGER kernelTime, userTime, createTime;
+    ULONG waitTime;
+    PVOID startAddress;
+    HANDLE processId, threadId;
+    LONG priority, basePriority;
+    ULONG contextSwitches, state, waitReason;
+};
+static_assert(sizeof(ThreadInfo) == 0x50);
+
 struct Sample {
     uint64_t frameIdx;
     uint64_t qpc;
     uint64_t cycles;  // the thread's CPU cycles so far
     double elapsedMs;
     DWORD tid;
+    uint32_t switches;   // the thread's context switches so far
+    uint16_t pausedUs;   // how long the thread was suspended for this sample
+    uint8_t state;       // 1 ready, 2 running, 5 waiting; 255 unknown
+    uint8_t waitReason;  // only while waiting
+    uint8_t priority;    // current, with any boost
     uint8_t role;
     uint8_t depth;
     uint8_t pyDepth;
@@ -63,6 +81,8 @@ static Module* g_modules = nullptr;  // save thread only
 static int g_moduleCount = 0;
 
 static uint64_t g_tsc0 = 0, g_qpc0 = 0;
+using PFN_NtQueryInformationThread = LONG(NTAPI*)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+static PFN_NtQueryInformationThread g_queryThread = nullptr;
 static void** g_pyThreadStateCurrent = nullptr;
 
 static uint64_t Qpc() {
@@ -156,95 +176,135 @@ static uint16_t PyNameId(const PyFrameInfo& info) {
     return static_cast<uint16_t>(g_pyNameCount++);
 }
 
-// Lock-free PE .pdata binary search so we never invoke RtlLookupFunctionEntry
-// (which acquires internal loader/dynamic-function-table locks) while a game
-// thread is suspended.
-static PRUNTIME_FUNCTION LookupPdataLockFree(DWORD64 rip, DWORD64* outImgBase) {
-    if (!rip || !outImgBase) return nullptr;
-    MEMORY_BASIC_INFORMATION mbi = {};
-    if (VirtualQuery(reinterpret_cast<LPCVOID>(rip), &mbi, sizeof(mbi)) == 0 ||
-        !mbi.AllocationBase || mbi.Type != MEM_IMAGE) {
-        return nullptr;
-    }
-    auto* base = static_cast<const uint8_t*>(mbi.AllocationBase);
-    auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
-    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < 0 || dos->e_lfanew > 0x10000) {
-        return nullptr;
-    }
-    auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
-    if (nt->Signature != IMAGE_NT_SIGNATURE ||
-        nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) {
-        return nullptr;
-    }
-    const IMAGE_DATA_DIRECTORY& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
-    if (!dir.VirtualAddress || dir.Size < sizeof(RUNTIME_FUNCTION)) {
-        return nullptr;
-    }
-    const DWORD64 imgBase = reinterpret_cast<DWORD64>(base);
-    if (rip < imgBase) return nullptr;
-    const DWORD rva = static_cast<DWORD>(rip - imgBase);
-    auto* table = reinterpret_cast<const RUNTIME_FUNCTION*>(base + dir.VirtualAddress);
-    size_t lo = 0;
-    size_t hi = dir.Size / sizeof(RUNTIME_FUNCTION);
-    while (lo < hi) {
-        size_t mid = lo + (hi - lo) / 2;
-        const RUNTIME_FUNCTION& entry = table[mid];
-        if (rva < entry.BeginAddress) {
-            hi = mid;
-        } else if (rva >= entry.EndAddress) {
-            lo = mid + 1;
-        } else {
-            *outImgBase = imgBase;
-            return const_cast<PRUNTIME_FUNCTION>(&table[mid]);
+// What the walk needs from each loaded module, so that no system call but GetThreadContext runs while a thread is
+// suspended. The modules are pinned: an unload would leave their unwind data unmapped under the walk.
+struct Image {
+    uintptr_t base, end;
+    const RUNTIME_FUNCTION* functions;
+    size_t count;
+};
+static constexpr int kMaxImages = 512;
+static Image g_images[kMaxImages];  // profiler thread only, sorted by base
+static int g_imageCount = 0;
+static uintptr_t g_python = 0;      // python27.dll's base
+static bool g_missed = false;       // an address outside every known module: look for new ones
+
+static void RefreshImages() {
+    HMODULE modules[kMaxImages];
+    DWORD bytes = 0;
+    if (!EnumProcessModules(GetCurrentProcess(), modules, sizeof(modules), &bytes)) return;
+    const int found = static_cast<int>(bytes / sizeof(HMODULE));
+    int count = 0;
+    for (int i = 0; i < found && i < kMaxImages; ++i) {
+        HMODULE pinned = nullptr;
+        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                                reinterpret_cast<LPCWSTR>(modules[i]), &pinned) || pinned != modules[i]) {
+            continue;
         }
+        auto* base = reinterpret_cast<const uint8_t*>(pinned);
+        auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+        if (dos->e_magic != IMAGE_DOS_SIGNATURE) continue;
+        auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+        if (nt->Signature != IMAGE_NT_SIGNATURE || nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC) continue;
+        const IMAGE_DATA_DIRECTORY& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
+        Image image = {reinterpret_cast<uintptr_t>(base), reinterpret_cast<uintptr_t>(base) + nt->OptionalHeader.SizeOfImage,
+                       nullptr, 0};
+        if (dir.VirtualAddress && dir.Size >= sizeof(RUNTIME_FUNCTION)) {
+            image.functions = reinterpret_cast<const RUNTIME_FUNCTION*>(base + dir.VirtualAddress);
+            image.count = dir.Size / sizeof(RUNTIME_FUNCTION);
+        }
+        int at = count++;
+        for (; at > 0 && g_images[at - 1].base > image.base; --at) g_images[at] = g_images[at - 1];
+        g_images[at] = image;
+    }
+    g_imageCount = count;
+    g_python = reinterpret_cast<uintptr_t>(GetModuleHandleW(L"python27.dll"));
+}
+
+static const Image* ImageAt(uintptr_t rip) {
+    int low = 0, high = g_imageCount;
+    while (low < high) {
+        const int mid = (low + high) / 2;
+        if (rip < g_images[mid].base) high = mid;
+        else if (rip >= g_images[mid].end) low = mid + 1;
+        else return &g_images[mid];
     }
     return nullptr;
 }
 
-static int CaptureThreadStack(HANDLE hThread, uint64_t* outRips, int maxDepth, bool capturePy, PyFrameInfo* outPy, int* outPyDepth) {
-    if (!hThread || maxDepth <= 0) return 0;
+static const RUNTIME_FUNCTION* FunctionAt(const Image& image, uintptr_t rip) {
+    const DWORD rva = static_cast<DWORD>(rip - image.base);
+    size_t low = 0, high = image.count;
+    while (low < high) {
+        const size_t mid = low + (high - low) / 2;
+        if (rva < image.functions[mid].BeginAddress) high = mid;
+        else if (rva >= image.functions[mid].EndAddress) low = mid + 1;
+        else return &image.functions[mid];
+    }
+    return nullptr;
+}
+
+static int CaptureThreadStack(HANDLE hThread, const NT_TIB* stack, uint64_t* outRips, int maxDepth, bool capturePy,
+                              PyFrameInfo* outPy, int* outPyDepth, uint64_t* outPaused) {
+    if (!hThread || !stack || maxDepth <= 0) return 0;
     CONTEXT ctx = {};
     ctx.ContextFlags = CONTEXT_FULL;
+    const uint64_t before = Qpc();
     if (SuspendThread(hThread) == static_cast<DWORD>(-1)) return 0;
-    BOOL ok = GetThreadContext(hThread, &ctx);
     int count = 0;
-    if (capturePy && outPy && outPyDepth) {
-        *outPyDepth = CapturePythonStack(outPy, kMaxPyDepth);
-    }
-    if (ok) {
-        for (int i = 0; i < maxDepth; ++i) {
-            if (ctx.Rip == 0) break;
+    bool python = false;
+    if (GetThreadContext(hThread, &ctx)) {
+        // The thread is stopped, so its stack and these two bounds hold still.
+        const uintptr_t limit = reinterpret_cast<uintptr_t>(stack->StackLimit);
+        const uintptr_t base = reinterpret_cast<uintptr_t>(stack->StackBase);
+        while (count < maxDepth && ctx.Rip) {
             outRips[count++] = ctx.Rip;
-            DWORD64 imgBase = 0;
-            PRUNTIME_FUNCTION rf = LookupPdataLockFree(ctx.Rip, &imgBase);
-            if (!rf) {
-                DWORD64 retAddr = 0;
-                SIZE_T bytesRead = 0;
-                if (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<LPCVOID>(ctx.Rsp), &retAddr, sizeof(retAddr), &bytesRead) ||
-                    bytesRead != sizeof(retAddr)) {
-                    break;
-                }
-                ctx.Rip = retAddr;
+            const Image* image = ImageAt(ctx.Rip);
+            if (!image) g_missed = true;
+            else python |= image->base == g_python;
+            if (ctx.Rsp < limit || ctx.Rsp > base - sizeof(uint64_t)) break;
+            const RUNTIME_FUNCTION* rf = image ? FunctionAt(*image, ctx.Rip) : nullptr;
+            if (!rf) {  // a leaf: its return address is on top of the stack
+                ctx.Rip = *reinterpret_cast<const uint64_t*>(ctx.Rsp);
                 ctx.Rsp += 8;
             } else {
                 void* handlerData = nullptr;
                 DWORD64 establisherFrame = 0;
-                RtlVirtualUnwind(UNW_FLAG_NHANDLER, imgBase, ctx.Rip, rf, &ctx, &handlerData, &establisherFrame, nullptr);
+                RtlVirtualUnwind(UNW_FLAG_NHANDLER, image->base, ctx.Rip, const_cast<PRUNTIME_FUNCTION>(rf), &ctx,
+                                 &handlerData, &establisherFrame, nullptr);
             }
         }
     }
+    // Only for stacks inside Python: reading its frames costs many calls.
+    if (capturePy && python && outPy && outPyDepth) *outPyDepth = CapturePythonStack(outPy, kMaxPyDepth);
     ResumeThread(hThread);
+    *outPaused = Qpc() - before;
     return count;
 }
 
+// The thread's TEB starts with its stack bounds.
+static const NT_TIB* StackOf(HANDLE hThread) {
+    struct {
+        LONG exitStatus;
+        const NT_TIB* teb;
+        PVOID unused[4];
+    } basic = {};
+    return g_queryThread && g_queryThread(hThread, 0, &basic, sizeof(basic), nullptr) >= 0 ? basic.teb : nullptr;
+}
+
 // Adds one sample of a thread. False when it could not be read or the buffer is full.
-static bool Capture(HANDLE hThread, DWORD tid, uint8_t role, uint64_t frameIdx, uint64_t qpc, double elapsedMs) {
+static bool Capture(HANDLE hThread, const NT_TIB* stack, DWORD tid, uint8_t role, uint64_t frameIdx, uint64_t qpc,
+                    double elapsedMs) {
     if (!hThread || (!g_ring && g_sampleCount >= kMaxSamples)) return false;
     Sample& s = g_samples[g_sampleCount % kMaxSamples];
     PyFrameInfo py[kMaxPyDepth] = {};
     int pyDepth = 0;
-    const int depth = CaptureThreadStack(hThread, s.rips, kMaxDepth, role == 0, py, &pyDepth);
+    ThreadInfo info = {};  // read before the thread is suspended, so the state is its own
+    const bool known = g_queryThread && g_queryThread(hThread, 40, &info, sizeof(info), nullptr) >= 0;
+    uint64_t paused = 0;
+    const int depth = CaptureThreadStack(hThread, stack, s.rips, kMaxDepth, role == 0, py, &pyDepth, &paused);
     if (depth <= 0) return false;
+    const uint64_t pausedUs = paused * 1000000 / GetQpcFreq();
     ULONG64 cycles = 0;
     QueryThreadCycleTime(hThread, &cycles);
     s.frameIdx = frameIdx;
@@ -252,6 +312,11 @@ static bool Capture(HANDLE hThread, DWORD tid, uint8_t role, uint64_t frameIdx, 
     s.cycles = cycles;
     s.elapsedMs = elapsedMs;
     s.tid = tid;
+    s.switches = info.contextSwitches;
+    s.pausedUs = static_cast<uint16_t>(pausedUs > 0xffff ? 0xffff : pausedUs);
+    s.state = known ? static_cast<uint8_t>(info.state) : 255;
+    s.waitReason = static_cast<uint8_t>(info.waitReason);
+    s.priority = static_cast<uint8_t>(info.priority);
     s.role = role;
     s.depth = static_cast<uint8_t>(depth);
     s.pyDepth = static_cast<uint8_t>(pyDepth);
@@ -275,6 +340,10 @@ static DWORD WINAPI ProfilerThread(LPVOID) {
     DWORD lastRenderTid = 0;
     HANDLE hWorkers[kMaxTbbWorkers] = {};
     DWORD workerTids[kMaxTbbWorkers] = {};
+    const NT_TIB* mainStack = nullptr;
+    const NT_TIB* renderStack = nullptr;
+    const NT_TIB* workerStacks[kMaxTbbWorkers] = {};
+    uint64_t refreshed = 0;
 
     uint64_t lastFrameSampled = 0;
     int pollsThisFrame = 0;
@@ -291,11 +360,15 @@ static DWORD WINAPI ProfilerThread(LPVOID) {
             if (WaitForMultipleObjects(2, waits, FALSE, INFINITE) != WAIT_OBJECT_0 + 1) break;
         } else if (WaitForSingleObject(g_profStop, 1) != WAIT_TIMEOUT) break;
         delayMs = 1.0;
-        if (!hMain && GetMainThreadId() != 0) hMain = OpenThread(kAccess, FALSE, GetMainThreadId());
+        if (!hMain && GetMainThreadId() != 0) {
+            hMain = OpenThread(kAccess, FALSE, GetMainThreadId());
+            mainStack = hMain ? StackOf(hMain) : nullptr;
+        }
         DWORD rTid = GetRenderThreadId();
         if (rTid != 0 && rTid != GetMainThreadId() && rTid != lastRenderTid) {
             if (hRender) CloseHandle(hRender);
             hRender = OpenThread(kAccess, FALSE, rTid);
+            renderStack = hRender ? StackOf(hRender) : nullptr;
             lastRenderTid = rTid;
         }
 
@@ -326,20 +399,27 @@ static DWORD WINAPI ProfilerThread(LPVOID) {
         }
         if (!g_ring && g_sampleCount + 2 + kMaxTbbWorkers > kMaxSamples) continue;
 
+        if (!g_imageCount || (g_missed && now - refreshed > freq)) {  // at most once a second
+            RefreshImages();
+            g_missed = false;
+            refreshed = now;
+        }
+
         // In spike mode a thread is read only while the same frame is still running.
         const auto sameFrame = [&] {
             return everyMs > 0.0 || (GetFrameCount() == fIdx && GetCurrentFrameWorkStartQpc() == wStart);
         };
-        Capture(hMain, GetMainThreadId(), 0, fIdx, now, elapsedMs);
-        if (sameFrame()) Capture(hRender, lastRenderTid, 1, fIdx, now, elapsedMs);
+        Capture(hMain, mainStack, GetMainThreadId(), 0, fIdx, now, elapsedMs);
+        if (sameFrame()) Capture(hRender, renderStack, lastRenderTid, 1, fIdx, now, elapsedMs);
         for (int w = 0; w < kMaxTbbWorkers; ++w) {
             const DWORD tid = GetTbbWorkerThreadId(w);
             if (tid != workerTids[w]) {
                 if (hWorkers[w]) CloseHandle(hWorkers[w]);
                 hWorkers[w] = tid ? OpenThread(kAccess, FALSE, tid) : nullptr;
+                workerStacks[w] = hWorkers[w] ? StackOf(hWorkers[w]) : nullptr;
                 workerTids[w] = tid;
             }
-            if (sameFrame()) Capture(hWorkers[w], tid, 2, fIdx, now, elapsedMs);
+            if (sameFrame()) Capture(hWorkers[w], workerStacks[w], tid, 2, fIdx, now, elapsedMs);
         }
         if (everyMs > 0.0 || elapsedMs >= threshMs) InterlockedExchange(&g_keptSamples, g_sampleCount);
         else if (threshMs - elapsedMs < 1.0) delayMs = threshMs - elapsedMs + 0.12;  // a poll just past it keeps short overruns
@@ -395,9 +475,11 @@ static const Module* ModuleOf(uint64_t rip) {
 }
 
 static void WriteSample(FILE* f, const Sample& s) {
-    fprintf(f, "{\"frame\": %llu, \"qpc\": %llu, \"elapsed_ms\": %.2f, \"tid\": %lu, \"role\": \"%s\", \"cycles\": %llu, \"stack\": [",
+    fprintf(f, "{\"frame\": %llu, \"qpc\": %llu, \"elapsed_ms\": %.2f, \"tid\": %lu, \"role\": \"%s\", \"cycles\": %llu, "
+               "\"switches\": %u, \"state\": %u, \"wait\": %u, \"priority\": %u, \"paused_us\": %u, \"stack\": [",
             static_cast<unsigned long long>(s.frameIdx), static_cast<unsigned long long>(s.qpc), s.elapsedMs,
-            static_cast<unsigned long>(s.tid), kRoles[s.role], static_cast<unsigned long long>(s.cycles));
+            static_cast<unsigned long>(s.tid), kRoles[s.role], static_cast<unsigned long long>(s.cycles), s.switches,
+            s.state, s.waitReason, s.priority, s.pausedUs);
     for (int j = 0; j < s.depth; ++j) {
         const Module* m = ModuleOf(s.rips[j]);
         fprintf(f, "%s\"", j ? ", " : "");
@@ -514,6 +596,9 @@ void InitSpikeProfiler() {
         VirtualAlloc(nullptr, kMaxModules * sizeof(Module), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
     if (!g_samples || !g_pyNames || !g_modules) return;
     g_ring = GetCpuOptConfig().profileEveryMs > 0.0;
+    if (HMODULE ntdll = GetModuleHandleW(L"ntdll.dll")) {
+        g_queryThread = reinterpret_cast<PFN_NtQueryInformationThread>(GetProcAddress(ntdll, "NtQueryInformationThread"));
+    }
     g_tsc0 = __rdtsc();
     g_qpc0 = Qpc();
     g_profStop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
