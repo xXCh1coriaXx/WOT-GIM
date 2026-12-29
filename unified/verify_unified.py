@@ -56,6 +56,7 @@ from textures.scripts.verify_mod import (  # noqa: E402
 )
 from unified.core.recipe import CLIENT_SPECIFIC_KEYS, client_matches_manifest, effective_core_shadows  # noqa: E402
 from shadows.foam_textures import FOAM_MEMBERS  # noqa: E402
+from shadows.wet_tanks import WET_PRESETS  # noqa: E402
 from unified.core.schema import VFS_FEATURE_KEYS as _VFS_FEATURE_KEYS, shadow_int  # noqa: E402
 from unified.unified_core import (  # noqa: E402
     ATTACHMENT_WOTMOD,
@@ -855,8 +856,11 @@ def _check_unified_core(
                 required.add("res/streaming_config.xml")
             if shadows.get("terrain_visuals", True):
                 required.add("res/system/data/terrain2.xml")
+            wet = {f"res/{member}" for members in WET_PRESETS.values() for member in members}
             if shadows.get("water_effects", True):
-                required.add("res/scripts/item_defs/vehicles/common/trackSlip_effects.xml")
+                required |= {"res/scripts/item_defs/vehicles/common/trackSlip_effects.xml", *wet}
+            elif wet & names:
+                return False, f"{CORE_WOTMOD} still holds wet tank presets that are switched off. Apply to rebuild it."
             foam = {f"res/{member}" for members in FOAM_MEMBERS.values() for member in members}
             if shadows["ssr_water_shader"]:
                 required |= foam

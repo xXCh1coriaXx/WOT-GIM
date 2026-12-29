@@ -141,6 +141,14 @@ class QuickCheckIsolationTests(unittest.TestCase):
             with mock.patch.dict(quick_check._SLIM_PACKAGES, {rel: (*members, "content/unread.dds")}):
                 self.assertFalse(quick_check._fixture_store_valid(store_dir, manifest))
 
+            # A replaced store is deleted although its files are read-only, and so is one that an earlier run left behind
+            left = fixture_root / ".old-999999-1"
+            shutil.copytree(store_dir, left)
+            (store_dir / "fixture_ready.json").unlink()
+            with mock.patch.object(quick_check, "_pid_alive", return_value=False):
+                self.assertEqual(quick_check._stage_fixture_store(fixture_root, manifest, valid_src, "r4")[1], [])
+            self.assertEqual([p.name for p in fixture_root.iterdir()], [store_dir.name])
+
     def test_insufficient_disk_space_aborts_cleanly(self):
         with tempfile.TemporaryDirectory() as tmp:
             t = Path(tmp)

@@ -219,17 +219,29 @@ def _acquire_lock(lock_path: Path, run_id: str, timeout: float = 30.0) -> None:
             time.sleep(0.05)
 
 
+def _remove_tree(path: Path) -> None:
+    """Fixture files are read-only, and Windows does not delete those."""
+    def retry(remove, name, _error) -> None:
+        try:
+            os.chmod(name, stat.S_IWRITE)
+            remove(name)
+        except OSError:
+            pass  # still in use: a later run sweeps it
+
+    shutil.rmtree(path, onexc=retry)
+
+
 def _cleanup_stale_staging(fixture_root: Path) -> None:
-    for entry in fixture_root.glob(".staging-*"):
+    for entry in (*fixture_root.glob(".staging-*"), *fixture_root.glob(".old-*")):
         if not entry.is_dir():
             continue
-        pid_part = entry.name[len(".staging-") :].split("-", 1)[0]
+        pid_part = entry.name.split("-", 2)[1]
         try:
             pid = int(pid_part)
         except ValueError:
             pid = 0
         if pid == 0 or not _pid_alive(pid):
-            shutil.rmtree(entry, ignore_errors=True)
+            _remove_tree(entry)
 
 
 def _fixture_store_valid(store_dir: Path, manifest: dict) -> bool:
@@ -277,7 +289,7 @@ def _stage_fixture_store(fixture_root: Path, manifest: dict, source_dir: Path | 
 
         stage_dir = fixture_root / f".staging-{os.getpid()}-{run_id}"
         if stage_dir.exists():
-            shutil.rmtree(stage_dir, ignore_errors=True)
+            _remove_tree(stage_dir)
         stage_dir.mkdir(parents=True, exist_ok=True)
         files_meta = {}
         try:
@@ -312,10 +324,10 @@ def _stage_fixture_store(fixture_root: Path, manifest: dict, source_dir: Path | 
             if store_dir.exists():
                 old_dir = fixture_root / f".old-{os.getpid()}-{int(time.time())}"
                 store_dir.rename(old_dir)
-                shutil.rmtree(old_dir, ignore_errors=True)
+                _remove_tree(old_dir)
             stage_dir.rename(store_dir)
         except Exception as exc:
-            shutil.rmtree(stage_dir, ignore_errors=True)
+            _remove_tree(stage_dir)
             return store_dir, [f"fixture_stage_failed:{exc}"]
         return store_dir, []
     finally:
