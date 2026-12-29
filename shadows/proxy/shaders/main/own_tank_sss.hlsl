@@ -239,6 +239,7 @@ float4 main(float4 position : SV_Position) : SV_Target
     const float invSteps = rcp(float(numSteps));
 
     float occ = 0.0;
+    float firstHitS = 2.0;
     [loop] for (int i = 0; i < numSteps; ++i)
     {
         const float lin = (float(i) + jitter) * invSteps;
@@ -265,8 +266,13 @@ float4 main(float4 position : SV_Position) : SV_Target
             {
                 const float endFade = 1.0 - smoothstep(0.7, 1.0, s);
                 const float thickFade = 1.0 - smoothstep(thickness * 0.65, thickness, diff);
+                const float hit = endFade * thickFade;
+                if (hit > 0.0)
+                {
+                    firstHitS = min(firstHitS, s);
+                }
                 // Soft union: one thin-strand hit gives 0.6, solid casters (several hits) still reach ~1.
-                occ = 1.0 - (1.0 - occ) * (1.0 - 0.6 * endFade * thickFade);
+                occ = 1.0 - (1.0 - occ) * (1.0 - 0.6 * hit);
                 if (occ >= 0.99)
                 {
                     break;
@@ -274,6 +280,9 @@ float4 main(float4 position : SV_Position) : SV_Target
             }
         }
     }
+
+    // Cap tail-only soft-union accumulation by the smooth ray-end envelope (unchanged when any hit has s <= 0.7).
+    occ = min(occ, 1.0 - smoothstep(0.7, 1.0, firstHitS));
 
     if (occ <= 0.002)
     {
@@ -596,6 +605,7 @@ float4 replay_main(float4 position : SV_Position) : SV_Target
     const float spread = max(log(pixels) / log(steps), 1.0);
 
     float occ = 0.0;
+    float firstHitS = 2.0;
     float lastZ = start.z;
     float2 atPrev = startPix;
     [loop] for (float i0 = 0.5; i0 < steps && occ < 0.99; i0 += 8.0)
@@ -654,6 +664,10 @@ float4 replay_main(float4 position : SV_Position) : SV_Target
             const float hit = smoothstep(bias, bias * 2.0, farZ - sceneZ) *
                               (1.0 - smoothstep(thickness * 0.6, thickness, nearZ - sceneZ)) *
                               (1.0 - smoothstep(0.6, 1.0, s));
+            if (hit > 0.0)
+            {
+                firstHitS = min(firstHitS, s);
+            }
             occ = 1.0 - (1.0 - occ) * (1.0 - 0.7 * hit);
         }
         if (exited)
@@ -662,6 +676,9 @@ float4 replay_main(float4 position : SV_Position) : SV_Target
         }
         atPrev = at1;
     }
+
+    // Cap tail-only soft-union saturation by the smooth ray-end envelope (unchanged when any hit has s <= 0.6).
+    occ = min(occ, 1.0 - smoothstep(0.6, 1.0, firstHitS));
 
     const float shadow = occ * (1.0 - smoothstep(kReplayFadeStart, kReplayMaxDist, depth));
     if (shadow <= 0.002)
