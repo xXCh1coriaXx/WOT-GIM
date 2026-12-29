@@ -30,32 +30,13 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateVertexShader(
         return hr;
     }
     const ProxyConfig& cfg = GetProxyConfig();
-    if ((cfg.frontCullVsCount == 0 && cfg.zoomCullVsCount == 0 && !cfg.foliageCull && !cfg.losslessGpuOpt) || !cfg.enabled) {
+    if ((cfg.frontCullVsCount == 0 && cfg.zoomCullVsCount == 0 && !cfg.losslessGpuOpt) || !cfg.enabled) {
         return hr;
     }
     const uint64_t hash = ShaderBytecodeHash(pShaderBytecode, BytecodeLength);
     if (cfg.losslessGpuOpt) {
         m_waterSkip.RegisterVertexShader(hash, *ppVertexShader);
         m_emptyPasses.RegisterVertexShader(m_real, hash, *ppVertexShader);
-    }
-    int foliageKind = cfg.foliageCull ? foliage_cull::VsKind(hash) : 0;
-    if (foliageKind && shader_override::CardVendor(m_real) == shader_override::kNvidia) {
-        foliageKind = 0;  // without its leaf shaders the cull does nothing
-        ProxyLog(1, "Foliage cull: off on NVIDIA cards, where it costs more than it saves");
-    }
-    if (foliageKind) {
-        AcquireSRWLockExclusive(&m_frontCullLock);
-        const LONG n = m_foliageVsCount;
-        if (n < kMaxFoliageVs) {
-            (*ppVertexShader)->AddRef();
-            m_foliageVs[n] = *ppVertexShader;
-            m_foliageVsKind[n] = foliageKind;
-            InterlockedExchange(&m_foliageVsCount, n + 1);
-        }
-        ReleaseSRWLockExclusive(&m_frontCullLock);
-        ProxyLog(1, "Foliage cull leaf VS %016llx registered (kind %d, %ld)",
-                 static_cast<unsigned long long>(hash), foliageKind, static_cast<long>(n + 1));
-        return hr;
     }
     bool listed = false;
     bool zoomOnly = false;
@@ -155,7 +136,7 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreatePixelShader(
         ProxyLog(1, "SSR pass %d registered (%ld)", static_cast<int>(ssr), static_cast<long>(n + 1));
         return hr;
     }
-    if (hash == sniper_focus::kDepthPyramidPs && (GetProxyConfig().sniperShadowFocus || GetProxyConfig().foliageCull)) {
+    if (hash == sniper_focus::kDepthPyramidPs && GetProxyConfig().sniperShadowFocus) {
         AcquireSRWLockExclusive(&m_frontCullLock);
         const LONG n = m_depthPyramidPsCount;
         if (n < kMaxDepthPyramidPs) {
@@ -238,11 +219,7 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
         ApplyScaledRS();
     }
     auto* original = m_gradingBound ? m_device->BeforeGrading(m_real) : nullptr;
-    const bool culled = FoliageBefore();
     DrawUnlessEmpty([&] { m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation); });
-    if (culled) {
-        m_device->AfterFoliageDraw(m_real);
-    }
     if (original) {
         m_device->AfterGrading(m_real, original);
     }

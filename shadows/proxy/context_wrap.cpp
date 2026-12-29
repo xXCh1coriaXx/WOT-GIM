@@ -33,7 +33,6 @@ ProxyContext::ProxyContext(ProxyDevice* device, ID3D11DeviceContext* realContext
       m_ssrStage(ssr_v34::Stage::None),
       m_notLitTarget(false),
       m_ownTankSSS(isImmediate && GetProxyConfig().ownTankSSS),
-      m_foliageKind(0),
       m_dynAtlasBound(0),
       m_sssState(0),
       m_lastDsv(nullptr),
@@ -214,7 +213,6 @@ void ProxyContext::ResetTrackedState() {
     m_taaStage = fast_taa::Stage::None;
     m_ssrStage = ssr_v34::Stage::None;
     m_notLitTarget = false;
-    m_foliageKind = 0;
     m_dynAtlasBound = 0;
     m_sssState = 0;
     m_lastDsv = nullptr;
@@ -313,7 +311,6 @@ void STDMETHODCALLTYPE ProxyContext::VSSetShader(
     ID3D11VertexShader* pVertexShader, ID3D11ClassInstance* const* ppClassInstances, UINT NumClassInstances) {
     m_real->VSSetShader(pVertexShader, ppClassInstances, NumClassInstances);
     m_lastVS = pVertexShader;
-    m_foliageKind = m_isImmediate && pVertexShader ? m_device->FoliageVsKind(pVertexShader) : 0;
     if (m_inShadowPass) {
         const bool before = m_frontCull;
         UpdateCasterCull(pVertexShader);
@@ -415,11 +412,6 @@ void STDMETHODCALLTYPE ProxyContext::IASetIndexBuffer(
     m_real->IASetIndexBuffer(pIndexBuffer, Format, Offset);
 }
 
-// A leaf draw into the G-buffer: bind the foliage cull's geometry shader (AfterFoliageDraw undoes it).
-bool ProxyContext::FoliageBefore() {
-    return m_foliageKind && !m_inShadowPass && m_device->BeforeFoliageDraw(m_real, m_foliageKind, m_lastDsv);
-}
-
 void STDMETHODCALLTYPE ProxyContext::DrawIndexedInstanced(
     UINT IndexCountPerInstance, UINT InstanceCount, UINT StartIndexLocation,
     INT BaseVertexLocation, UINT StartInstanceLocation) {
@@ -432,14 +424,10 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexedInstanced(
             IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
         ApplyScaledRS();
     }
-    const bool culled = FoliageBefore();
     DrawUnlessEmpty([&] {
         m_real->DrawIndexedInstanced(
             IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
     });
-    if (culled) {
-        m_device->AfterFoliageDraw(m_real);
-    }
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawInstanced(
@@ -452,13 +440,9 @@ void STDMETHODCALLTYPE ProxyContext::DrawInstanced(
         m_real->DrawInstanced(VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation);
         ApplyScaledRS();
     }
-    const bool culled = FoliageBefore();
     DrawUnlessEmpty([&] {
         m_real->DrawInstanced(VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation);
     });
-    if (culled) {
-        m_device->AfterFoliageDraw(m_real);
-    }
 }
 
 void STDMETHODCALLTYPE ProxyContext::GSSetConstantBuffers(
@@ -570,7 +554,6 @@ void STDMETHODCALLTYPE ProxyContext::OMSetRenderTargets(
     if (m_isImmediate) m_device->SceneryShadow().SetDepthTarget(pDepthStencilView);
     if (m_isImmediate && NumViews >= 4) {
         m_device->NoteRenderTargets(NumViews, ppRenderTargetViews);
-        m_device->NoteFoliageTargets(NumViews, ppRenderTargetViews, pDepthStencilView);
     }
 
     if (changed) {
@@ -599,7 +582,6 @@ void STDMETHODCALLTYPE ProxyContext::OMSetRenderTargetsAndUnorderedAccessViews(
         if (m_isImmediate) m_device->SceneryShadow().SetDepthTarget(pDepthStencilView);
         if (m_isImmediate && NumRTVs >= 4) {
             m_device->NoteRenderTargets(NumRTVs, ppRenderTargetViews);
-            m_device->NoteFoliageTargets(NumRTVs, ppRenderTargetViews, pDepthStencilView);
         }
 
         if (changed) {

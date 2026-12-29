@@ -21,7 +21,6 @@ class ShadowsConfig(TypedDict, total=False):
     own_tank_sss: bool
     fast_taa: bool
     taa_sharpness: int
-    foliage_cull: bool
     particle_optimization: bool
     cpu_opt: bool
     diagnostic_logs: bool

@@ -3596,125 +3596,6 @@ int CheckCopies(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder) {
     return 0;
 }
 
-// Foliage cull: the game's leaf pre-pass VS (wg_spt_leaves #4) and depth pyramid PS (hierarchical_z #8),
-// real bytecode from the client, through the proxy. A leaf draw before any pyramid draws stock; after a
-// pyramid draw it gets the culling GS, and the game's GS state comes back unchanged. The second pyramid draw has no
-// leaves before it, as in the game's frames, and must keep the result. The log carries the rest
-// (build_proxy.py checks it). FoliageOcclusionCull=0: never touched.
-int CheckFoliageCull(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder, bool enabled) {
-    const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
-    ID3D11Device* device = nullptr;
-    ID3D11DeviceContext* ctx = nullptr;
-    CHECK_HR(pCreateDevice(TestAdapter(), kDriver, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device,
-                           nullptr, &ctx), "D3D11CreateDevice(WARP) failed");
-    wchar_t path[MAX_PATH];
-    uint8_t* bytes = nullptr;
-    size_t size = 0;
-    ID3D11VertexShader* leafVs = nullptr;
-    ID3D11PixelShader* pyramidPs = nullptr;
-    std::swprintf(path, MAX_PATH, L"%ls\\leaf_vs.dxbc", folder);
-    CHECK(ReadFileBytes(path, &bytes, &size), "Failed to read leaf_vs.dxbc");
-    CHECK_HR(device->CreateVertexShader(bytes, size, nullptr, &leafVs), "Leaf VS rejected");
-    std::free(bytes);
-    std::swprintf(path, MAX_PATH, L"%ls\\pyramid_ps.dxbc", folder);
-    CHECK(ReadFileBytes(path, &bytes, &size), "Failed to read pyramid_ps.dxbc");
-    CHECK_HR(device->CreatePixelShader(bytes, size, nullptr, &pyramidPs), "Pyramid PS rejected");
-    std::free(bytes);
-
-    constexpr UINT W = 1024, H = 512;
-    D3D11_TEXTURE2D_DESC desc{};
-    desc.Width = W;
-    desc.Height = H;
-    desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
-    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-    desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-    ID3D11Texture2D* gtex[5] = {};
-    ID3D11RenderTargetView* gbuf[5] = {};
-    for (int i = 0; i < 5; ++i) {
-        CHECK_HR(device->CreateTexture2D(&desc, nullptr, &gtex[i]), "G-buffer target failed");
-        CHECK_HR(device->CreateRenderTargetView(gtex[i], nullptr, &gbuf[i]), "G-buffer RTV failed");
-    }
-    D3D11_TEXTURE2D_DESC dd = desc;
-    dd.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
-    dd.BindFlags = D3D11_BIND_DEPTH_STENCIL;
-    ID3D11Texture2D* dtex = nullptr;
-    ID3D11DepthStencilView* dsv = nullptr;
-    CHECK_HR(device->CreateTexture2D(&dd, nullptr, &dtex), "Depth failed");
-    CHECK_HR(device->CreateDepthStencilView(dtex, nullptr, &dsv), "DSV failed");
-    D3D11_TEXTURE2D_DESC pd = desc;
-    pd.MipLevels = 2;
-    pd.Format = DXGI_FORMAT_R32_FLOAT;
-    ID3D11Texture2D* ptex = nullptr;
-    CHECK_HR(device->CreateTexture2D(&pd, nullptr, &ptex), "Pyramid failed");
-    D3D11_RENDER_TARGET_VIEW_DESC prd{};
-    prd.Format = DXGI_FORMAT_R32_FLOAT;
-    prd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
-    prd.Texture2D.MipSlice = 1;
-    ID3D11RenderTargetView* pyramidMip1 = nullptr;
-    CHECK_HR(device->CreateRenderTargetView(ptex, &prd, &pyramidMip1), "Pyramid RTV failed");
-    // PerView: identity matrices are enough to run the capture and the GS.
-    float perView[1184 / 4] = {};
-    for (int m = 192; m <= 384; m += 64) {
-        for (int i = 0; i < 4; ++i) perView[m / 4 + i * 5] = 1.0f;
-    }
-    perView[70 * 4] = 25000.0f;  // g_farPlane
-    D3D11_BUFFER_DESC bd{};
-    bd.ByteWidth = sizeof perView;
-    bd.Usage = D3D11_USAGE_DEFAULT;
-    bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
-    D3D11_SUBRESOURCE_DATA init{perView, 0, 0};
-    ID3D11Buffer *perViewCb = nullptr, *sentinelCb = nullptr;
-    CHECK_HR(device->CreateBuffer(&bd, &init, &perViewCb), "PerView failed");
-    CHECK_HR(device->CreateBuffer(&bd, &init, &sentinelCb), "Sentinel failed");
-
-    auto leafDraw = [&]() {
-        ctx->OMSetRenderTargets(5, gbuf, dsv);
-        D3D11_VIEWPORT vp{0, 0, static_cast<float>(W), static_cast<float>(H), 0, 1};
-        ctx->RSSetViewports(1, &vp);
-        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        ctx->VSSetShader(leafVs, nullptr, 0);
-        ctx->VSSetConstantBuffers(1, 1, &perViewCb);
-        ctx->PSSetShader(nullptr, nullptr, 0);
-        ctx->GSSetConstantBuffers(0, 1, &sentinelCb);
-        ctx->DrawInstanced(3, 1, 0, 0);
-        ID3D11GeometryShader* gs = nullptr;
-        ID3D11Buffer* cb = nullptr;
-        ctx->GSGetShader(&gs, nullptr, nullptr);
-        ctx->GSGetConstantBuffers(0, 1, &cb);
-        const bool restored = gs == nullptr && cb == sentinelCb;
-        SafeRelease(gs);
-        SafeRelease(cb);
-        return restored;
-    };
-    CHECK(leafDraw(), "Leaf draw before the pyramid changed GS state");
-    ctx->OMSetRenderTargets(1, &pyramidMip1, nullptr);
-    D3D11_VIEWPORT half{0, 0, W / 2.0f, H / 2.0f, 0, 1};
-    ctx->RSSetViewports(1, &half);
-    for (int build = 0; build < 2; ++build) {
-        ctx->PSSetShader(pyramidPs, nullptr, 0);
-        ctx->Draw(3, 0);
-        ctx->PSSetShader(nullptr, nullptr, 0);
-    }
-    CHECK(leafDraw(), "Culled leaf draw did not restore the game's GS state");
-    ctx->Flush();
-    std::printf("Foliage cull WARP check passed (FoliageOcclusionCull=%d)\n", enabled ? 1 : 0);
-    SafeRelease(pyramidMip1);
-    SafeRelease(ptex);
-    SafeRelease(dsv);
-    SafeRelease(dtex);
-    for (int i = 0; i < 5; ++i) {
-        SafeRelease(gbuf[i]);
-        SafeRelease(gtex[i]);
-    }
-    SafeRelease(perViewCb);
-    SafeRelease(sentinelCb);
-    SafeRelease(pyramidPs);
-    SafeRelease(leafVs);
-    SafeRelease(ctx);
-    SafeRelease(device);
-    return 0;
-}
-
 int CheckOwnTankSss(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile, bool enabled) {
     wchar_t shmName[64]{};
     std::swprintf(shmName, 64, L"Local\\WotGimOwnTankTest_%lu", GetCurrentProcessId());
@@ -4265,13 +4146,11 @@ int main(int argc, char** argv) {
     bool checkAtlasFallback = false;
     bool checkQueryPolls = false;
     int checkOwnTankSss = -1;
-    int checkFoliageCull = -1;
     int checkEmptyPasses = -1;
     bool checkTankShadow = false, checkSkyLight = false, waterStock = false, checkWaterSkip = false, checkCopies = false, checkScenery = false;
     bool checkFastSurfaces = false, checkTankProbe = false, checkShadingUpscale = false;
     int checkPatches = 0;
     wchar_t emptyPassPathBuf[MAX_PATH]{};
-    wchar_t foliagePathBuf[MAX_PATH]{};
     int checkFastTaa = -1;
     wchar_t fastTaaPathBuf[MAX_PATH]{};
     int checkSsrV34 = -1;
@@ -4361,10 +4240,6 @@ int main(int argc, char** argv) {
             int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, emptyPassPathBuf, MAX_PATH);
             CHECK(n > 0, "Invalid --check-empty-passes folder");
             checkEmptyPasses = std::atoi(argv[++i]);
-        } else if (std::strcmp(argv[i], "--check-foliage-cull") == 0 && i + 2 < argc) {
-            int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, foliagePathBuf, MAX_PATH);
-            CHECK(n > 0, "Invalid --check-foliage-cull folder");
-            checkFoliageCull = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--check-own-tank-sss") == 0 && i + 1 < argc) {
             checkOwnTankSss = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--check-query-polls") == 0) {
@@ -4472,10 +4347,6 @@ int main(int argc, char** argv) {
     if (checkEmptyPasses >= 0) {
         return CheckEmptyPasses(pCreateDevice, emptyPassPathBuf, static_cast<uint32_t>(checkEmptyPasses));
     }
-    if (checkFoliageCull >= 0) {
-        return CheckFoliageCull(pCreateDevice, foliagePathBuf, checkFoliageCull != 0);
-    }
-
     if (checkOwnTankSss >= 0) {
         return CheckOwnTankSss(pCreateDevice, pD3DCompile, checkOwnTankSss != 0);
     }

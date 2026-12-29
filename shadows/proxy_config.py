@@ -18,7 +18,7 @@ CPU_OPT_INI_KEYS = frozenset({
     "markerhealthopt", "markeridleopt", "profilefromframe", "profilestartms",
 })
 RETIRED_INI_KEYS = frozenset({"volumetricgodrays", "asmstaticshadows", "upgradeasmdepth32", "pcoresonly",
-                              "maxframelatency", "trace", "tracedraws", "tracecaptureps",
+                              "maxframelatency", "trace", "tracedraws", "tracecaptureps", "foliageocclusioncull",
                               "sceneryatlasscale", "ssrv2", "ssrv3"})
 
 def _proxy_int(ini_path: Path, key: str, default: int) -> int:
@@ -56,7 +56,6 @@ class ProxySettings:
     own_tank_sss: bool = False
     fast_taa: bool = False
     taa_sharpness: int = 3
-    foliage_cull: bool = False
     ssr_v34: bool = False
     ssr_surfaces: bool = True
     ssr_water_rec: bool = True
@@ -121,7 +120,6 @@ def load_ini(ini_path: Path) -> ProxySettings:
     s.own_tank_sss = _bool("OwnTankSSS", s.own_tank_sss)
     s.fast_taa = _bool("FastTAA", s.fast_taa)
     s.taa_sharpness = _int("TAASharpness", 0, 0, 10)  # 0 is the DLL fallback
-    s.foliage_cull = _bool("FoliageOcclusionCull", s.foliage_cull)
     s.ssr_v34 = _bool("SSRv34", s.ssr_v34)
     s.ssr_surfaces = _bool("SSRSurfaces", s.ssr_surfaces)
     s.ssr_water_rec = _bool("SSRWaterRec", s.ssr_water_rec)
@@ -150,7 +148,6 @@ def save_ini(ini_path: Path, s: ProxySettings) -> None:
         "OwnTankSSS": "1" if s.own_tank_sss else "0",
         "FastTAA": "1" if s.fast_taa else "0",
         "TAASharpness": str(_clamp_int(s.taa_sharpness, 0, 10)),
-        "FoliageOcclusionCull": "1" if s.foliage_cull else "0",
         "SSRv34": "1" if s.ssr_v34 else "0",
         "SSRSurfaces": "1" if s.ssr_surfaces else "0",
         "SSRWaterRec": "1" if s.ssr_water_rec else "0",

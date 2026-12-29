@@ -22,7 +22,6 @@
 #include "sky_light.h"
 #include "fast_taa.h"
 #include "ssr_v34.h"
-#include "foliage_cull.h"
 #include "own_tank_sss.h"
 #include "query_polls.h"
 #include "sniper_focus.h"
@@ -87,31 +86,10 @@ public:
         return false;
     }
     void AfterDepthPyramid(ID3D11DeviceContext* realImmediate) {
-        if (GetProxyConfig().foliageCull) {
-            m_foliageCull.AfterEnginePyramid(m_real, realImmediate);
-        }
         if (GetProxyConfig().sniperShadowFocus) {
             m_aimProbe.AfterPyramidDraw(m_real, realImmediate);
         }
     }
-    // 0 = not a leaf VS, else foliage_cull::VsKind of it.
-    int FoliageVsKind(ID3D11VertexShader* vs) const {
-        const LONG n = __atomic_load_n(&m_foliageVsCount, __ATOMIC_ACQUIRE);  // published after its slot is written
-        if (!vs || n == 0) return 0;
-        for (LONG i = 0; i < n; ++i) {
-            if (m_foliageVs[i] == vs) {
-                return m_foliageVsKind[i];
-            }
-        }
-        return 0;
-    }
-    void NoteFoliageTargets(UINT count, ID3D11RenderTargetView* const* views, ID3D11DepthStencilView* dsv) {
-        m_foliageCull.NoteGBuffer(count, views, dsv);
-    }
-    bool BeforeFoliageDraw(ID3D11DeviceContext* ctx, int kind, ID3D11DepthStencilView* dsv) {
-        return m_foliageCull.BeforeDraw(m_real, ctx, kind, dsv);
-    }
-    void AfterFoliageDraw(ID3D11DeviceContext* ctx) { m_foliageCull.AfterDraw(ctx); }
     bool NoteDynamicShadowsDraw(ID3D11DeviceContext* realImmediate) {
         return m_ownTankSSS.NoteDynamicShadowsDraw(m_real, realImmediate);
     }
@@ -123,7 +101,6 @@ public:
     void ReleaseBorrowedTargets() {
         m_aimProbe.ReleaseBorrowedTargets();
         m_ownTankSSS.ReleaseBorrowedTargets();
-        m_foliageCull.ReleaseBorrowedTargets();
         m_ssrV34.ReleaseBorrowedTargets();
     }
     bool IsDynShadowAtlasSrv(ID3D11ShaderResourceView* srv) const {
@@ -649,12 +626,6 @@ private:
     volatile LONG m_depthPyramidPsCount;
     ID3D11PixelShader* m_depthPyramidPs[kMaxDepthPyramidPs];
     sniper_focus::AimProbe m_aimProbe;
-    // SpeedTree leaf vertex shaders for the foliage cull (foliage_cull::VsKind). Same rules as above.
-    static constexpr LONG kMaxFoliageVs = 16;
-    volatile LONG m_foliageVsCount;
-    ID3D11VertexShader* m_foliageVs[kMaxFoliageVs];
-    int m_foliageVsKind[kMaxFoliageVs];
-    foliage_cull::Pass m_foliageCull;
     static constexpr LONG kMaxPerViewCbs = 32;
     volatile LONG m_perViewCbCacheCount;
     ID3D11Resource* m_perViewCbCache[kMaxPerViewCbs];
@@ -1000,8 +971,6 @@ private:
     ssr_v34::Stage m_ssrStage;  // bound PS is an SSR pass (immediate context only)
     bool m_notLitTarget;  // the bound target was seen and is not the water's (immediate context only)
     bool m_ownTankSSS;  // immediate context && GetProxyConfig().ownTankSSS
-    int m_foliageKind;  // bound VS is a leaf VS (foliage_cull::VsKind), immediate context only
-    bool FoliageBefore();
     template <class DrawFn> void DrawUnlessEmpty(DrawFn draw);
     uint8_t m_dynAtlasBound;  // bit 0 = PS t1, bit 1 = PS t2 bound to dynamic shadow atlas SRV
     // Own-tank SSS for the current render-target binding: 0 = unchecked, 1 = pending, 2 = rejected.

@@ -137,9 +137,6 @@ ProxyDevice::ProxyDevice(ID3D11Device* realDevice, ID3D11DeviceContext* realImme
       m_ssrPsStage(),
       m_depthPyramidPsCount(0),
       m_depthPyramidPs(),
-      m_foliageVsCount(0),
-      m_foliageVs(),
-      m_foliageVsKind(),
       m_perViewCbCacheCount(0),
       m_perViewCbCache(),
       m_shadowDsvFastCount(0),
@@ -207,11 +204,6 @@ ProxyDevice::~ProxyDevice() {
         m_depthPyramidPs[i]->Release();
     }
     m_depthPyramidPsCount = 0;
-    m_foliageCull.Release();
-    for (LONG i = 0; i < m_foliageVsCount; ++i) {
-        m_foliageVs[i]->Release();
-    }
-    m_foliageVsCount = 0;
     for (LONG i = 0; i < m_perViewCbCacheCount; ++i) {
         m_perViewCbCache[i]->Release();
     }

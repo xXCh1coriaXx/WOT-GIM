@@ -310,23 +310,6 @@ export const DEFAULT_GRAPHICS_SCHEMA = {
       "label": "TAA V8 sharpness"
     },
     {
-      "key": "foliage_cull",
-      "type": "bool",
-      "default": false,
-      "tier": "program",
-      "group": "native_shadow",
-      "client_specific": true,
-      "affects_core_sig": false,
-      "requires": [
-        "universal_atlas"
-      ],
-      "shader_members": [],
-      "dom_id": "shFoliageCull",
-      "hint_id": "shFoliageCullHint",
-      "dependency_hint": "Turn on High-resolution shadows first.",
-      "label": "Faster bushes"
-    },
-    {
       "key": "cpu_opt",
       "type": "bool",
       "default": true,
