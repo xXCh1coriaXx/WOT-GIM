@@ -58,6 +58,17 @@ only when the tile tree changes; replace the clip's word-by-word zeroing of 1 KB
 Defaults stay. `PinMainRender` and `PinTbbWorkers` were not measured here: with no E cores they cannot change
 placement.
 
+## The 1.1 s beat and long frames
+
+- Frames slow down for about 100 ms every 1.097 s in every run: +1.5 ms per frame stock, +0.6-0.8 ms with the
+  optimizer. Suspect, not proven: with the game closed, `WmiPrvSE.exe`, the WMI service host and
+  `Feature_Manager.exe` (child of the "MSI Foundation Service") used the processor in bursts on the same period, but
+  only about a fifth of one core between them during a burst. Test: stop that service and rerun `replay_bench.py`.
+- All numbers above carry this beat, and also about 0.4 ms in the 100 ms after each of the benchmark's samples from
+  starting `nvidia-smi` (it now reads NVML in process). Both hit every variant alike.
+- Frames over 12 ms: about 20 per 100 s. A third (gw; a quarter on st) recur at the same replay moments. In them the
+  main thread runs more game Python (a tank appearing: visuals, camouflage) and waits on flow-graph tasks.
+
 ## To measure on the Core Ultra 250K
 
 Matched pairs against the defaults, one switch at a time: `PinTbbWorkers=0`, `PinMainRender=0`, `ThreadPriority=0`,

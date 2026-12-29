@@ -29,7 +29,9 @@ for scripts/dev/cpu_profile.py; such a run is for finding work, not for timing.
 import argparse
 import csv
 import ctypes
+import functools
 import json
+import os
 import re
 import shutil
 import statistics
@@ -212,7 +214,7 @@ class FastMouse(threading.Thread):
 
 
 def afterburner_state():
-    """The same values from MSI Afterburner's shared memory, for cards without nvidia-smi. None if it is not running."""
+    """The same values from MSI Afterburner's shared memory, for cards without NVML. None if it is not running."""
     kernel32.OpenFileMappingW.restype = wintypes.HANDLE
     kernel32.MapViewOfFile.restype = ctypes.c_void_p
     kernel32.MapViewOfFile.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, ctypes.c_size_t]
@@ -238,14 +240,39 @@ def afterburner_state():
         kernel32.CloseHandle(mapping)
 
 
+class Nvml:
+    """Clock, temperature and load of the first NVIDIA card, read in this process. Starting nvidia-smi for every sample
+    slowed the game for about 100 ms each time: a beat of one slow stretch per second in every run's lows."""
+
+    def __init__(self):
+        class Utilization(ctypes.Structure):
+            _fields_ = [("gpu", ctypes.c_uint), ("memory", ctypes.c_uint)]
+
+        self.lib = ctypes.WinDLL(str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "nvml.dll"))
+        self.device, self.clock, self.temperature, self.load = ctypes.c_void_p(), ctypes.c_uint(), ctypes.c_uint(), Utilization()
+        if self.lib.nvmlInit_v2() or self.lib.nvmlDeviceGetHandleByIndex_v2(0, ctypes.byref(self.device)):
+            raise OSError("NVML did not start")
+
+    def read(self):
+        if (self.lib.nvmlDeviceGetClockInfo(self.device, 0, ctypes.byref(self.clock))
+                or self.lib.nvmlDeviceGetTemperature(self.device, 0, ctypes.byref(self.temperature))
+                or self.lib.nvmlDeviceGetUtilizationRates(self.device, ctypes.byref(self.load))):
+            return None
+        return [float(self.clock.value), float(self.temperature.value), float(self.load.gpu)]
+
+
+@functools.lru_cache(maxsize=1)
+def nvml():
+    try:
+        return Nvml()
+    except (OSError, AttributeError):  # no NVIDIA driver
+        return None
+
+
 def gpu_state():
     """Clock in MHz, temperature and load in %, or None if nothing reports them."""
-    try:
-        out = subprocess.run(["nvidia-smi", "--query-gpu=clocks.gr,temperature.gpu,utilization.gpu", "--format=csv,noheader,nounits"],
-                             capture_output=True, text=True, timeout=5).stdout
-        return [float(v) for v in out.strip().splitlines()[0].split(",")]
-    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
-        return afterburner_state()
+    card = nvml()
+    return (card.read() if card else None) or afterburner_state()
 
 
 def game_running():
