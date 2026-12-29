@@ -101,6 +101,13 @@ You need Windows 10 or 11 (64-bit), World of Tanks EU and about 20 GB of free sp
 ## FAQ
 
 <details>
+<summary><strong>How do I update from an earlier beta?</strong></summary>
+
+Close World of Tanks, quit the app from its tray icon and run the new installer. Keep your data folder, then press **Apply to game**.
+
+</details>
+
+<details>
 <summary><strong>The game was updated. What now?</strong></summary>
 
 Close World of Tanks, open the app and press **Apply to game**. Options that don't support the new version pause on their own.
