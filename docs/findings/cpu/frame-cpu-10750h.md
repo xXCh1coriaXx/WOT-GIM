@@ -28,7 +28,7 @@ No change within run-to-run spread, as expected: with no E cores the new auto pi
 | any one other proxy feature | 5.93 - 6.08 |
 | all optional proxy features | 5.09 |
 
-`SceneryDistanceDetail` is the proxy's whole CPU cost. The shadow tile update, one node of the game's TBB flow graph
+`SceneryDistanceDetail` is most of the proxy's CPU cost (0.84 of 0.94 ms). The shadow tile update, one node of the game's TBB flow graph
 that the main thread waits for, goes from 0.25 to 0.83 ms per frame:
 
 - polygon clip test `0x17b4600`: 0.05 -> 0.20 ms (more tiles in the wider rings);
@@ -64,8 +64,9 @@ placement.
   optimizer. Suspect, not proven: with the game closed, `WmiPrvSE.exe`, the WMI service host and
   `Feature_Manager.exe` (child of the "MSI Foundation Service") used the processor in bursts on the same period, but
   only about a fifth of one core between them during a burst. Test: stop that service and rerun `replay_bench.py`.
-- All numbers above carry this beat, and also about 0.4 ms in the 100 ms after each of the benchmark's samples from
-  starting `nvidia-smi` (it now reads NVML in process). Both hit every variant alike.
+- All numbers above carry this beat, and also up to 0.4-0.5 ms in the first 50 ms after each of the benchmark's
+  samples, from starting `nvidia-smi` (it now reads NVML in process). Both hit every variant alike.
+- No main-thread sample sat in a file call (four profiles, about 50,000 samples): no file I/O there to move.
 - Frames over 12 ms: about 20 per 100 s. A third (gw; a quarter on st) recur at the same replay moments. In them the
   main thread runs more game Python (a tank appearing: visuals, camouflage) and waits on flow-graph tasks.
 
