@@ -22,6 +22,7 @@ def inspect(path):
         if "g_projMat" in b and b["g_projMat"][11] == 1
     )
     tan = 1 / proj.most_common(1)[0][0]
+    far = Counter(b["g_farPlane"][0] for b in values if b.get("g_farPlane"))
     event = next(e for e in d["events"] if e.get("ps") == "433ba88fb1ce5e05")
     depth = event["outputs"][0]
     flag = Counter(
@@ -38,6 +39,7 @@ def inspect(path):
     assert all(desc[k] == d["textures"][flag][k] for k in ("width", "height"))
     return dict(
         tan=tan,
+        far=far.most_common(1)[0][0] if far else 25000,
         event=event["event"],
         depth=depth,
         flag=int(flag),

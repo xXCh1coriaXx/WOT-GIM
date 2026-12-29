@@ -30,6 +30,11 @@ except ImportError:
     dependency = None
     IHangarSpace = None
 
+try:
+    import BattleReplay
+except ImportError:
+    BattleReplay = None
+
 SHM_MAGIC = b'WGOT'
 SHM_VERSION = 1
 SHM_MAP_SIZE = 256
@@ -38,6 +43,8 @@ SHM_STRUCT_SIZE = struct.calcsize(SHM_STRUCT_FORMAT)
 SHM_SEQ_OFFSET = 12
 SHM_OBB_MAX = 3
 SHM_FLOATS_PER_OBB = 16
+SHM_FLAG_ACTIVE = 1  # the own-tank boxes are valid
+SHM_FLAG_REPLAY = 2  # a battle replay is playing: the proxy may spend more on tank shadows
 
 _ACTIVE_INTERVAL = 0.0
 _IDLE_INTERVAL = 0.25
@@ -155,7 +162,11 @@ def build_obb_floats(origin, basis_x, basis_y, basis_z, bmin, bmax, pad_neg, pad
     )
 
 
-def pack_shm_bytes(pid, seq, timestamp_ms, active, obbs):
+def _shm_flags(active, replay):
+    return (SHM_FLAG_ACTIVE if active else 0) | (SHM_FLAG_REPLAY if replay else 0)
+
+
+def pack_shm_bytes(pid, seq, timestamp_ms, active, obbs, replay=False):
     """Serialize OwnTankShm payload into exact 224-byte '<4sIIIQII48f' wire layout."""
     count = min(len(obbs), SHM_OBB_MAX) if active else 0
     parts = [
@@ -165,7 +176,7 @@ def pack_shm_bytes(pid, seq, timestamp_ms, active, obbs):
             int(pid) & 0xFFFFFFFF,
             int(seq) & 0xFFFFFFFF,
             int(timestamp_ms) & 0xFFFFFFFFFFFFFFFF,
-            1 if active else 0,
+            _shm_flags(active, replay),
             count,
         )
     ]
@@ -395,6 +406,14 @@ def _find_own_vehicle():
     return None
 
 
+def _replay_playing():
+    try:
+        ctrl = getattr(BattleReplay, 'g_replayCtrl', None)
+        return bool(BattleReplay.isPlaying() and not getattr(ctrl, 'isRecording', False))
+    except Exception:
+        return False
+
+
 def _now_ms():
     """Wall-clock Unix milliseconds. The proxy reads the same clock; WoT's Python cannot call GetTickCount64."""
     return int(time.time() * 1000.0)
@@ -412,7 +431,7 @@ class _ShmPublisher(object):
         self._pid = int(os.getpid() if pid is None else pid) & 0xFFFFFFFF
         self._name = shm_mapping_name(self._pid) if name is None else name
         self._buf = bytearray(SHM_STRUCT_SIZE)
-        self._last_active = None
+        self._last_flags = None
         self._last_obbs = None
         self._last_write_ms = 0
 
@@ -427,12 +446,12 @@ class _ShmPublisher(object):
         view[0:SHM_STRUCT_SIZE] = pack_shm_bytes(self._pid, 0, now_ms, False, ())
         self._map = view
         self._seq = 0
-        self._last_active = False
+        self._last_flags = 0
         self._last_obbs = ()
         self._last_write_ms = now_ms
         return True
 
-    def write(self, active, obbs):
+    def write(self, active, obbs, replay=False):
         view = self._map
         if view is None:
             return
@@ -440,7 +459,8 @@ class _ShmPublisher(object):
         is_active = bool(active)
         count = min(len(obbs), SHM_OBB_MAX) if is_active else 0
         cur_obbs = tuple(obbs[:count]) if count else ()
-        same_pose = (is_active == self._last_active and cur_obbs == self._last_obbs)
+        flags = _shm_flags(is_active, replay)
+        same_pose = (flags == self._last_flags and cur_obbs == self._last_obbs)
         if same_pose and 0 <= (now_ms - self._last_write_ms) < _HEARTBEAT_MS:
             return
         odd = (self._seq + 1) & 0xFFFFFFFF
@@ -453,7 +473,7 @@ class _ShmPublisher(object):
             buf = self._buf
             _HEADER_STRUCT.pack_into(
                 buf, 0, SHM_MAGIC, SHM_VERSION, self._pid, odd,
-                int(now_ms) & 0xFFFFFFFFFFFFFFFF, 1 if is_active else 0, count,
+                int(now_ms) & 0xFFFFFFFFFFFFFFFF, flags, count,
             )
             for idx in range(SHM_OBB_MAX):
                 obb = cur_obbs[idx] if idx < count else _ZERO_OBB
@@ -465,7 +485,7 @@ class _ShmPublisher(object):
                     obb[12], obb[13], obb[14], obb[15],
                 )
             view[16:SHM_STRUCT_SIZE] = bytes(buf[16:])
-            self._last_active = is_active
+            self._last_flags = flags
             self._last_obbs = cur_obbs
         self._last_write_ms = now_ms
         even = (odd + 1) & 0xFFFFFFFF
@@ -475,7 +495,7 @@ class _ShmPublisher(object):
     def close(self):
         if self._map is not None:
             try:
-                self._last_active = None
+                self._last_flags = None
                 self._last_obbs = None
                 self.write(False, ())
             except Exception:
@@ -499,13 +519,14 @@ def _tick():
         return
     next_delay = _IDLE_INTERVAL
     try:
+        replay = _replay_playing()
         veh = _find_own_vehicle()
         if veh is not None:
             obbs = extract_vehicle_obbs(veh)
-            _publisher.write(bool(obbs), obbs)
+            _publisher.write(bool(obbs), obbs, replay)
             next_delay = _ACTIVE_INTERVAL
         else:
-            _publisher.write(False, ())
+            _publisher.write(False, (), replay)
             _clear_bounds_cache()  # do not keep a dead model alive
     except Exception:
         try:

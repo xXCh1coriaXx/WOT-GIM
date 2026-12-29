@@ -64,6 +64,16 @@ constexpr ULONGLONG kRefocusHoldMs = 90;
 constexpr float kGlideSeconds = 0.20f;
 constexpr ULONGLONG kForgetMs = 3000;
 
+// Wide views of a close vehicle. At 2560 px a near tile that ends at E has 0.48 E / z screen pixels
+// per texel at depth z, so 5 x the depth where the vehicle starts is about 2.4 pixels there.
+constexpr float kWideReach = 5.0f;
+constexpr float kMinWideEnd = 5.0f;       // ground around the vehicle stays out of the middle tile
+constexpr float kMaxWideVehicle = 40.0f;  // the engine ends its near tile at 20 m, inside the arcade camera's range
+constexpr float kWideShrink = 0.75f;      // refit when this much shorter
+constexpr ULONGLONG kWideShrinkMs = 300;
+constexpr float kSteadyGuard = 0.08f;     // of the range, added on each side of a held one
+constexpr float kSteadyMaxGrowth = 1.35f;
+
 // The cascade loop passes per-cascade records at this + 0xA8 + 36 * i (arg 9) and the light
 // direction at this + 0xAE0 (arg 6); the stable fit keeps rbp, so the hook stub hands it over.
 // Arg 7 is the sunward pull-back (500 m), read only after the first corner call.
@@ -85,6 +95,7 @@ struct PublishedFocus {
     float farDepth = 0.0f;
     float middleFar = 0.0f;
     bool vehicle = false;
+    float wideEnd = 0.0f;
 };
 SRWLOCK g_focusLock = SRWLOCK_INIT;
 PublishedFocus g_focus;
@@ -95,7 +106,8 @@ void PublishFocus(const PublishedFocus& focus) {
 }
 volatile LONG g_tanBits = 0;       // last perspective tan, written by the sharp tile's fit
 volatile LONG64 g_zoomTick = 0;       // last zoomed fit of the sharp tile (ms)
-volatile LONG64 g_focusTick = 0;      // last adaptive-fit view (includes moderate zoom)
+volatile LONG64 g_focusTick = 0;      // last perspective view, at any zoom
+volatile LONG g_stockNearBits = 0; // where the engine ended the near tile
 volatile LONG g_loggedFocus = 0;
 volatile LONG g_zoomFadeBits = 0;  // eased ZoomFade(), written by the render thread
 float g_zoomFadeLinear = 0.0f;      // render thread only
@@ -218,29 +230,33 @@ void SphereCornerHook(float* corners, const float* matrix, uint8_t* frame) {
         if (f.slice.tanHalf < kMaxZoomTan) {
             InterlockedExchange64(&g_zoomTick, now);
         }
-        if (f.slice.tanHalf < kFocusMaxTan) {
-            InterlockedExchange64(&g_focusTick, now);
-        }
-        // Keep the staging ring through brief angular threshold crossings. The
-        // layout itself has already faded to stock at kFocusMaxTan.
+        InterlockedExchange64(&g_focusTick, now);
         StoreFloat(g_tanBits, f.slice.tanHalf);
+        StoreFloat(g_stockNearBits, f.slice.farDist);
     }
     AcquireSRWLockShared(&g_focusLock);
     const PublishedFocus focus = g_focus;
     ReleaseSRWLockShared(&g_focusLock);
-    float from = 0.0f;
-    float to = 0.0f;
+    const float shadowDistance = GetProxyConfig().dynamicShadowDistance;
+    float stockFrom = f.slice.nearDist;
+    float stockTo = f.slice.farDist;
+    WideSlice(index, focus.wideEnd, shadowDistance, &stockFrom, &stockTo);
+    float from = stockFrom;
+    float to = stockTo;
     // Keep peripheral fittings out of the box blend and include a small guard
     // for the two-frame-old probe. Both sphere and extent fits use the same rays.
     const bool vehicleTile = focus.vehicle && (index == 0 || (index == 1 && focus.middleFar < kCloseVehicleDepth));
     const float lateralScale = vehicleTile ?
         1.0f + 0.10f * (1.0f - FadeBetween(f.slice.tanHalf, 0.45f, kFocusMaxTan)) : 1.0f;
-    if (SniperSlice(index, f.slice.tanHalf, f.slice.nearDist, f.slice.farDist,
-                    GetProxyConfig().dynamicShadowDistance, focus.nearDepth, focus.farDepth,
-                    &from, &to, focus.middleFar, focus.vehicle) &&
-        Reslice(corners, from, to, lateralScale)) {
+    const bool sniper = SniperSlice(index, f.slice.tanHalf, stockFrom, stockTo, shadowDistance,
+                                    focus.nearDepth, focus.farDepth, &from, &to, focus.middleFar, focus.vehicle);
+    if (!sniper) {
+        from = stockFrom;
+        to = stockTo;
+    }
+    if ((sniper || from != f.slice.nearDist || to != f.slice.farDist) && Reslice(corners, from, to, lateralScale)) {
         t_pending = {true, from, to, lateralScale};
-        if (index == 0 && focus.farDepth > 0.0f && InterlockedCompareExchange(&g_loggedFocus, 1, 0) == 0) {
+        if (sniper && index == 0 && focus.farDepth > 0.0f && InterlockedCompareExchange(&g_loggedFocus, 1, 0) == 0) {
             ProxyLog(1, "Sniper focus band active: %.1f-%.1f m (tan %.3f)", static_cast<double>(from),
                      static_cast<double>(to), static_cast<double>(f.slice.tanHalf));
         }
@@ -382,6 +398,29 @@ float HandoverEnd(float middleEnd, float foregroundFar, float pickNear, float sm
     return gliding && middleEnd > 0.0f ? fmaxf(middleEnd, kSplitKeepDepth + 6.0f) : middleEnd;
 }
 
+void WideSlice(int index, float wideEnd, float shadowDistance, float* nearDist, float* farDist) {
+    if (!(wideEnd > kCameraNear)) {
+        return;
+    }
+    // A little past the engine's end is not worth a change.
+    if (index < 2) {
+        const float stockEnd = index == 0 ? *farDist : *nearDist;
+        if (wideEnd > stockEnd && wideEnd <= 1.15f * stockEnd) {
+            wideEnd = stockEnd;
+        }
+    }
+    // The middle tile ends where its start and the far tile's start are about equally coarse.
+    const float middleEnd = 1.1f * sqrtf(wideEnd * shadowDistance);
+    if (index == 0) {
+        *farDist = fmaxf(wideEnd, *nearDist + 1.0f);
+    } else if (index == 1) {
+        *nearDist = 0.85f * wideEnd;
+        *farDist = fminf(*farDist, middleEnd);
+    } else if (index == 2) {
+        *nearDist = fminf(*nearDist, 0.9f * middleEnd);
+    }
+}
+
 bool SniperSlice(int index, float tanHalf, float nearDist, float engineFar, float shadowDistance,
                  float bandNear, float bandFar, float* from, float* to,
                  float middleFar, bool vehicle) {
@@ -505,8 +544,18 @@ void BandFromHistogram(const float* hist, float weight, float tanHalf, float low
     *bandFar = hi;
 }
 
+// Bin edges of the log-depth histogram, computed once: PickWideEnd walks them many times per readback.
+const struct VehicleBinDepths {
+    float depth[kBins + 1];
+    VehicleBinDepths() {
+        for (int bin = 0; bin <= kBins; ++bin) {
+            depth[bin] = expf(logf(kMinFocus) + (logf(kMaxFocus) - logf(kMinFocus)) * bin / kBins);
+        }
+    }
+} kVehicleBins;
+
 float VehicleBinDepth(int bin) {
-    return expf(logf(kMinFocus) + (logf(kMaxFocus) - logf(kMinFocus)) * bin / kBins);
+    return kVehicleBins.depth[bin];
 }
 
 float VehicleMargin(float depth, float span) {
@@ -516,6 +565,43 @@ float VehicleMargin(float depth, float span) {
     // relative guard without excessively widening a shared multi-vehicle band.
     const float wide = fminf(1.0f, fmaxf(0.0f, (span - 8.0f) / 17.0f));
     return fmaxf(0.8f, depth * (0.03f - 0.015f * wide)) + 0.05f * span;
+}
+
+// The end of a near tile that holds the nearest vehicles, the engine's own end when that suits them.
+float PickWideEnd(const float* hist, float stockNearEnd) {
+    if (!(stockNearEnd > kCameraNear)) {
+        return 0.0f;
+    }
+    auto weightTo = [hist](float depth) {
+        float weight = 0.0f;
+        for (int bin = 0; bin < kBins && VehicleBinDepth(bin + 1) <= depth; ++bin) {
+            weight += hist[bin];
+        }
+        return weight;
+    };
+    // Where the bin that reaches this share of the weight starts.
+    auto depthOf = [hist](float share, float weight) {
+        float acc = 0.0f;
+        for (int bin = 0; bin < kBins; ++bin) {
+            acc += hist[bin];
+            if (acc >= share * weight) {
+                return VehicleBinDepth(bin);
+            }
+        }
+        return 0.0f;
+    };
+    float weight = weightTo(stockNearEnd);
+    if (weight < kMinTankCells) {
+        weight = weightTo(kMaxWideVehicle);
+        if (weight < kMinTankCells) {
+            return 0.0f;
+        }
+    }
+    const float start = depthOf(0.10f, weight);
+    // One vehicle across or just past the engine's split stays whole in the near tile.
+    const float reach = fmaxf(stockNearEnd, fminf(kMaxWideVehicle, 1.6f * start + 4.0f));
+    const float back = VehicleBinDepth(1) / VehicleBinDepth(0) * depthOf(0.97f, weightTo(reach));
+    return fmaxf(fminf(stockNearEnd, fmaxf(kMinWideEnd, kWideReach * start)), 1.1f * back + 0.5f);
 }
 
 constexpr float kExposedShare = 0.5f;  // refit once this much of the vehicle margin is used up
@@ -604,80 +690,163 @@ int BinOf(float depth, float logMin, float invLogSpan) {
     return bin < 0 ? 0 : (bin >= kBins ? kBins - 1 : bin);
 }
 
+const struct PickBandConstants {
+    float logMin;
+    float invLogSpan;
+    float gx[AimProbe::kGridW];
+    float gy[AimProbe::kGridH];
+    float sceneTotal;
+    PickBandConstants() {
+        logMin = logf(kMinFocus);
+        invLogSpan = static_cast<float>(kBins) / (logf(kMaxFocus) - logMin);
+        const float cx = 0.5f * static_cast<float>(AimProbe::kGridW - 1);
+        const float cy = 0.5f * static_cast<float>(AimProbe::kGridH - 1);
+        const float invHalfW = 1.0f / (0.5f * static_cast<float>(AimProbe::kGridW));
+        const float invHalfH = 1.0f / (0.5f * static_cast<float>(AimProbe::kGridH));
+        const float inv2s2 = 1.0f / (2.0f * kSceneSigma * kSceneSigma);
+        for (int x = 0; x < static_cast<int>(AimProbe::kGridW); ++x) {
+            const float u = (static_cast<float>(x) - cx) * invHalfW;
+            gx[x] = expf(-(u * u) * inv2s2);
+        }
+        sceneTotal = 0.0f;
+        for (int y = 0; y < static_cast<int>(AimProbe::kGridH); ++y) {
+            const float v = (static_cast<float>(y) - cy) * invHalfH;
+            gy[y] = expf(-(v * v) * inv2s2);
+            for (int x = 0; x < static_cast<int>(AimProbe::kGridW); ++x) {
+                sceneTotal += gx[x] * gy[y];
+            }
+        }
+    }
+} kPickConst;
+
 }  // namespace
 
 bool PickBand(const Cell* cells, int width, int height, float tanHalf, float* bandNear, float* bandFar,
-              bool* tankLock, float* foregroundFar) {
+              bool* tankLock, float* foregroundFar, float stockNearEnd, float* wideEnd) {
     const bool wasSplit = *foregroundFar > 0.0f;
     *tankLock = false;
     *foregroundFar = 0.0f;
     if (width <= 0 || height <= 0) {
         return false;
     }
+    const float logMin = kPickConst.logMin;
+    const float invLogSpan = kPickConst.invLogSpan;
     float tankHist[kBins] = {};
-    float sceneHist[kBins] = {};
     float tankWeight = 0.0f;
     float tankCells = 0.0f;
-    float sceneWeight = 0.0f;
-    float occupied = 0.0f;
-    float sceneTotal = 0.0f;
-    const float cx = 0.5f * static_cast<float>(width - 1);
-    const float cy = 0.5f * static_cast<float>(height - 1);
-    const float invHalfW = 1.0f / (0.5f * static_cast<float>(width));
-    const float invHalfH = 1.0f / (0.5f * static_cast<float>(height));
-    const float inv2s2 = 1.0f / (2.0f * kSceneSigma * kSceneSigma);
-    const float logMin = logf(kMinFocus);
-    const float invLogSpan = static_cast<float>(kBins) / (logf(kMaxFocus) - logMin);
-
-    // Separable Gaussian LUT: width + height expf calls instead of width * height.
-    float gx[AimProbe::kGridW];
-    const bool useLut = (width <= static_cast<int>(AimProbe::kGridW));
-    if (useLut) {
-        for (int x = 0; x < width; ++x) {
-            const float u = (static_cast<float>(x) - cx) * invHalfW;
-            gx[x] = expf(-(u * u) * inv2s2);
+    const int total = width * height;
+    // Pass 1: scan tank cells only. When tankCells >= kMinTankCells (most battle frames),
+    // the scene histogram is unused and skipped completely.
+    for (int i = 0; i < total; ++i) {
+        const Cell& c = cells[i];
+        if (c.tankShare >= kTankCellShare && c.tankDepth >= kMinFocus && c.tankDepth < kMaxFocus) {
+            const float w = c.tankShare;
+            const int tankBin = BinOf(c.tankDepth, logMin, invLogSpan);
+            tankHist[tankBin] += w;
+            tankWeight += w;
+            tankCells += w;
         }
     }
-    for (int y = 0; y < height; ++y) {
-        const float v = (static_cast<float>(y) - cy) * invHalfH;
-        const float v2 = v * v;
-        const float gy = expf(-v2 * inv2s2);
-        const Cell* row = cells + y * width;
-        for (int x = 0; x < width; ++x) {
-            const float u = (static_cast<float>(x) - cx) * invHalfW;
-            const float r2 = u * u + v2;
-            const Cell& c = row[x];
-            int tankBin = -1;
-            if (c.tankShare >= kTankCellShare && c.tankDepth >= kMinFocus && c.tankDepth < kMaxFocus) {
-                const float w = c.tankShare;
-                tankBin = BinOf(c.tankDepth, logMin, invLogSpan);
-                tankHist[tankBin] += w;
-                tankWeight += w;
-                tankCells += c.tankShare;
-            }
-            const float g = useLut ? (gx[x] * gy) : expf(-r2 * inv2s2);
-            sceneTotal += g;
-            if (c.sceneShare > 0.0f && c.sceneDepth >= kMinSceneFocus && c.sceneDepth < kMaxFocus) {
-                // Give peripheral geometry a floor without letting sky trigger focus.
-                const float weight = (g + 0.025f) * c.sceneShare;
-                const int bin = tankBin >= 0 && c.sceneDepth == c.tankDepth
-                    ? tankBin : BinOf(c.sceneDepth, logMin, invLogSpan);
-                sceneHist[bin] += weight;
-                occupied += weight;
-                sceneWeight += g * c.sceneShare;
-            }
-        }
+    if (wideEnd) {
+        *wideEnd = tankCells >= (kMinTankCells - 1e-4f) ? PickWideEnd(tankHist, stockNearEnd) : 0.0f;
     }
     if (tankCells >= kMinTankCells) {
         VehicleBand(tankHist, tankWeight, tanHalf, wasSplit, bandNear, bandFar, foregroundFar);
         *tankLock = true;
         return true;
     }
+
+    // Pass 2: scene fallback (only when no live tank has enough coverage).
+    float sceneHist[kBins] = {};
+    float sceneWeight = 0.0f;
+    float occupied = 0.0f;
+    float sceneTotal = 0.0f;
+    if (width == static_cast<int>(AimProbe::kGridW) && height == static_cast<int>(AimProbe::kGridH)) {
+        sceneTotal = kPickConst.sceneTotal;
+        for (int y = 0; y < height; ++y) {
+            const float gy = kPickConst.gy[y];
+            const Cell* row = cells + y * width;
+            for (int x = 0; x < width; ++x) {
+                const Cell& c = row[x];
+                if (c.sceneShare > 0.0f && c.sceneDepth >= kMinSceneFocus && c.sceneDepth < kMaxFocus) {
+                    const float g = kPickConst.gx[x] * gy;
+                    const float weight = (g + 0.025f) * c.sceneShare;
+                    const int bin = BinOf(c.sceneDepth, logMin, invLogSpan);
+                    sceneHist[bin] += weight;
+                    occupied += weight;
+                    sceneWeight += g * c.sceneShare;
+                }
+            }
+        }
+    } else {
+        const float cx = 0.5f * static_cast<float>(width - 1);
+        const float cy = 0.5f * static_cast<float>(height - 1);
+        const float invHalfW = 1.0f / (0.5f * static_cast<float>(width));
+        const float invHalfH = 1.0f / (0.5f * static_cast<float>(height));
+        const float inv2s2 = 1.0f / (2.0f * kSceneSigma * kSceneSigma);
+        float gx[AimProbe::kGridW];
+        const bool useLut = (width <= static_cast<int>(AimProbe::kGridW));
+        if (useLut) {
+            for (int x = 0; x < width; ++x) {
+                const float u = (static_cast<float>(x) - cx) * invHalfW;
+                gx[x] = expf(-(u * u) * inv2s2);
+            }
+        }
+        for (int y = 0; y < height; ++y) {
+            const float v = (static_cast<float>(y) - cy) * invHalfH;
+            const float v2 = v * v;
+            const float gy = expf(-v2 * inv2s2);
+            const Cell* row = cells + y * width;
+            for (int x = 0; x < width; ++x) {
+                const float u = (static_cast<float>(x) - cx) * invHalfW;
+                const float r2 = u * u + v2;
+                const float g = useLut ? (gx[x] * gy) : expf(-r2 * inv2s2);
+                sceneTotal += g;
+                const Cell& c = row[x];
+                if (c.sceneShare > 0.0f && c.sceneDepth >= kMinSceneFocus && c.sceneDepth < kMaxFocus) {
+                    const float weight = (g + 0.025f) * c.sceneShare;
+                    const int bin = BinOf(c.sceneDepth, logMin, invLogSpan);
+                    sceneHist[bin] += weight;
+                    occupied += weight;
+                    sceneWeight += g * c.sceneShare;
+                }
+            }
+        }
+    }
     if (!(sceneWeight >= kMinCoverage * sceneTotal)) {
         return false;  // mostly sky or out of range
     }
     BandFromHistogram(sceneHist, occupied, tanHalf, kSceneLow, kSceneHigh, bandNear, bandFar);
     return true;
+}
+
+void SteadyRange::Update(float wantedFrom, float wantedTo) {
+    if (!(wantedTo > wantedFrom)) {
+        *this = SteadyRange();
+        return;
+    }
+    const float span = wantedTo - wantedFrom;
+    if (from > wantedFrom || to < wantedTo || to - from > kSteadyMaxGrowth * span) {
+        from = fmaxf(kCameraNear, wantedFrom - kSteadyGuard * span);
+        to = wantedTo + kSteadyGuard * span;
+    }
+}
+
+void WideEnd::Update(float wanted, ULONGLONG nowMs) {
+    // No vehicle is as short-lived as an occlusion or as long as a new view: wait either way.
+    const bool shorter = wanted > 0.0f && (end == 0.0f || wanted < kWideShrink * end);
+    const bool gone = wanted <= 0.0f && end > 0.0f;
+    if (wanted > end && end > 0.0f) {
+        end = 1.1f * wanted;
+        since = 0;
+    } else if (!shorter && !gone) {
+        since = 0;
+    } else if (since == 0) {
+        since = nowMs;
+    } else if (nowMs - since >= kWideShrinkMs) {
+        end = gone ? 0.0f : 1.1f * wanted;
+        since = 0;
+    }
 }
 
 void FocusPull::Update(float pickNear, float pickFar, bool tankLock, ULONGLONG now, bool snap) {
@@ -884,9 +1053,15 @@ bool AimProbe::EnsurePipeline(ID3D11Device* device) {
         m_failed = true;
         return false;
     }
-    if (shader_override::CardVendor(device) == shader_override::kNvidia &&
+    // Faster than the two drawn passes on both brands (RTX 2070; RX 9070 XT: 0.075 -> 0.023 ms with parallel tree reduction).
+    const UINT vendor = shader_override::CardVendor(device);
+    if ((vendor == shader_override::kNvidia || vendor == shader_override::kAmd) &&
         SUCCEEDED(device->CreateUnorderedAccessView(m_grid, nullptr, &m_gridUav))) {
-        CREATE_PROXY_SHADER(device, CreateComputeShader, kTankProbeCs, &m_cs);  // on failure the pixel passes stay
+        if (vendor == shader_override::kAmd) {
+            CREATE_PROXY_SHADER(device, CreateComputeShader, kTankProbeAmdCs, &m_cs);
+        } else {
+            CREATE_PROXY_SHADER(device, CreateComputeShader, kTankProbeCs, &m_cs);  // on failure the pixel passes stay
+        }
     }
     return true;
 }
@@ -899,12 +1074,14 @@ void AimProbe::ReduceCompute(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView*
     ID3D11ComputeShader* cs = nullptr;
     ID3D11ShaderResourceView* srvs[2] = {};
     ID3D11UnorderedAccessView* uav = nullptr;
-    ID3D11Buffer* cb = nullptr;
+    ID3D11Buffer* cbs[3] = {};
+    ID3D11Buffer* perView = nullptr;  // bound for the pyramid draw: its far plane scales the depth
+    ctx->PSGetConstantBuffers(2, 1, &perView);
     ctx->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs, &dsv);
     ctx->CSGetShader(&cs, nullptr, nullptr);
     ctx->CSGetShaderResources(0, 2, srvs);
     ctx->CSGetUnorderedAccessViews(0, 1, &uav);
-    ctx->CSGetConstantBuffers(0, 1, &cb);
+    ctx->CSGetConstantBuffers(0, 3, cbs);
 
     ID3D11ShaderResourceView* inputs[2] = {depth, m_flagSrv};
     ctx->OMSetRenderTargets(0, nullptr, nullptr);  // unbinds the pyramid level before reading it
@@ -912,12 +1089,13 @@ void AimProbe::ReduceCompute(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView*
     ctx->CSSetShaderResources(0, 2, inputs);
     ctx->CSSetUnorderedAccessViews(0, 1, &m_gridUav, &keep);
     ctx->CSSetConstantBuffers(0, 1, &m_cb);
+    ctx->CSSetConstantBuffers(2, 1, &perView);
     ctx->Dispatch(kGridW, kGridH, 1);
 
     ctx->CSSetUnorderedAccessViews(0, 1, &uav, &keep);
     ctx->CSSetShaderResources(0, 2, srvs);  // before the pyramid level is a target again
     ctx->CSSetShader(cs, nullptr, 0);
-    ctx->CSSetConstantBuffers(0, 1, &cb);
+    ctx->CSSetConstantBuffers(0, 3, cbs);
     ctx->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs, dsv);
     for (ID3D11RenderTargetView*& v : rtvs) {
         SafeRelease(v);
@@ -928,7 +1106,10 @@ void AimProbe::ReduceCompute(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView*
         SafeRelease(v);
     }
     SafeRelease(uav);
-    SafeRelease(cb);
+    for (ID3D11Buffer*& v : cbs) {
+        SafeRelease(v);
+    }
+    SafeRelease(perView);
 }
 
 void AimProbe::Reduce(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* depth, UINT usedW, UINT usedH) {
@@ -1051,19 +1232,27 @@ float ZoomFade() {
     return test >= 0.0f ? fminf(test, 1.0f) : LoadFloat(g_zoomFadeBits);
 }
 
+static double QpcToMs() {
+    static const double scale = []() {
+        LARGE_INTEGER freq;
+        QueryPerformanceFrequency(&freq);
+        return 1000.0 / static_cast<double>(freq.QuadPart);
+    }();
+    return scale;
+}
+
 void AimProbe::AfterPyramidDraw(ID3D11Device* device, ID3D11DeviceContext* ctx) {
     // Keep the original wreck-caster fade gate independent of the wider vehicle
-    // focus gate. Normal arcade/garage views still skip the reduction and readback.
+    // focus gate.
     const ULONGLONG now = GetTickCount64();
     const LONG64 zoomTick = g_zoomTick;
     const bool zoomed = zoomTick != 0 && now - static_cast<ULONGLONG>(zoomTick) <= kZoomGoneMs;
     const LONG64 focusTick = g_focusTick;
     const bool adaptive = focusTick != 0 && now - static_cast<ULONGLONG>(focusTick) <= kZoomGoneMs;
     {
-        LARGE_INTEGER ticks, frequency;
+        LARGE_INTEGER ticks;
         QueryPerformanceCounter(&ticks);
-        QueryPerformanceFrequency(&frequency);
-        const auto ms = static_cast<ULONGLONG>(ticks.QuadPart * (1000.0 / frequency.QuadPart));
+        const auto ms = static_cast<ULONGLONG>(ticks.QuadPart * QpcToMs());
         const float dt = g_zoomFadeMs ? static_cast<float>(ms - g_zoomFadeMs) : 0.0f;
         g_zoomFadeMs = ms;
         g_zoomFadeLinear = StepZoomFade(g_zoomFadeLinear, zoomed, dt);
@@ -1076,6 +1265,8 @@ void AimProbe::AfterPyramidDraw(ID3D11Device* device, ID3D11DeviceContext* ctx) 
             m_next = 0;
             m_pull = FocusPull();
             m_middlePull = FocusPull();
+            m_band = m_middle = SteadyRange();
+            m_wideEnd = WideEnd();
             m_foregroundFar = 0.0f;
             PublishFocus({});
         }
@@ -1098,20 +1289,33 @@ void AimProbe::AfterPyramidDraw(ID3D11Device* device, ID3D11DeviceContext* ctx) 
     ID3D11Resource* res = nullptr;
     rtv->GetResource(&res);
     rtv->Release();
-    ID3D11Texture2D* tex = nullptr;
-    if (!res || FAILED(res->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&tex)))) {
-        SafeRelease(res);
+    if (!res) {
         return;
     }
-    SafeRelease(res);
-    D3D11_TEXTURE2D_DESC desc;
-    tex->GetDesc(&desc);
-    const bool r32 = desc.Format == DXGI_FORMAT_R32_FLOAT || desc.Format == DXGI_FORMAT_R32_TYPELESS;
-    if (!r32 || drawMip < 1 || desc.Width < 640 || !EnsurePipeline(device)) {
-        tex->Release();
-        return;  // reads level 0, so wait for the first level built from it
-    }
-    if (tex != m_depthTex) {
+    UINT depthW = 0;
+    UINT depthH = 0;
+    if (m_depthSrv && res == static_cast<ID3D11Resource*>(m_depthTex)) {
+        // m_depthSrv holds a reference to m_depthTex, so pointer identity is ABA-safe.
+        res->Release();
+        if (drawMip < 1 || !EnsurePipeline(device)) {
+            return;
+        }
+        depthW = m_depthWidth;
+        depthH = m_depthHeight;
+    } else {
+        ID3D11Texture2D* tex = nullptr;
+        const HRESULT qi = res->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&tex));
+        res->Release();
+        if (FAILED(qi) || !tex) {
+            return;
+        }
+        D3D11_TEXTURE2D_DESC desc;
+        tex->GetDesc(&desc);
+        const bool r32 = desc.Format == DXGI_FORMAT_R32_FLOAT || desc.Format == DXGI_FORMAT_R32_TYPELESS;
+        if (!r32 || drawMip < 1 || desc.Width < 640 || !EnsurePipeline(device)) {
+            tex->Release();
+            return;  // reads level 0, so wait for the first level built from it
+        }
         SafeRelease(m_depthSrv);
         D3D11_SHADER_RESOURCE_VIEW_DESC sv = {};
         sv.Format = DXGI_FORMAT_R32_FLOAT;
@@ -1123,8 +1327,10 @@ void AimProbe::AfterPyramidDraw(ID3D11Device* device, ID3D11DeviceContext* ctx) 
             return;
         }
         m_depthTex = tex;  // identity only: the view holds the texture
+        m_depthWidth = depthW = desc.Width;
+        m_depthHeight = depthH = desc.Height;
+        tex->Release();
     }
-    tex->Release();
     if (m_gbuffer && !m_flagSrv) {
         D3D11_TEXTURE2D_DESC gd;
         m_gbuffer->GetDesc(&gd);
@@ -1132,7 +1338,7 @@ void AimProbe::AfterPyramidDraw(ID3D11Device* device, ID3D11DeviceContext* ctx) 
         sv.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
         sv.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
         sv.Texture2D.MipLevels = 1;
-        if (gd.Width != desc.Width || gd.Height != desc.Height ||
+        if (gd.Width != depthW || gd.Height != depthH ||
             FAILED(device->CreateShaderResourceView(m_gbuffer, &sv, &m_flagSrv))) {
             SafeRelease(m_gbuffer);  // not the screen's G-buffer: wait for the next one
             m_lastGBufferView = nullptr;
@@ -1146,43 +1352,52 @@ void AimProbe::AfterPyramidDraw(ID3D11Device* device, ID3D11DeviceContext* ctx) 
         if (FAILED(ctx->Map(oldest, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped))) {
             return;  // still in flight: keep the ring as it is
         }
+        const Cell* gridPtr = nullptr;
         static Cell cells[kGridW * kGridH];  // render thread only
-        for (UINT y = 0; y < kGridH; ++y) {
-            memcpy(&cells[y * kGridW], static_cast<const uint8_t*>(mapped.pData) + y * mapped.RowPitch,
-                   kGridW * sizeof(Cell));
+        if (mapped.RowPitch == kGridW * sizeof(Cell)) {
+            gridPtr = static_cast<const Cell*>(mapped.pData);
+        } else {
+            for (UINT y = 0; y < kGridH; ++y) {
+                memcpy(&cells[y * kGridW], static_cast<const uint8_t*>(mapped.pData) + y * mapped.RowPitch,
+                       kGridW * sizeof(Cell));
+            }
+            gridPtr = cells;
         }
-        ctx->Unmap(oldest, 0);
         float pickNear = 0.0f;
         float pickFar = 0.0f;
         bool tankLock = false;
+        float wideEnd = 0.0f;
         const float tanHalf = LoadFloat(g_tanBits);
-        if (!PickBand(cells, kGridW, kGridH, tanHalf, &pickNear, &pickFar,
-                      &tankLock, &m_foregroundFar)) {
+        if (!PickBand(gridPtr, kGridW, kGridH, tanHalf, &pickNear, &pickFar,
+                      &tankLock, &m_foregroundFar, LoadFloat(g_stockNearBits), &wideEnd)) {
             pickNear = pickFar = 0.0f;
         }
+        ctx->Unmap(oldest, 0);
         // GetTickCount64 can repeat across several frames at high refresh.
         // Keep the coarse clock for zoom detection only.
-        LARGE_INTEGER ticks, frequency;
+        LARGE_INTEGER ticks;
         QueryPerformanceCounter(&ticks);
-        QueryPerformanceFrequency(&frequency);
-        const auto ms = static_cast<ULONGLONG>(ticks.QuadPart * (1000.0 / frequency.QuadPart));
+        const auto ms = static_cast<ULONGLONG>(ticks.QuadPart * QpcToMs());
         m_pull.Update(pickNear, pickFar, tankLock, ms, false);
         const float middleEnd = pickFar > pickNear ?
             MiddleEnd(pickNear, pickFar, m_foregroundFar, GetProxyConfig().dynamicShadowDistance, tanHalf) : 0.0f;
         m_middlePull.Update(kCameraNear, HandoverEnd(middleEnd, m_foregroundFar, pickNear, m_pull.smoothNear),
                             tankLock, ms, false);
-        PublishFocus({m_pull.smoothNear, m_pull.smoothFar, m_middlePull.smoothFar, m_pull.tankHeld});
+        m_band.Update(m_pull.smoothNear, m_pull.smoothFar);
+        m_middle.Update(m_middlePull.smoothNear, m_middlePull.smoothFar);
+        m_wideEnd.Update(wideEnd, ms);
+        PublishFocus({m_band.from, m_band.to, m_middle.to, m_pull.tankHeld, m_wideEnd.end});
         if (tankLock && InterlockedCompareExchange(&g_loggedTank, 1, 0) == 0) {
             ProxyLog(1, "Sniper focus: tank lock %.1f-%.1f m", static_cast<double>(pickNear),
                      static_cast<double>(pickFar));
         }
     }
-    const float drawW = static_cast<float>((desc.Width >> drawMip) ? (desc.Width >> drawMip) : 1);
-    const float drawH = static_cast<float>((desc.Height >> drawMip) ? (desc.Height >> drawMip) : 1);
+    const float drawW = static_cast<float>((depthW >> drawMip) ? (depthW >> drawMip) : 1);
+    const float drawH = static_cast<float>((depthH >> drawMip) ? (depthH >> drawMip) : 1);
     const float shareX = viewports == 1 && vp.Width > 0.0f ? fminf(vp.Width / drawW, 1.0f) : 1.0f;
     const float shareY = viewports == 1 && vp.Height > 0.0f ? fminf(vp.Height / drawH, 1.0f) : 1.0f;
-    Reduce(ctx, m_depthSrv, static_cast<UINT>(static_cast<float>(desc.Width) * shareX),
-           static_cast<UINT>(static_cast<float>(desc.Height) * shareY));
+    Reduce(ctx, m_depthSrv, static_cast<UINT>(static_cast<float>(depthW) * shareX),
+           static_cast<UINT>(static_cast<float>(depthH) * shareY));
     ctx->CopyResource(m_staging[m_next], m_grid);
     m_next = (m_next + 1) % kRing;
     if (m_filled < kRing) {
@@ -1193,6 +1408,7 @@ void AimProbe::AfterPyramidDraw(ID3D11Device* device, ID3D11DeviceContext* ctx) 
 void AimProbe::ReleaseBorrowedTargets() {
     SafeRelease(m_depthSrv);
     m_depthTex = nullptr;
+    m_depthWidth = m_depthHeight = 0;
     SafeRelease(m_flagSrv);
     SafeRelease(m_gbuffer);
     m_lastGBufferView = nullptr;
@@ -1217,6 +1433,8 @@ void AimProbe::Release() {
     m_next = m_filled = 0;
     m_pull = FocusPull();
     m_middlePull = FocusPull();
+    m_band = m_middle = SteadyRange();
+    m_wideEnd = WideEnd();
     m_foregroundFar = 0.0f;
     PublishFocus({});
     ReleaseBorrowedTargets();

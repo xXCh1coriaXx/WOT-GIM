@@ -7,41 +7,69 @@
 #include <d3d11.h>
 #include <stdint.h>
 
-// Draws the core mod's scenery shadows (shadows/asm_soft.hlsl) with a faster version of that filter,
-// shaders/nvidia/scenery_shadow.hlsl. It is built for the two sizes the atlas can have, so nothing is swapped until the
-// game's constants have told which one this is.
-// Where a pixel is in full shadow, the filter reads up to 20 blocks of texels to find what one could tell. This class keeps
-// a small texture with the highest depth around each place in the atlas, for a second build that asks it first. The game
-// renews a few tiles of the atlas every few frames; each such draw is repeated to mark the tiles it touches in a tiny
-// texture. In sunny scenes the question costs more than it saves, so now and then a count of the dark pixels decides which
-// of the two builds draws. NVIDIA only: untimed on other brands.
+// Draws the core mod's scenery shadows (shadows/asm_soft.hlsl) with a faster version of that filter:
+// shaders/nvidia/scenery_shadow.hlsl on NVIDIA, shaders/main/scenery_shadow_amd.hlsl on AMD. It is built for
+// the two sizes the atlas can have, so nothing is swapped until the game's constants have told which one this is.
+// On NVIDIA, where a pixel is in full shadow, the filter reads up to 20 blocks of texels to find what one could tell.
+// This class keeps a small texture with the highest depth around each place in the atlas, for a second build that asks
+// it first. The game renews a few tiles of the atlas every few frames; each such draw is repeated to mark the tiles it
+// touches in a tiny texture. In sunny scenes the question costs more than it saves, so now and then a count of the dark
+// pixels decides which of the two builds draws. On AMD, only the filter swap runs (no highest-depth or counting passes).
 namespace scenery_shadow {
 
 // Everything but RegisterShader and Disable runs on the immediate context's thread.
 class Pass {
 public:
     void RegisterShader(ID3D11Device* device, uint64_t hash, ID3D11PixelShader* shader);  // any thread
-    void BindShader(ID3D11PixelShader* shader);
-    void SetDepthTarget(ID3D11DepthStencilView* view);
-    void Cleared(ID3D11DepthStencilView* view);
-    void Written(ID3D11Resource* resource);  // a copy or an update
+    void BindShader(ID3D11PixelShader* shader) {
+        m_bound = nullptr;
+        const LONG n = m_count;
+        if (!shader || n == 0) return;
+        for (LONG i = 0; i < n; ++i) {
+            if (m_entries[i].game == shader) m_bound = &m_entries[i];
+        }
+    }
+    void SetDepthTarget(ID3D11DepthStencilView* view) {
+        if (!m_tracksAtlas || view == m_lastDsv) return;
+        SetDepthTargetSlow(view);
+    }
+    void Cleared(ID3D11DepthStencilView* view) {
+        if (m_tracksAtlas && view) ClearedSlow(view);
+    }
+    void Written(ID3D11Resource* resource) {
+        if (m_tracksAtlas && resource == m_atlas) MarkAll();
+    }
     void MarkAll() { m_allStale = true; }    // any write may have happened
     void StateCleared();                     // nothing stays bound
     // Before every draw. True: the caller draws once more, then calls EndMark.
-    bool BeginMark(ID3D11DeviceContext* ctx);
+    bool BeginMark(ID3D11DeviceContext* ctx) {
+        return (m_drawsAtlas && !m_off && !m_allStale && m_drawnUav) ? BeginMarkSlow(ctx) : false;
+    }
     void EndMark(ID3D11DeviceContext* ctx);
     // Around every draw.
-    void Before(ID3D11DeviceContext* ctx);
-    void After(ID3D11DeviceContext* ctx);
+    void Before(ID3D11DeviceContext* ctx) {
+        if (!m_bound || m_off) return;
+        BeforeSlow(ctx);
+    }
+    void After(ID3D11DeviceContext* ctx) {
+        if (!m_ourPass) return;
+        AfterSlow(ctx);
+    }
     void Disable() { m_off = true; }  // the game can now write textures unseen; any thread
     void Release();
 
 private:
+    void SetDepthTargetSlow(ID3D11DepthStencilView* view);
+    void ClearedSlow(ID3D11DepthStencilView* view);
+    bool BeginMarkSlow(ID3D11DeviceContext* ctx);
+    void BeforeSlow(ID3D11DeviceContext* ctx);
+    void AfterSlow(ID3D11DeviceContext* ctx);
     static constexpr int kMaxShaders = 12, kDetails = 2;
     struct Entry {
         ID3D11PixelShader* game;
         ID3D11PixelShader* ours[kDetails][2];  // [atlas texels per stock texel - 1][asks for the highest depth]
         UINT atlasSlot;
+        bool useHighest;  // true on NVIDIA (highest-depth shortcut), false on AMD (filter-only swap, no extra passes)
     };
 
     bool Adopt(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* atlas);
@@ -73,6 +101,8 @@ private:
     bool m_allStale = false;
     bool m_anyDrawn = false;
     bool m_drawsAtlas = false;
+    bool m_tracksAtlas = false;  // true only when NVIDIA highest-depth atlas tracking is active
+    ID3D11DepthStencilView* m_lastDsv = nullptr;  // identity cache, cleared on StateCleared/ReleaseAtlas
 
     // Is enough of the screen dark?
     ID3D11ComputeShader* m_countCs = nullptr;

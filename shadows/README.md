@@ -43,8 +43,8 @@ The file is `<game>\win64\eu_shadow_proxy.ini`. The app writes it for you, so yo
 | `CasterFixedBiasCancel` | `0.0001` | Cancels the fixed bias in the tank shaders |
 | `FrontCullCasterVS` | empty | Tank shaders that cast shadows from their back faces, as a list of up to 16 hashes. Recommended: `b3a74bec86f9cb71, be04eb514ea30424`. Why: [FINDINGS.md](docs/FINDINGS.md). |
 | `ZoomFrontCullCasterVS` | wrecks | Like `FrontCullCasterVS`, but only while zoomed, faded in over 0.35 s. Default `bf57233d44d36595, fd9597e734c15dae` (dead tanks); empty turns it off. Needs `SniperShadowFocus`. |
-| `SniperShadowFocus` | `1` | Moves the sharp shadow area to where you aim while zoomed |
-| `OwnTankSSS` | `0` | `1` adds fine contact shadows on your own tank |
+| `SniperShadowFocus` | `1` | Moves the sharp shadow area to where you aim while zoomed, and onto a tank right in front of a wide camera |
+| `OwnTankSSS` | `0` | `1` adds fine contact shadows on your own tank, and stronger ones on every close tank while a replay plays |
 | `FoliageOcclusionCull` | `0` | `1` skips bush and grass leaves hidden behind something else. Off on NVIDIA cards, where it costs more than it saves. |
 | `LosslessGpuOpt` | `1` | Same picture for less GPU work: skips passes with nothing to draw and texture reads that cannot matter |
 | `FastTAA`, `TAASharpness` | `0`, `0` | `1` replaces the game's TAA with TAA V8. Sharpness goes from 0 to 10. NVIDIA cards get their own version of the main shader; the log then says `Shader kFastTaaResolveCs: NVIDIA version`. |

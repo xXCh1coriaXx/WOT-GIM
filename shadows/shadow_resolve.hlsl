@@ -49,10 +49,12 @@ float4 main(Input input) : SV_Target
         discard;
     float3 map = nearMap ? Transform(p, 13) : Transform(p, 6);
     float front = atlas.SampleLevel(depthSampler, map.xy, 0).x;
+    [branch] if (map.z < front)
+        return float4(0, 0, 0, 0);
     float2 amount = density.SampleLevel(densitySampler, map.xy, 0).xy;
     float value = saturate(saturate(map.z - front) * (G[12].z + G[12].z) - 1.0) * (amount.y - amount.x) + amount.x;
     float fade = 1.0 - saturate((depth * V[70].x - G[91].x * 0.9) / (G[91].x * 0.1));
-    return float4(map.z < front ? 0.0 : fade * value, 0, 0, 0);
+    return float4(fade * value, 0, 0, 0);
 }
 
 #else
@@ -86,16 +88,34 @@ float4 main(Input input) : SV_Target
 
 #else
 
-// Smoothstep over the last metres of a box.
-float Fade(float3 edge, float perMetre)
+// Linear 0..1 ramp over the last metres of a box; eased once after cascade selection.
+float Ramp(float3 edge, float perMetre)
 {
-    float t = 1.0 - Nearest(saturate(edge * perMetre));
-    return t * t * MAD(t, -2.0, 3.0);
+    return 1.0 - Nearest(saturate(edge * perMetre));
 }
 
-float BoxFade(float3 edge, uint halfRow, float share, float most)
+float BoxRamp(float3 edge, uint halfRow, float share, float most)
 {
-    return Fade(edge, 1.0 / min(max(max(G[halfRow].x, G[halfRow].y) * share, BLEND_MIN), most));
+    return Ramp(edge, 1.0 / min(max(max(G[halfRow].x, G[halfRow].y) * share, BLEND_MIN), most));
+}
+
+// C2 quintic smootherstep (zero Mach-band kink at 0 and 1).
+float Quintic(float t)
+{
+    return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+}
+
+// Largest receiver bias in light depth. The proxy's maps range from 3 mm to 40 cm per texel, and a cap far below
+// a texel lets lit armour shadow itself in stripes that crawl when the map or the vehicle moves.
+float BiasLimit(uint map, float2 texel)
+{
+    if (SCALED_TEXEL < texel.x)
+        return STOCK_BIAS_LIMIT;
+    uint row = 9 + 7 * map;
+    float3 across = float3(G[row].x, G[row + 1].x, G[row + 2].x);  // texture width per metre
+    float3 along = float3(G[row].z, G[row + 1].z, G[row + 2].z);   // light depth per metre
+    float metres = min(BIAS_TEXELS * texel.x * rsqrt(dot(across, across)), BIAS_MAX_METRES);
+    return max(BIAS_LIMIT, metres * sqrt(dot(along, along)));
 }
 
 // shadow_kernel._pcf and _receiver_slope: the 4x4 box filter, its receiver bias and its edge sharpening.
@@ -103,7 +123,7 @@ float Filter(float2 at, float depth, float2 atX, float2 atY, float depthX, float
 {
     float det = -atX.y * atY.x + atX.x * atY.y;
     float2 slope = float2(MAD(-atX.y, depthY, depthX * atY.y), MAD(-depthX, atY.x, atX.x * depthY)) / det;
-    depth -= min((abs(slope.x) + abs(slope.y)) * SLOPE_BIAS, SCALED_TEXEL < texel.x ? STOCK_BIAS_LIMIT : BIAS_LIMIT);
+    depth -= min((abs(slope.x) + abs(slope.y)) * SLOPE_BIAS, BiasLimit(map, texel));
     float sharpen = min(max(MAD(rsqrt(abs(det)), SHARPNESS, -1.0), 0.0), SHARPEN_PASSES);
     at -= 0.5;
     float2 cell = floor(at), f = at - cell;
@@ -130,22 +150,22 @@ float4 main(Input input) : SV_Target
         discard;
 
     // The sharpest map that holds this point, and the next one to blend into near its border (-1: none).
-    float farFade = inFar ? Fade(farEdge, 1.0 / 7.0) : 0.0, blend = farFade;
-    int map = 0, next = farFade > 0 ? -1 : 0;
+    float farT = inFar ? Ramp(farEdge, 1.0 / 7.0) : 0.0, blendT = farT;
+    int map = 0, next = farT > 0 ? -1 : 0;
     if (inMiddle)
     {
-        blend = BoxFade(middleEdge, 22, MIDDLE_SHARE, MIDDLE_MAX);
-        next = blend > 0 ? (inFar ? 0 : -1) : 1;
+        blendT = BoxRamp(middleEdge, 22, MIDDLE_SHARE, MIDDLE_MAX);
+        next = blendT > 0 ? (inFar ? 0 : -1) : 1;
         map = 1;
     }
     if (inNear)
     {
-        blend = BoxFade(nearEdge, 29, NEAR_SHARE, NEAR_MAX);
-        next = blend > 0 ? (inMiddle ? 1 : inFar ? 0 : -1) : 2;
+        blendT = BoxRamp(nearEdge, 29, NEAR_SHARE, NEAR_MAX);
+        next = blendT > 0 ? (inMiddle ? 1 : inFar ? 0 : -1) : 2;
         map = 2;
     }
     float3 away = G[7].xyz - light;
-    blend = next >= 0 ? saturate(dot(away * float3(0.05, 0.05, 0.005), away)) * blend : 0.0;
+    float blend = next >= 0 ? saturate(dot(away * float3(0.05, 0.05, 0.005), away)) * Quintic(blendT) : 0.0;
     next = next >= 0 ? next : map;
 
     float2 size;
@@ -160,7 +180,8 @@ float4 main(Input input) : SV_Target
     [branch] if (blend > 0)
         other = Filter(nextAt, second.z, nextX, nextY, depthX, depthY, next, texel);
     lit += blend * (other - lit);
-    lit += dot(away, away) < G[7].w ? 0.0 : (1.0 - lit) * farFade;
+    float farDistFade = saturate((dot(away, away) - G[7].w * 0.94) / (G[7].w * 0.06));
+    lit += farDistFade > 0.0 ? (1.0 - lit) * Quintic(farT) * farDistFade : 0.0;
     return float4(1.0 - lit, 0, 0, 0);
 }
 

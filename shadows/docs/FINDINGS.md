@@ -5,13 +5,13 @@
 - Measure bound `srvs` and GPU pass timings; shader names mislead. Replay timings ≠ live FPS. User supplies in-game checks; never control the game.
 - Dynamic shadows 1–16: 4×4 taps, up to 2 smoothsteps (`SHARPEN_PASSES`), atlas-border clamped, 15% near blend (0.25–8 m, `cb0[29]`). Trees unchanged.
 - `asm_soft.hlsl`: widens scenery filter by blocker distance + coarse atlas mips; clamp reads per 256-texel tile.
-- Front-cull proxy targets rigid tank casters by **VS** hash: `b3a74bec86f9cb71` (`PBS_tank_colourised`), `be04eb514ea30424` (`PBS_tank`). Never select by shared PS; exclude cut-outs. WARP tested; in-game check open.
-- Wrecks (`PBS_tank_crash*` #515 `fd9597e734c15dae`, `bf57233d44d36595`) cast front faces: 0.5 cm cap stripes lit armour (frame 44399). `ZoomFrontCullCasterVS` front-culls them only zoomed; fill push fades 0→10 cm in 0.35 s (16 steps, 0 = stock, no pop). WARP tested; in-game open.
-- Receiver-bias cap: 0.5 cm (`8.5e-6`) with front-cull; 2 cm (`3.5e-5`) <2500 atlas texels (avoids 1× bands; never apply 0.5 cm to 1×).
+- Front-cull proxy targets rigid tank casters by **VS** hash: `b3a74bec86f9cb71` (`PBS_tank_colourised`), `be04eb514ea30424` (`PBS_tank`). Never select by shared PS; exclude cut-outs.
+- Wrecks (`PBS_tank_crash*` #515 `fd9597e734c15dae`, `bf57233d44d36595`) cast front faces: 0.5 cm cap stripes lit armour (frame 44399). `ZoomFrontCullCasterVS` front-culls them only zoomed; fill push fades 0→10 cm in 0.35 s (0 = stock).
+- Receiver-bias cap: 0.5 cm (`8.5e-6`) with front-cull, #7 grows to 4 texels ≤8 cm (stripes on coarse maps); 2 cm (`3.5e-5`) <2500 atlas texels (avoids 1× bands; never apply 0.5 cm to 1×).
 - Offsets: preset table `0x3B99310` (RVA `0x3B9A910`), split focus `0x2AC5B3B`, alt `0x2AC5DD2`, focus data `0x4639F30`, caster hook/cave `0x2AC8678`/`0x38389D0`. Validate manifest per patch; keep split weights aligned.
 - Cinema hooks `wg_color_grading.10` PS #10–#24 on 8/10-bit targets while `cinema_filter.bin` exists; UI draws after.
 - D3D11 proxy fast paths: 16-slot `ProxyContext` RS cache, 32-slot `ProxyDevice` PerView CB pointer cache, lock-free shadow DSV tag cache, 32 KB `StagingUpload` partial-write redirect.
-- CPU opt (`win64\version.dll` V18, built from V16 RC + garage/queue/scheduling fixes, shipped in 1.3.0; V18 garage untested in game): forwards 17/17 System32 exports; skips hooks in `-safe` or non-manifest builds. Removed, don't add again: `CustomAllocator` (`ucrtbase` free mismatch), `RenderSyncOpt` (`fn_2a24880` pre-spin regressed 0.1% lows). Includes Render Command Thread boost (`_Cnd_broadcast`/`_Cnd_signal`), Wwise async preload (`0x3b45d90`/`0x25e03a0`), GFx `O(N)` playlist + AS3 `MarkPlayList` read-only guard (`0x17e9d70`/`0x19deaf0`), GFx spike pacer (CPU-012, ran in replays only), Py2.7 FIFO HUD/ribbon/message/postmortem/marker pacing, P-core Main/Render pin (no E-core background pinning), TBB 4 + 2048 spin, GC/AoI/TabView. CPU-013 markers: >12 ms frames 24 to 19, 13 to 10.
+- CPU opt (`version.dll` V18, V16 RC + garage/queue/sched fixes, shipped 1.3.0; V18 garage untested live): 17/17 exports; skips `-safe`/non-manifest. Never re-add `CustomAllocator` (`ucrtbase` mismatch) or `RenderSyncOpt` (0.1% lows). Keeps Render boost, Wwise preload, GFx `O(N)`/`MarkPlayList`/replay pacer, Py2.7 FIFO HUD, P-core pin, TBB 4+2048, GC/AoI/TabView. CPU-013: >12 ms 24→19, 13→10.
 
 ## Active Architecture & Limits
 
@@ -20,25 +20,26 @@
 | Dynamic filtering | 4×4 taps, ≤2× contrast, border reads, 15% near blend. Replay: 0.12–0.18 ms vs 0.21–0.37 ms; error -30–86%. | In-game look, ground shape, cascades. |
 | Scenery filtering | Blocker-distance widening; coarse mips avoid extra reads. | Dotted grid, motion/tile edges. |
 | Tank casters | Back-face draw lowers bias; 2 rigid VS hashes only. | Skinned/track/destructible casters. |
-| Cost (SHD-007) | `shadow_resolve.hlsl`: #7 -18%, #18/vol #1 ~-33%. Tank probe -68%. All: -22% zoomed, -6% not. Keep #7 strict. | Live. |
-| Cascades | Cupola target query collapses near split. Patch: `max(calc, target+3 m)` before cascade 2; `0x2AC5DD2` skips query. | Wide FOV near-split; 22 B left in cave. |
-| Cascades (stable fit) | Preset +0x1D stable mask: proxy `0xFF` (stock `0xFE` crawled). Fit `0x2af7100` depth = radius + arg7 (500 m) + 15 m; `sniper_focus.cpp` hooks corner calls (`(arg9-arg6+0xA38)/36`), extends arg7 to camera, GPU 160×90 tank band (G-buf0 α 5/255) when zoomed. | Untested in game. |
-| Own-tank SSS | `OwnTankSSS` (default 0): `own_tank_sss.cpp` MAX-blends R of #2512 once per dynamic-shadow run (flushed before RT change/ClearState/non-atlas draw). OBBs from `Local\WotGimOwnTank_<pid>`; stale/absent = 18 m fallback, fresh+inactive = skip. Seqlock copy must memcpy (aliasing read 0 timestamps). WARP tested. | In-game look, cost, OBB fit. |
+| Cost (SHD-007/013) | `shadow_resolve.hlsl`: #7 -18% (+C2 fade, 582–600 m end), #18/vol #1 ~-33% (vol early-out -3.7%). AMD `scenery_shadow_amd.hlsl` -13.1% (0 diff), `kTankProbeAmdCs` 0.045→0.023 ms; non-caster -11.0% (-6.0% w/ casters). CPU: `PickBand` 61.1→14.5 µs (0 diff/120k), wrapper 43.5→38.5 µs. Keep #7 strict. | Live. |
+| Cascades | Cupola target query collapses near split. Patch: `max(calc, target+3 m)` before cascade 2; `0x2AC5DD2` skips query. | 22 B left in cave. |
+| Cascades (stable fit) | Preset +0x1D mask `0xFF` (stock `0xFE` crawled). Fit `0x2af7100` depth = radius + arg7 (500 m) + 15 m; `sniper_focus.cpp` extends arg7 to camera, 160×90 tank band (G-buf0 α 5/255, depth × `g_farPlane`). `SteadyRange` holds fit; `WideEnd` ends near tile past close tank. | Untested live. |
+| Own-tank SSS | `own_tank_sss.cpp` MAX-blends R of #2512. OBBs via `Local\WotGimOwnTank_<pid>`; absent=18 m fallback, inactive=skip. Seqlock copy. Replay: `cs_replay_tiles`+`cs_dilate_2x2`+chunked `replay_main` 0.469→0.125–0.130 ms (-72%, 0 diff pre-D); Part D caps ray tail `1-smoothstep(0.6,1,firstHitS)`. | Look, OBB. |
 | Atlas / AO / SSR | 2×–4× WARP tested. Stock AO; SSR/water bind R32F; AO #9–#10 use low-prec depth (no Hi-Z). | Visuals/VRAM/perf; depth halos. |
 | Terrain | Displacement fades 120 m, tess ≤17 by 70 m, track-gated. | Ground relief unshipped. |
-| CPU / Frame-Time | Redshire V13 FS (165 Hz): 164.71 avg, 128.08 1% / 92.10 0.1% Flip (296/30), p99 6.56 ms, max 17.05 ms (V8: 121.62/82.58, max 30.51 ms). | Re-verify `fn_2372cd0`, `0x17e9d70`, `0x19deaf0`, `0x25e03a0`, `0x3b45d90`, `tbb.dll!0x18e3a` per patch. |
+| CPU / Frame-Time | Redshire V13 FS (165 Hz): 164.71 avg, 128.08 1% / 92.10 0.1% Flip p99 6.56 ms, max 17.05 ms (V8: 121.62/82.58, max 30.51 ms). | Re-verify `fn_2372cd0`, `0x17e9d70`, `0x19deaf0`, `0x25e03a0`, `0x3b45d90`, `tbb.dll!0x18e3a` per patch. |
 
 ## Rejected / Do-Not-Retry
 
 | Proposal | Decision |
 |---|---|
-| Custom contact shadows / AO | Removed: doubled error; keep stock AO. |
+| Custom contact shadows / AO | Removed: doubled error. |
 | Slope bias 0.6/1.0 | No gain; hurt thin shadows. Keep 0.20. |
 | Map texture upscaling | Blackened rocks; removed. |
 | Front-face caster draw | Worse; keep targeted back-face rule. |
 | Tank/building parallax | No height maps; terrain relief unverified. |
-| `0x32cef20` query early abort | Early `S_FALSE` forces `0xffff` overdraw. `DONOTFLUSH` retries are safe (2 s loop). |
+| `0x32cef20` query early abort | Early `S_FALSE` forces `0xffff` overdraw. `DONOTFLUSH` retries are safe (2 s). |
 | Render-thread wake-up | 0.005 ms; wait = GFx work. |
+| SHD-013 rejected | AMD: `nvidia` `HIGHEST_DEPTH` (slower), atlas bounds (+1.7–6.2%), `kFastTankShadow` MAD (+0%), #7 branches/qBlend, `float3` quintic `Fade` (+14.3%), null caster PS (+1%), OBB near-clip/pow LUT (0 ms), replay `DrawInstancedIndirect` (+35–58%), 8×8 tile jump (+41–126%), non-`pow` `linearStep` (5 px diff). |
 
 ## Traps & Verification
 

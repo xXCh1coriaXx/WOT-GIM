@@ -1,8 +1,14 @@
 #include <chrono>
+// A common ordered engine-split model for the angular transition and wide control.
+static const float kStock[] = {.25f, 20.0f, 90.0f, 600.0f};
 static FocusPull pull;
 #ifdef VEHICLE_FOCUS_LAYOUT
 static FocusPull middle;
 static float foreground;
+#endif
+#ifdef STEADY_RANGE
+static SteadyRange steadyBand, steadyMiddle;
+static WideEnd wideEnd;
 #endif
 extern "C" __declspec(dllexport) double step(Cell* grid, float tan, unsigned now,
                                            int repeat, float* out) {
@@ -12,13 +18,22 @@ extern "C" __declspec(dllexport) double step(Cell* grid, float tan, unsigned now
         middle = FocusPull();
         foreground = 0;
 #endif
+#ifdef STEADY_RANGE
+        steadyBand = steadyMiddle = SteadyRange();
+        wideEnd = WideEnd();
+#endif
     }
     auto start = std::chrono::steady_clock::now();
     for (int n = 0; n < repeat; ++n) {
         float a = 0, b = 0;
         bool tank = false;
 #ifdef VEHICLE_FOCUS_LAYOUT
-        PickBand(grid, 160, 90, tan, &a, &b, &tank, &foreground);
+        float wanted = 0;
+        PickBand(grid, 160, 90, tan, &a, &b, &tank, &foreground
+#ifdef STEADY_RANGE
+                 , kStock[1], &wanted
+#endif
+                 );
         pull.Update(a, b, tank, now + 10000 + n * 16, false);
         middle.Update(.25f, HandoverEnd(b > a ? MiddleEnd(a, b, foreground, 600, tan) : 0,
                                         foreground, a, pull.smoothNear),
@@ -27,17 +42,31 @@ extern "C" __declspec(dllexport) double step(Cell* grid, float tan, unsigned now
         PickBand(grid, 160, 90, tan, &a, &b, &tank);
         pull.Update(a, b, tank, now + 10000 + n * 16, false);
 #endif
-        // A common ordered engine-split model for the angular transition and wide control.
-        const float stock[] = {.25f, 20.0f, 90.0f, 600.0f};
+        float bandNear = pull.smoothNear, bandFar = pull.smoothFar;
+#ifdef VEHICLE_FOCUS_LAYOUT
+        float middleFar = middle.smoothFar;
+#endif
+#ifdef STEADY_RANGE
+        steadyBand.Update(bandNear, bandFar);
+        steadyMiddle.Update(middle.smoothNear, middle.smoothFar);
+        wideEnd.Update(wanted, now + 10000 + n * 16);
+        bandNear = steadyBand.from;
+        bandFar = steadyBand.to;
+        middleFar = steadyMiddle.to;
+#endif
         for (int i = 0; i < 3; ++i) {
-            if (!SniperSlice(i, tan, stock[i], stock[i+1], 600, pull.smoothNear, pull.smoothFar,
+            float from = kStock[i], to = kStock[i+1];
+#ifdef STEADY_RANGE
+            WideSlice(i, wideEnd.end, 600, &from, &to);
+#endif
+            if (!SniperSlice(i, tan, from, to, 600, bandNear, bandFar,
                              out + 2*i, out + 2*i+1
 #ifdef VEHICLE_FOCUS_LAYOUT
-                             , middle.smoothFar, pull.tankHeld
+                             , middleFar, pull.tankHeld
 #endif
                              )) {
-                out[2*i] = stock[i];
-                out[2*i+1] = stock[i+1];
+                out[2*i] = from;
+                out[2*i+1] = to;
             }
         }
         out[6] = a;
@@ -132,6 +161,64 @@ extern "C" __declspec(dllexport) int validate() {
         if (swaps > 1) return -10;
     }
 #endif
+#endif
+#ifdef STEADY_RANGE
+    // A held range covers the wanted one, does not follow a small drift, and never gets much wider than it.
+    SteadyRange held;
+    int moves = 0;
+    for (int frame = 0; frame < 600; ++frame) {
+        const float z = 30 + 4 * frame / 600.f + .3f * sinf(frame * .1f), before = held.from;
+        held.Update(z, z + 12);
+        moves += held.from != before;
+        if (held.from > z || held.to < z + 12 || held.to - held.from > 12 * kSteadyMaxGrowth) return -11;
+    }
+    if (moves > 8) return -12;
+    held.Update(0, 0);
+    if (held.to != 0) return -13;
+    // Wide views: the three slices still overlap from the camera to the shadow distance.
+    for (float end = kMinWideEnd; end < 48; end += .5f) {
+        float s0[2] = {.25f, 20}, s1[2] = {20, 90}, s2[2] = {90, 600};
+        WideSlice(0, end, 600, s0, s0 + 1);
+        WideSlice(1, end, 600, s1, s1 + 1);
+        WideSlice(2, end, 600, s2, s2 + 1);
+        if (s0[0] != .25f || s0[1] > fmaxf(20, end) || s1[0] > s0[1] || s2[0] > s1[1] || s2[1] != 600) return -14;
+    }
+    // The near end waits before it first shortens or lets go, and grows at once.
+    // A vehicle backing away through the engine's split stays in the near tile, and few steps follow it.
+    {
+        static float out[9];
+        static Cell cells[160 * 90];
+        int steps = 0;
+        float last = 0;
+        for (int frame = 0; frame < 900; ++frame) {
+            const float z = 9 + 24.f * frame / 900;
+            memset(cells, 0, sizeof(cells));
+            for (int y = 45; y < 55; ++y)
+                for (int x = 0; x < 20; ++x) cells[y * 160 + 70 + x] = {1, z + .3f * x, 1, z + .3f * x};
+            if (step(cells, .92f, frame * 1000 / 60, 1, out) < 0) return -21;
+            steps += frame && out[1] != last;
+            last = out[1];
+            if (z + 5.7f > out[1]) return -22;
+        }
+        if (steps > 8) return -23;
+        // Coming to rest at 10 m gives the engine's end back.
+        memset(cells, 0, sizeof(cells));
+        for (int x = 0; x < 200; ++x) cells[(45 + x / 20) * 160 + 70 + x % 20] = {1, 10, 1, 10};
+        for (int frame = 0; frame < 60; ++frame) step(cells, .92f, 16000 + frame * 16, 1, out);
+        if (out[1] != 20) return -24;
+        step(cells, .92f, 0, 1, out);
+    }
+    WideEnd w;
+    w.Update(5, 1000);
+    if (w.end != 0) return -15;
+    w.Update(5, 1000 + kWideShrinkMs);
+    if (w.end < 5) return -16;
+    w.Update(12, 1400);
+    if (w.end < 12) return -17;
+    w.Update(0, 1500);
+    if (w.end < 12) return -18;
+    w.Update(0, 1500 + kWideShrinkMs);
+    if (w.end != 0) return -19;
 #endif
     const float start = logf(kMinFocus), scale = kBins/(logf(kMaxFocus)-start);
     uint32_t bits;

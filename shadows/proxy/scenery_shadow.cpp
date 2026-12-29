@@ -25,6 +25,7 @@ const Variant kVariants[] = {
 };
 constexpr int kVariantCount = static_cast<int>(sizeof(kVariants) / sizeof(kVariants[0]));
 static_assert(sizeof(kSceneryShadowFilters) / sizeof(kSceneryShadowFilters[0]) == kVariantCount, "one filter per row");
+static_assert(sizeof(kSceneryShadowAmdFilters) / sizeof(kSceneryShadowAmdFilters[0]) == kVariantCount, "one AMD filter per row");
 
 constexpr UINT kAtlasSlot = 6;      // plus one per cloud layer
 constexpr UINT kHighestSlot = 15;   // as in build_proxy.py; the game's filter ends at 8
@@ -78,13 +79,22 @@ private:
 void Pass::RegisterShader(ID3D11Device* device, uint64_t hash, ID3D11PixelShader* shader) {
     int i = 0;
     while (i < kVariantCount && kVariants[i].hash != hash) ++i;
-    if (i == kVariantCount || shader_override::CardVendor(device) != shader_override::kNvidia) return;
-    Entry entry = {shader, {}, kAtlasSlot + kVariants[i].clouds};
+    if (i == kVariantCount) return;
+    const UINT vendor = shader_override::CardVendor(device);
+    const bool isNvidia = vendor == shader_override::kNvidia;
+    const bool isAmd = vendor == shader_override::kAmd;
+    if (!isNvidia && !isAmd) return;
+    Entry entry = {shader, {}, kAtlasSlot + kVariants[i].clouds, isNvidia};
     bool ok = true;
     for (int detail = 0; detail < kDetails; ++detail) {
-        for (int asks = 0; asks < 2; ++asks) {
-            const auto& code = kSceneryShadowFilters[i][detail][asks];
-            ok = ok && SUCCEEDED(device->CreatePixelShader(code.data, code.size, nullptr, &entry.ours[detail][asks]));
+        if (isNvidia) {
+            for (int asks = 0; asks < 2; ++asks) {
+                const auto& code = kSceneryShadowFilters[i][detail][asks];
+                ok = ok && SUCCEEDED(device->CreatePixelShader(code.data, code.size, nullptr, &entry.ours[detail][asks]));
+            }
+        } else {
+            const auto& code = kSceneryShadowAmdFilters[i][detail];
+            ok = ok && SUCCEEDED(device->CreatePixelShader(code.data, code.size, nullptr, &entry.ours[detail][0]));
         }
     }
     AcquireSRWLockExclusive(&m_lock);
@@ -102,29 +112,19 @@ void Pass::RegisterShader(ID3D11Device* device, uint64_t hash, ID3D11PixelShader
     }
 }
 
-void Pass::BindShader(ID3D11PixelShader* shader) {
-    m_bound = nullptr;
-    const LONG n = m_count;
-    for (LONG i = 0; i < n; ++i) {
-        if (m_entries[i].game == shader) m_bound = &m_entries[i];
-    }
-}
-
-void Pass::SetDepthTarget(ID3D11DepthStencilView* view) {
+void Pass::SetDepthTargetSlow(ID3D11DepthStencilView* view) {
+    m_lastDsv = view;
     m_drawsAtlas = m_atlas && view && ResourceOf(view) == m_atlas;
 }
 
-void Pass::Cleared(ID3D11DepthStencilView* view) {
-    if (m_atlas && view) Written(ResourceOf(view));
+void Pass::ClearedSlow(ID3D11DepthStencilView* view) {
+    Written(ResourceOf(view));
 }
 
 void Pass::StateCleared() {
     m_bound = nullptr;
     m_drawsAtlas = false;
-}
-
-void Pass::Written(ID3D11Resource* resource) {
-    if (m_atlas && resource == m_atlas) MarkAll();
+    m_lastDsv = nullptr;
 }
 
 bool Pass::Adopt(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* atlas) {
@@ -138,6 +138,15 @@ bool Pass::Adopt(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* atlas) {
     if (desc.Format != DXGI_FORMAT_R16_TYPELESS || desc.Width % 512 || desc.Height % 512) {
         ProxyLog(1, "Scenery shadow shortcut: off, unknown atlas %ux%u format %u", desc.Width, desc.Height, desc.Format);
         return false;
+    }
+    if (m_bound && !m_bound->useHighest) {
+        resource->AddRef();
+        m_atlas = resource;
+        atlas->AddRef();
+        m_atlasView = atlas;
+        m_width = desc.Width;
+        m_height = desc.Height;
+        return true;
     }
     D3D11_TEXTURE2D_DESC mine = {};
     mine.Width = desc.Width / kCell;
@@ -187,6 +196,8 @@ bool Pass::Adopt(ID3D11DeviceContext* ctx, ID3D11ShaderResourceView* atlas) {
     m_height = desc.Height;
     m_groupsX = desc.Width / (kCell * kGroup);
     m_groupsY = desc.Height / (kCell * kGroup);
+    m_tracksAtlas = true;
+    m_lastDsv = nullptr;
     MarkAll();
     return true;
 }
@@ -249,8 +260,7 @@ bool Pass::Update(ID3D11DeviceContext* ctx) {
     return true;
 }
 
-bool Pass::BeginMark(ID3D11DeviceContext* ctx) {
-    if (!m_drawsAtlas || m_off || m_allStale) return false;
+bool Pass::BeginMarkSlow(ID3D11DeviceContext* ctx) {
     ID3D11RenderTargetView* target = nullptr;
     ID3D11UnorderedAccessView* uavs[D3D11_PS_CS_UAV_REGISTER_COUNT] = {};
     ctx->OMGetRenderTargetsAndUnorderedAccessViews(1, &target, &m_saved.depth, 0, D3D11_PS_CS_UAV_REGISTER_COUNT, uavs);
@@ -283,9 +293,8 @@ void Pass::EndMark(ID3D11DeviceContext* ctx) {
     SafeRelease(m_saved.raster);
 }
 
-void Pass::Before(ID3D11DeviceContext* ctx) {
-    if (m_off) return;
-    if (!m_bound || pass_checks::EnginePredicates(ctx)) return;
+void Pass::BeforeSlow(ID3D11DeviceContext* ctx) {
+    if (pass_checks::EnginePredicates(ctx)) return;
     ID3D11ShaderResourceView* atlas = nullptr;
     ctx->PSGetShaderResources(m_bound->atlasSlot, 1, &atlas);
     if (!atlas) return;
@@ -296,7 +305,7 @@ void Pass::Before(ID3D11DeviceContext* ctx) {
     m_ourPass = true;
     if (m_counted) ReadCount(ctx);
     if (!m_detail && !FindDetail(ctx)) return;
-    const bool ask = m_worthIt && (!(m_allStale || m_anyDrawn) || Update(ctx));
+    const bool ask = m_bound->useHighest && m_worthIt && (!(m_allStale || m_anyDrawn) || Update(ctx));
     if (ask) {
         ctx->PSGetShaderResources(kHighestSlot, 1, &m_savedView);
         ctx->PSSetShaderResources(kHighestSlot, 1, &m_highest);
@@ -306,10 +315,9 @@ void Pass::Before(ID3D11DeviceContext* ctx) {
     m_asked = ask;
 }
 
-void Pass::After(ID3D11DeviceContext* ctx) {
-    if (!m_ourPass) return;
+void Pass::AfterSlow(ID3D11DeviceContext* ctx) {
     m_ourPass = false;
-    if (!m_counted && ++m_draws % kCountEvery == 0) Count(ctx);
+    if (m_bound && m_bound->useHighest && !m_counted && ++m_draws % kCountEvery == 0) Count(ctx);
     if (!m_swapped) return;
     m_swapped = false;
     ctx->PSSetShader(m_bound->game, nullptr, 0);
@@ -380,6 +388,8 @@ void Pass::ReleaseAtlas() {
     SafeRelease(m_drawnUav);
     SafeRelease(m_constantsRead);
     m_drawsAtlas = false;
+    m_tracksAtlas = false;
+    m_lastDsv = nullptr;
     m_detail = 0;
 }
 
@@ -389,7 +399,7 @@ void Pass::Release() {
     for (LONG i = 0; i < m_count; ++i) {
         m_entries[i].game->Release();
         for (auto& builds : m_entries[i].ours) {
-            for (ID3D11PixelShader* ours : builds) ours->Release();
+            for (ID3D11PixelShader* ours : builds) SafeRelease(ours);
         }
     }
     m_count = 0;

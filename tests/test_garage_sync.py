@@ -304,16 +304,34 @@ class TestGarageSync(unittest.TestCase):
             self.assertEqual(pub._map[:ot.SHM_STRUCT_SIZE],
                              ot.pack_shm_bytes(5555, 6, start + 251, True, obbs[1:]))
 
+            with mock.patch.object(ot, "_now_ms", return_value=start + 252):
+                pub.write(True, obbs[1:], True)  # a replay starting goes out at once, on the same pose
+            self.assertEqual(pub._map[:ot.SHM_STRUCT_SIZE],
+                             ot.pack_shm_bytes(5555, 8, start + 252, True, obbs[1:], True))
+            self.assertEqual(struct.unpack_from("<I", pub._map, 24)[0], ot.SHM_FLAG_ACTIVE | ot.SHM_FLAG_REPLAY)
+            with mock.patch.object(ot, "_now_ms", return_value=start + 253):
+                pub.write(False, (), True)  # no own tank in the replay
+            self.assertEqual(struct.unpack_from("<II", pub._map, 24), (ot.SHM_FLAG_REPLAY, 0))
+
             pub.write(False, ())
             raw2 = pub._map[:ot.SHM_STRUCT_SIZE]
             fields2 = struct.unpack("<4sIIIQII48f", raw2)
-            self.assertEqual(fields2[3], 8)
+            self.assertEqual(fields2[3], 12)
             self.assertEqual(fields2[5], 0)
             self.assertEqual(fields2[6], 0)
             self.assertTrue(all(v == 0.0 for v in fields2[7:]))
         finally:
             pub.close()
         self.assertIsNone(pub._map)
+
+    def test_own_tank_replay_flag_only_while_a_replay_plays(self):
+        from unified.garage_sync import mod_wotgim_own_tank as ot
+        self.assertFalse(ot._replay_playing())  # no BattleReplay module here
+        for playing, recording, expected in ((True, False, True), (True, True, False), (False, False, False)):
+            game = SimpleNamespace(isPlaying=lambda playing=playing: playing,
+                                   g_replayCtrl=SimpleNamespace(isRecording=recording))
+            with mock.patch.object(ot, "BattleReplay", game):
+                self.assertIs(ot._replay_playing(), expected)
 
     def test_own_tank_mod_imports_without_ctypes(self):
         """WoT's Python 2.7 has no _ctypes (game.log 2026-12-15); the mod must load and publish without it."""

@@ -180,8 +180,8 @@ void ProxyContext::ApplyScaledRS() {
 // Before a front-culled caster draw: bind the fill state so the caller can draw it once more. The caller
 // restores the caster state with ApplyScaledRS(). Depth keeps the nearer surface in either order; the
 // fill is nearer on any closed part, so drawn first it spares the back faces their alpha test.
-bool ProxyContext::BindCasterFill() {
-    if (!m_inShadowPass || !m_frontCull || !m_rawRS || !m_activeRS) {
+bool ProxyContext::BindCasterFillSlow() {
+    if (!m_rawRS || !m_activeRS) {
         return false;
     }
     RsFastEntry& e = *m_activeRS;

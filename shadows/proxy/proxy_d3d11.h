@@ -75,8 +75,11 @@ public:
     }
     bool IsDepthPyramidPS(ID3D11PixelShader* ps) const {
         const LONG n = m_depthPyramidPsCount;  // published after its slot is written
+        if (!ps || n == 0) {
+            return false;
+        }
         for (LONG i = 0; i < n; ++i) {
-            if (ps && m_depthPyramidPs[i] == ps) {
+            if (m_depthPyramidPs[i] == ps) {
                 return true;
             }
         }
@@ -122,16 +125,12 @@ public:
         m_ssrV34.ReleaseBorrowedTargets();
     }
     bool IsDynShadowAtlasSrv(ID3D11ShaderResourceView* srv) const {
-        if (!srv) {
+        const LONG n = m_dynAtlasSrvCount;  // published after its slot is written (x86-64 TSO aligned loads)
+        if (!srv || n == 0) {
             return false;
         }
-        const LONG n = InterlockedCompareExchange(const_cast<volatile LONG*>(&m_dynAtlasSrvCount), 0, 0);
         for (LONG i = 0; i < n; ++i) {
-            ID3D11ShaderResourceView* cur = static_cast<ID3D11ShaderResourceView*>(
-                InterlockedCompareExchangePointer(
-                    const_cast<PVOID volatile*>(reinterpret_cast<PVOID const volatile*>(&m_dynAtlasSrvs[i])),
-                    nullptr, nullptr));
-            if (cur == srv) {
+            if (m_dynAtlasSrvs[i] == srv) {
                 return true;
             }
         }
@@ -955,7 +954,10 @@ private:
     void ApplyScaledViewports();
     void ApplyScaledScissors();
     void ApplyScaledRS();
-    bool BindCasterFill();
+    bool BindCasterFill() {
+        return (m_inShadowPass && m_frontCull) ? BindCasterFillSlow() : false;
+    }
+    bool BindCasterFillSlow();
     void ResetTrackedState();
 
     volatile LONG m_refCount;
@@ -983,7 +985,14 @@ private:
     uint8_t m_dynAtlasBound;  // bit 0 = PS t1, bit 1 = PS t2 bound to dynamic shadow atlas SRV
     // Own-tank SSS for the current render-target binding: 0 = unchecked, 1 = pending, 2 = rejected.
     uint8_t m_sssState;
-    void FlushOwnTankSSS();
+    void FlushOwnTankSSS() {
+        if (m_sssState) {
+            if (m_sssState == 1) {
+                m_device->FlushOwnTankSSS(m_real);
+            }
+            m_sssState = 0;
+        }
+    }
     ID3D11DepthStencilView* m_lastDsv;
     bool m_lastDsvValid;
     ID3D11VertexShader* m_lastVS;
