@@ -4,6 +4,7 @@
 #include "own_tank_sss_dxbc.h"  // made by build_proxy.py from own_tank_sss.hlsl
 
 #include <string.h>
+#include <vector>
 #include <wchar.h>
 
 namespace own_tank_sss {
@@ -232,6 +233,8 @@ bool Pass::EnsurePipeline(ID3D11Device* device) {
     if (FAILED(CREATE_PROXY_SHADER(device, CreateVertexShader, kOwnTankSssVs, &m_vs)) ||
         FAILED(CREATE_PROXY_SHADER(device, CreatePixelShader, kOwnTankSssPs, &m_ps)) ||
         FAILED(CREATE_PROXY_SHADER(device, CreatePixelShader, kOwnTankSssReplayPs, &m_replayPs)) ||
+        FAILED(CREATE_PROXY_SHADER(device, CreateComputeShader, kOwnTankSssReplayTilesCs, &m_replayTilesCs)) ||
+        FAILED(CREATE_PROXY_SHADER(device, CreateComputeShader, kOwnTankSssReplayDilateCs, &m_replayDilateCs)) ||
         FAILED(device->CreateBuffer(&cb, nullptr, &m_cb)) ||
         FAILED(device->CreateBlendState(&blend, &m_blendMaxR)) ||
         FAILED(device->CreateDepthStencilState(&depth, &m_noDepth))) {
@@ -240,6 +243,98 @@ bool Pass::EnsurePipeline(ID3D11Device* device) {
         m_failed = true;
         return false;
     }
+    return true;
+}
+
+void Pass::ReleaseReplayBuffers() {
+    SafeRelease(m_replayBoundsInit);
+    SafeRelease(m_replayBoundsBuf);
+    SafeRelease(m_replayBoundsSrv);
+    SafeRelease(m_replayBoundsUav);
+    SafeRelease(m_replayTankRaw);
+    SafeRelease(m_replayTankRawSrv);
+    SafeRelease(m_replayTankRawUav);
+    SafeRelease(m_replayTank2x2);
+    SafeRelease(m_replayTank2x2Srv);
+    SafeRelease(m_replayTank2x2Uav);
+    SafeRelease(m_replayTank32);
+    SafeRelease(m_replayTank32Srv);
+    SafeRelease(m_replayTank32Uav);
+    m_replayTilesX = 0;
+    m_replayTilesY = 0;
+}
+
+bool Pass::EnsureReplayBuffers(ID3D11Device* device, UINT tilesX, UINT tilesY) {
+    if (m_replayBoundsBuf && m_replayTilesX == tilesX && m_replayTilesY == tilesY) {
+        return true;
+    }
+    ReleaseReplayBuffers();
+    const UINT totalTiles = tilesX * tilesY;
+    const UINT numUints = totalTiles * 2u + 1u;
+    std::vector<uint32_t> initData(numUints);
+    for (UINT i = 0; i < totalTiles; ++i) {
+        initData[2u * i] = 0x7f7fffffu;
+        initData[2u * i + 1u] = 0u;
+    }
+    initData[totalTiles * 2u] = 0u;
+
+    D3D11_BUFFER_DESC bd = {};
+    bd.ByteWidth = numUints * sizeof(uint32_t);
+    bd.Usage = D3D11_USAGE_IMMUTABLE;
+    bd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    bd.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS;
+    D3D11_SUBRESOURCE_DATA initSd = {initData.data(), 0, 0};
+
+    D3D11_BUFFER_DESC dynBd = bd;
+    dynBd.Usage = D3D11_USAGE_DEFAULT;
+    dynBd.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+
+    D3D11_SHADER_RESOURCE_VIEW_DESC bsrv = {};
+    bsrv.Format = DXGI_FORMAT_R32_TYPELESS;
+    bsrv.ViewDimension = D3D11_SRV_DIMENSION_BUFFEREX;
+    bsrv.BufferEx.NumElements = numUints;
+    bsrv.BufferEx.Flags = D3D11_BUFFEREX_SRV_FLAG_RAW;
+
+    D3D11_UNORDERED_ACCESS_VIEW_DESC buav = {};
+    buav.Format = DXGI_FORMAT_R32_TYPELESS;
+    buav.ViewDimension = D3D11_UAV_DIMENSION_BUFFER;
+    buav.Buffer.NumElements = numUints;
+    buav.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW;
+
+    D3D11_TEXTURE2D_DESC td = {};
+    td.Width = tilesX;
+    td.Height = tilesY;
+    td.MipLevels = 1;
+    td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_R16G16_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT;
+    td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS;
+
+    D3D11_TEXTURE2D_DESC td32 = td;
+    td32.Width = (tilesX + 1u) / 2u;
+    td32.Height = (tilesY + 1u) / 2u;
+
+    const bool ok =
+        SUCCEEDED(device->CreateBuffer(&bd, &initSd, &m_replayBoundsInit)) &&
+        SUCCEEDED(device->CreateBuffer(&dynBd, nullptr, &m_replayBoundsBuf)) &&
+        SUCCEEDED(device->CreateShaderResourceView(m_replayBoundsBuf, &bsrv, &m_replayBoundsSrv)) &&
+        SUCCEEDED(device->CreateUnorderedAccessView(m_replayBoundsBuf, &buav, &m_replayBoundsUav)) &&
+        SUCCEEDED(device->CreateTexture2D(&td, nullptr, &m_replayTankRaw)) &&
+        SUCCEEDED(device->CreateShaderResourceView(m_replayTankRaw, nullptr, &m_replayTankRawSrv)) &&
+        SUCCEEDED(device->CreateUnorderedAccessView(m_replayTankRaw, nullptr, &m_replayTankRawUav)) &&
+        SUCCEEDED(device->CreateTexture2D(&td, nullptr, &m_replayTank2x2)) &&
+        SUCCEEDED(device->CreateShaderResourceView(m_replayTank2x2, nullptr, &m_replayTank2x2Srv)) &&
+        SUCCEEDED(device->CreateUnorderedAccessView(m_replayTank2x2, nullptr, &m_replayTank2x2Uav)) &&
+        SUCCEEDED(device->CreateTexture2D(&td32, nullptr, &m_replayTank32)) &&
+        SUCCEEDED(device->CreateShaderResourceView(m_replayTank32, nullptr, &m_replayTank32Srv)) &&
+        SUCCEEDED(device->CreateUnorderedAccessView(m_replayTank32, nullptr, &m_replayTank32Uav));
+    if (!ok) {
+        ReleaseReplayBuffers();
+        return false;
+    }
+    m_replayTilesX = tilesX;
+    m_replayTilesY = tilesY;
     return true;
 }
 
@@ -399,6 +494,20 @@ void Pass::Flush(ID3D11DeviceContext* ctx) {
         return;
     }
 
+    const bool isReplay = (m_snapState == ShmState::Replay);
+    const UINT tilesX = (m_snapWidth + 15u) / 16u;
+    const UINT tilesY = (m_snapHeight + 15u) / 16u;
+    if (isReplay) {
+        ID3D11Device* device = nullptr;
+        ctx->GetDevice(&device);
+        const bool ok = device && EnsureReplayBuffers(device, tilesX, tilesY);
+        SafeRelease(device);
+        if (!ok) {
+            ReleaseSnapshot();
+            return;
+        }
+    }
+
     SssCbData cbData = {};
     cbData.screen[0] = static_cast<float>(m_snapWidth);
     cbData.screen[1] = static_cast<float>(m_snapHeight);
@@ -406,6 +515,8 @@ void Pass::Flush(ID3D11DeviceContext* ctx) {
     cbData.screen[3] = 1.0f / static_cast<float>(m_snapHeight);
     cbData.cfg[0] = m_snapState == ShmState::UseObb ? 1u : 0u;
     cbData.cfg[1] = m_snapObbCount;
+    cbData.cfg[2] = tilesX;
+    cbData.cfg[3] = tilesY;
     memcpy(cbData.obbs, m_snapObbs, sizeof(cbData.obbs));
 
     D3D11_MAPPED_SUBRESOURCE mapped = {};
@@ -424,7 +535,7 @@ void Pass::Flush(ID3D11DeviceContext* ctx) {
     ID3D11DomainShader* ds = nullptr;
     ID3D11GeometryShader* gs = nullptr;
     ID3D11PixelShader* ps = nullptr;
-    ID3D11ShaderResourceView* savedSrvs[3] = {};
+    ID3D11ShaderResourceView* savedSrvs[6] = {};
     ID3D11Buffer* savedCbs[3] = {};
     ID3D11Buffer* savedVsCbs[3] = {};
     ID3D11BlendState* blend = nullptr;
@@ -436,6 +547,12 @@ void Pass::Flush(ID3D11DeviceContext* ctx) {
     UINT numViewports = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
     D3D11_VIEWPORT savedViewports[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE];
 
+    ID3D11ComputeShader* savedCs = nullptr;
+    ID3D11Buffer* savedCsCbs[3] = {};
+    ID3D11ShaderResourceView* savedCsSrvs[2] = {};
+    ID3D11UnorderedAccessView* savedCsUavs[2] = {};
+
+    const UINT numPsSrvs = isReplay ? 6u : 3u;
     ctx->IAGetInputLayout(&layout);
     ctx->IAGetPrimitiveTopology(&topology);
     ctx->VSGetShader(&vs, nullptr, nullptr);
@@ -444,18 +561,50 @@ void Pass::Flush(ID3D11DeviceContext* ctx) {
     ctx->DSGetShader(&ds, nullptr, nullptr);
     ctx->GSGetShader(&gs, nullptr, nullptr);
     ctx->PSGetShader(&ps, nullptr, nullptr);
-    ctx->PSGetShaderResources(0, 3, savedSrvs);
+    ctx->PSGetShaderResources(0, numPsSrvs, savedSrvs);
     ctx->PSGetConstantBuffers(0, 3, savedCbs);
     ctx->OMGetBlendState(&blend, blendFactor, &sampleMask);
     ctx->OMGetDepthStencilState(&depth, &stencilRef);
     ctx->RSGetState(&raster);
     ctx->RSGetViewports(&numViewports, savedViewports);
 
+    ID3D11Buffer* cbs[3] = {m_cb, m_snapCbs[0], m_snapCbs[1]};
+    ID3D11ShaderResourceView* srvs[6] = {
+        m_snapHiz, m_gb0Srv, m_gb1Srv, m_replayBoundsSrv, m_replayTank2x2Srv, m_replayTank32Srv
+    };
+    ID3D11ShaderResourceView* noSrvs[6] = {};
+
+    if (isReplay) {
+        const UINT keep = ~0u;
+        ID3D11UnorderedAccessView* noUavs[2] = {};
+        ID3D11UnorderedAccessView* cs1Uavs[2] = {m_replayBoundsUav, m_replayTankRawUav};
+        ID3D11UnorderedAccessView* cs2Uavs[2] = {m_replayTank2x2Uav, m_replayTank32Uav};
+
+        ctx->CSGetShader(&savedCs, nullptr, nullptr);
+        ctx->CSGetConstantBuffers(0, 3, savedCsCbs);
+        ctx->CSGetShaderResources(0, 2, savedCsSrvs);
+        ctx->CSGetUnorderedAccessViews(0, 2, savedCsUavs);
+
+        ctx->PSSetShaderResources(3, 3, noSrvs);
+        ctx->CopyResource(m_replayBoundsBuf, m_replayBoundsInit);
+        ctx->CSSetShader(m_replayTilesCs, nullptr, 0);
+        ctx->CSSetConstantBuffers(0, 3, cbs);
+        ctx->CSSetShaderResources(0, 2, srvs);
+        ctx->CSSetUnorderedAccessViews(0, 2, cs1Uavs, &keep);
+        ctx->Dispatch(tilesX, tilesY, 1);
+        ctx->CSSetUnorderedAccessViews(0, 2, noUavs, &keep);
+
+        ctx->CSSetShader(m_replayDilateCs, nullptr, 0);
+        ctx->CSSetShaderResources(0, 1, &m_replayTankRawSrv);
+        ctx->CSSetUnorderedAccessViews(0, 2, cs2Uavs, &keep);
+        ctx->Dispatch((tilesX + 7u) / 8u, (tilesY + 7u) / 8u, 1);
+        ctx->CSSetUnorderedAccessViews(0, 2, noUavs, &keep);
+        ctx->CSSetShaderResources(0, 2, noSrvs);
+    }
+
     const D3D11_VIEWPORT whole = {
         0.0f, 0.0f, static_cast<float>(m_snapWidth), static_cast<float>(m_snapHeight), 0.0f, 1.0f
     };
-    ID3D11ShaderResourceView* srvs[3] = {m_snapHiz, m_gb0Srv, m_gb1Srv};
-    ID3D11Buffer* cbs[3] = {m_cb, m_snapCbs[0], m_snapCbs[1]};
 
     ctx->IASetInputLayout(nullptr);
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
@@ -464,14 +613,29 @@ void Pass::Flush(ID3D11DeviceContext* ctx) {
     ctx->HSSetShader(nullptr, nullptr, 0);
     ctx->DSSetShader(nullptr, nullptr, 0);
     ctx->GSSetShader(nullptr, nullptr, 0);
-    ctx->PSSetShader(m_snapState == ShmState::Replay ? m_replayPs : m_ps, nullptr, 0);
-    ctx->PSSetShaderResources(0, 3, srvs);
+    ctx->PSSetShader(isReplay ? m_replayPs : m_ps, nullptr, 0);
+    ctx->PSSetShaderResources(0, numPsSrvs, srvs);
     ctx->PSSetConstantBuffers(0, 3, cbs);
     ctx->OMSetBlendState(m_blendMaxR, nullptr, 0xffffffffu);
     ctx->OMSetDepthStencilState(m_noDepth, 0);
     ctx->RSSetState(nullptr);
     ctx->RSSetViewports(1, &whole);
     ctx->Draw(4, 0);
+
+    if (isReplay) {
+        const UINT keep = ~0u;
+        ctx->PSSetShaderResources(3, 3, noSrvs);
+        ctx->CSSetShader(savedCs, nullptr, 0);
+        ctx->CSSetConstantBuffers(0, 3, savedCsCbs);
+        ctx->CSSetShaderResources(0, 2, savedCsSrvs);
+        ctx->CSSetUnorderedAccessViews(0, 2, savedCsUavs, &keep);
+        SafeRelease(savedCs);
+        for (int i = 0; i < 3; ++i) SafeRelease(savedCsCbs[i]);
+        for (int i = 0; i < 2; ++i) {
+            SafeRelease(savedCsSrvs[i]);
+            SafeRelease(savedCsUavs[i]);
+        }
+    }
 
     ctx->IASetInputLayout(layout);
     ctx->IASetPrimitiveTopology(topology);
@@ -481,7 +645,7 @@ void Pass::Flush(ID3D11DeviceContext* ctx) {
     ctx->DSSetShader(ds, nullptr, 0);
     ctx->GSSetShader(gs, nullptr, 0);
     ctx->PSSetShader(ps, nullptr, 0);
-    ctx->PSSetShaderResources(0, 3, savedSrvs);
+    ctx->PSSetShaderResources(0, numPsSrvs, savedSrvs);
     ctx->PSSetConstantBuffers(0, 3, savedCbs);
     ctx->OMSetBlendState(blend, blendFactor, sampleMask);
     ctx->OMSetDepthStencilState(depth, stencilRef);
@@ -494,8 +658,10 @@ void Pass::Flush(ID3D11DeviceContext* ctx) {
     SafeRelease(ds);
     SafeRelease(gs);
     SafeRelease(ps);
-    for (int i = 0; i < 3; ++i) {
+    for (UINT i = 0; i < numPsSrvs; ++i) {
         SafeRelease(savedSrvs[i]);
+    }
+    for (int i = 0; i < 3; ++i) {
         SafeRelease(savedCbs[i]);
         SafeRelease(savedVsCbs[i]);
     }
@@ -536,9 +702,12 @@ void Pass::Release() {
     SafeRelease(m_vs);
     SafeRelease(m_ps);
     SafeRelease(m_replayPs);
+    SafeRelease(m_replayTilesCs);
+    SafeRelease(m_replayDilateCs);
     SafeRelease(m_cb);
     SafeRelease(m_blendMaxR);
     SafeRelease(m_noDepth);
+    ReleaseReplayBuffers();
     ReleaseBorrowedTargets();
 }
 

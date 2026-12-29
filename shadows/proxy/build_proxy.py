@@ -256,6 +256,8 @@ SHADERS = {
         ("kOwnTankSssVs", "own_tank_sss.hlsl", "vs_main", "vs_5_0", ()),
         ("kOwnTankSssPs", "own_tank_sss.hlsl", "main", "ps_5_0", ()),
         ("kOwnTankSssReplayPs", "own_tank_sss.hlsl", "replay_main", "ps_5_0", ()),
+        ("kOwnTankSssReplayTilesCs", "own_tank_sss.hlsl", "cs_replay_tiles", "cs_5_0", ()),
+        ("kOwnTankSssReplayDilateCs", "own_tank_sss.hlsl", "cs_dilate_2x2", "cs_5_0", ()),
     ),
     "fast_taa": (
         ("kFastTaaResolve", "fast_taa.hlsl", "ps_resolve", "ps_5_0", ()),

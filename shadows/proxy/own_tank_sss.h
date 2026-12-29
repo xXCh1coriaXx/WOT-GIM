@@ -77,6 +77,8 @@ private:
     void EnsureShmOpen(ULONGLONG nowMs);
     ShmState ReadShm(ULONGLONG nowMs, uint32_t* outObbCount, OwnTankObb outObbs[3]);
     bool EnsurePipeline(ID3D11Device* device);
+    bool EnsureReplayBuffers(ID3D11Device* device, UINT tilesX, UINT tilesY);
+    void ReleaseReplayBuffers();
     bool EnsureGBufferSrvs(ID3D11Device* device);
     void ReleaseSnapshot();
 
@@ -93,9 +95,28 @@ private:
     ID3D11VertexShader* m_vs = nullptr;
     ID3D11PixelShader* m_ps = nullptr;
     ID3D11PixelShader* m_replayPs = nullptr;
+    ID3D11ComputeShader* m_replayTilesCs = nullptr;
+    ID3D11ComputeShader* m_replayDilateCs = nullptr;
     ID3D11Buffer* m_cb = nullptr;
     ID3D11BlendState* m_blendMaxR = nullptr;
     ID3D11DepthStencilState* m_noDepth = nullptr;
+
+    // Replay tile-culling buffers (lazily created only in replay mode; ~360 KB at 1440p)
+    UINT m_replayTilesX = 0;
+    UINT m_replayTilesY = 0;
+    ID3D11Buffer* m_replayBoundsInit = nullptr;
+    ID3D11Buffer* m_replayBoundsBuf = nullptr;
+    ID3D11ShaderResourceView* m_replayBoundsSrv = nullptr;
+    ID3D11UnorderedAccessView* m_replayBoundsUav = nullptr;
+    ID3D11Texture2D* m_replayTankRaw = nullptr;
+    ID3D11ShaderResourceView* m_replayTankRawSrv = nullptr;
+    ID3D11UnorderedAccessView* m_replayTankRawUav = nullptr;
+    ID3D11Texture2D* m_replayTank2x2 = nullptr;
+    ID3D11ShaderResourceView* m_replayTank2x2Srv = nullptr;
+    ID3D11UnorderedAccessView* m_replayTank2x2Uav = nullptr;
+    ID3D11Texture2D* m_replayTank32 = nullptr;
+    ID3D11ShaderResourceView* m_replayTank32Srv = nullptr;
+    ID3D11UnorderedAccessView* m_replayTank32Uav = nullptr;
 
     // Borrowed G-buffer targets (released in ReleaseBorrowedTargets for ResizeBuffers safety)
     ID3D11RenderTargetView* m_lastGb0View = nullptr;  // identity only, not held
