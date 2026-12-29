@@ -16,6 +16,7 @@
 - The small game script that follows your tank for **Crisp own-tank shadows** no longer runs every frame when that option is off.
 - **Better reflections** asks the graphics driver for the current target once per target, not before every draw.
 - **CPU & frame-time optimizer** no longer remembers an outdated colour-blind setting.
+- **Intel graphics:** a shortcut that skips repeated texture uploads could leave the game with an out-of-date texture on Intel cards. It is now off there; NVIDIA and AMD cards keep it.
 
 **Tank shadows** (needs **High-resolution shadows** and **Adaptive sniper shadows**; not tried in the game yet)
 

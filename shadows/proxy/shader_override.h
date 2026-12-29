@@ -34,6 +34,7 @@ struct Code {
 
 constexpr UINT kNvidia = 0x10de;
 constexpr UINT kAmd = 0x1002;
+constexpr UINT kIntel = 0x8086;
 UINT CardVendor(ID3D11Device* device);  // PCI vendor ID, 0 if unknown
 Code ForCard(ID3D11Device* device, const Code& main);  // the version for this card's brand, or main itself (shaders/README.md)
 
