@@ -7,6 +7,7 @@
 namespace {
 
 static CpuTopology g_topo = {};
+static SchedPolicy g_policy = {};  // every lever off until InitOsSched
 static DWORD g_mainTid = 0;
 static volatile DWORD g_renderTid = 0;
 static HANDLE g_mmcssMain = nullptr;
@@ -78,6 +79,10 @@ void InitOsSched(DWORD mainThreadId) {
     g_mainTid = mainThreadId;
     const CpuOptConfig& cfg = GetCpuOptConfig();
 
+    // Always: TBB sizing and its spin patch need the layout whether or not any thread is pinned.
+    DiscoverTopology();
+    g_policy = ResolveSchedPolicy(cfg, g_topo);
+
     if (cfg.timerRes05ms) {
         HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
         if (ntdll) {
@@ -97,9 +102,13 @@ void InitOsSched(DWORD mainThreadId) {
         pts.Version = 1;
         pts.ControlMask = kPowerThrottlingExecutionSpeed;
         pts.StateMask = 0;
-        BOOL ok1 = SetProcessInformation(GetCurrentProcess(), kProcessPowerThrottling, &pts, sizeof(pts));
-        BOOL ok2 = SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
-        OptLog(1, "DisableEcoQoS=%d PriorityAboveNormal=%d", ok1 ? 1 : 0, ok2 ? 1 : 0);
+        BOOL ok = SetProcessInformation(GetCurrentProcess(), kProcessPowerThrottling, &pts, sizeof(pts));
+        OptLog(1, "DisableEcoQoS=%d", ok ? 1 : 0);
+    }
+
+    if (cfg.processPriority >= 0 ? cfg.processPriority == 1 : cfg.disableEcoQoS) {
+        BOOL ok = SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
+        OptLog(1, "PriorityAboveNormal=%d", ok ? 1 : 0);
     }
 
     {
@@ -116,42 +125,44 @@ void InitOsSched(DWORD mainThreadId) {
                static_cast<unsigned long>(enabledLfh), static_cast<unsigned long>(nHeaps));
     }
 
-    if (cfg.pinThreads) {
-        DiscoverTopology();
-        HANDLE hMain = OpenThread(THREAD_SET_INFORMATION | THREAD_SET_LIMITED_INFORMATION, FALSE, mainThreadId);
-        if (hMain) {
-            SetThreadPriority(hMain, THREAD_PRIORITY_ABOVE_NORMAL);
-            PinThreadToPCores(hMain);
-            CloseHandle(hMain);
-        }
+    HANDLE hMain = OpenThread(THREAD_SET_INFORMATION | THREAD_SET_LIMITED_INFORMATION, FALSE, mainThreadId);
+    if (hMain) {
+        if (g_policy.priority & kSchedMain) SetThreadPriority(hMain, THREAD_PRIORITY_ABOVE_NORMAL);
+        if (g_policy.pinMainRender) PinThreadToPCores(hMain);
+        CloseHandle(hMain);
+    }
+    if (g_policy.mmcss & kSchedMain) {  // MMCSS registers the calling thread, which DllMain runs on
         DWORD taskIdx = 0;
         g_mmcssMain = AvSetMmThreadCharacteristicsW(L"Games", &taskIdx);
-        OptLog(1, "Main thread assigned to all P-cores + MMCSS(Games)=%p", g_mmcssMain);
     }
+    OptLog(1, "Scheduling: priority=%d mmcss=%d (1 main, 2 render) pinMainRender=%d pinWorkers=%d MMCSS main=%p",
+           g_policy.priority, g_policy.mmcss, g_policy.pinMainRender ? 1 : 0, g_policy.pinWorkers ? 1 : 0, g_mmcssMain);
 }
 
 void NotifyRenderThreadDiscovered(DWORD renderThreadId) {
-    if (!GetCpuOptConfig().pinThreads || renderThreadId == 0 || renderThreadId == g_mainTid) return;
+    if (renderThreadId == 0 || renderThreadId == g_mainTid ||
+        (!(g_policy.priority & kSchedRender) && !g_policy.pinMainRender)) {
+        return;
+    }
     if (InterlockedCompareExchange(reinterpret_cast<volatile LONG*>(&g_renderTid),
                                    static_cast<LONG>(renderThreadId), 0) != 0) {
         return;
     }
     HANDLE hRender = OpenThread(THREAD_SET_INFORMATION | THREAD_SET_LIMITED_INFORMATION, FALSE, renderThreadId);
     if (hRender) {
-        SetThreadPriority(hRender, THREAD_PRIORITY_ABOVE_NORMAL);
-        PinThreadToPCores(hRender);
+        if (g_policy.priority & kSchedRender) SetThreadPriority(hRender, THREAD_PRIORITY_ABOVE_NORMAL);
+        if (g_policy.pinMainRender) PinThreadToPCores(hRender);
         CloseHandle(hRender);
     }
-    OptLog(1, "Render thread tid=%lu assigned to all P-cores",
-           static_cast<unsigned long>(renderThreadId));
+    OptLog(1, "Render thread tid=%lu scheduled", static_cast<unsigned long>(renderThreadId));
 }
 
 void BoostRenderCommandThreadCurrent() {
     HANDLE hSelf = GetCurrentThread();
     DWORD tid = GetCurrentThreadId();
-    SetThreadPriority(hSelf, THREAD_PRIORITY_ABOVE_NORMAL);
-    PinThreadToPCores(hSelf);
-    if (!InterlockedCompareExchangePointer(&g_mmcssRender, nullptr, nullptr)) {
+    if (g_policy.priority & kSchedRender) SetThreadPriority(hSelf, THREAD_PRIORITY_ABOVE_NORMAL);
+    if (g_policy.pinMainRender) PinThreadToPCores(hSelf);
+    if ((g_policy.mmcss & kSchedRender) && !InterlockedCompareExchangePointer(&g_mmcssRender, nullptr, nullptr)) {
         DWORD taskIdx = 0;
         HANDLE hMmcss = AvSetMmThreadCharacteristicsW(L"Games", &taskIdx);
         if (hMmcss && InterlockedCompareExchangePointer(&g_mmcssRender, hMmcss, nullptr) != nullptr) {
@@ -159,8 +170,7 @@ void BoostRenderCommandThreadCurrent() {
         }
     }
     SetDiscoveredRenderThreadId(tid);
-    OptLog(1, "Render Command Thread tid=%lu assigned to all P-cores + ABOVE_NORMAL + MMCSS(Games)=%p",
-           static_cast<unsigned long>(tid), g_mmcssRender);
+    OptLog(1, "Render Command Thread tid=%lu scheduled, MMCSS(Games)=%p", static_cast<unsigned long>(tid), g_mmcssRender);
 }
 
 void ShutdownOsSched() {
@@ -180,6 +190,7 @@ void ShutdownOsSched() {
 }
 
 const CpuTopology& GetCpuTopology() { return g_topo; }
+const SchedPolicy& GetSchedPolicy() { return g_policy; }
 
 void PinThreadToPCores(HANDLE hThread) {
     if (!hThread || g_topo.pCoreCount == 0) return;

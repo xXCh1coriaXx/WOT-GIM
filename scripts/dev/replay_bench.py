@@ -11,7 +11,10 @@ changes and put back afterwards; "restore" does that after a crash or power cut.
 Every variant is measured the same way. version.dll records the frames; for "stock" all its optimizations are off,
 the EXE is the stock one, and no proxy or mod package is installed.
   low1_fps, low01_fps   average FPS over the slowest 1% and 0.1% of frames; higher is better
+  over7, over12   frames longer than 7 ms and 12 ms in the measured window
   cpu_ms   time from the end of one Present to the start of the next
+  main_ms, render_ms   processor time of the main thread and of the presenting thread per frame
+  cpu_speed   processor speed in % of the base clock: runs at different speeds do not compare
   core_ms  processor time of the whole process per frame, over all threads
   gpu_ms   graphics card load times frame time. The load comes from the NVIDIA driver, or MSI Afterburner on other cards,
            and covers the whole card. Without either it uses the Windows "GPU Engine" counter, which was seen to freeze
@@ -20,6 +23,8 @@ Take cpu_ms from a small window, where the graphics card is not the limit, and g
 as maximized ignores its size, so pass --pref windowMode=0 --pref isWindowMaximized=false with the size.
 --mouse frees the replay camera and swings it hard, the same way in every run; compare it only with other --mouse
 runs. Clocks are not locked, so gpu_mhz is reported: compare gpu_ms only between runs with similar clocks.
+--cpu-ini is the INI template that belongs to --cpu-dll. --cpu ProfileEveryMs=4 --cpu Profile=1 samples every frame
+for scripts/dev/cpu_profile.py; such a run is for finding work, not for timing.
 """
 import argparse
 import csv
@@ -45,12 +50,14 @@ CPU_DIST = ROOT / "shadows/dist/cpu_opt"
 PROXY_DIST = ROOT / "shadows/dist/proxy"
 BACKUP = ".replay_bench_backup"
 RUN_FILES = ("wot_cpu_opt_frames.csv", "wot_cpu_opt.log", "eu_shadow_proxy.log", "wot_cpu_opt_profile.json",
-             "wot_cpu_opt_py.log")
+             "wot_cpu_opt_py.log", "wot_cpu_opt_profile.jsonl")
 WIN64_FILES = ("WorldOfTanks.exe", "version.dll", "wot_cpu_opt.ini", "d3d11.dll", "eu_shadow_proxy.ini") + RUN_FILES
-SWITCHES = ("TimerRes05ms", "DisableEcoQoS", "PinThreads", "TbbOptimize", "PythonGcOpt", "PythonEnterOpt",
-            "MarkerIdleOpt", "MarkerHealthOpt", "UiPaceOpt", "UiHiddenOpt")
+SWITCHES = ("TimerRes05ms", "DisableEcoQoS", "ProcessPriority", "ThreadPriority", "Mmcss", "PinMainRender",
+            "PinTbbWorkers", "TbbOptimize", "PythonGcOpt", "PythonEnterOpt", "MarkerIdleOpt", "MarkerHealthOpt",
+            "UiPaceOpt", "UiHiddenOpt")
 BATTLE_START = re.compile(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+)\].*log battle loading finished", re.M)
-METRICS = ("low1_fps", "low01_fps", "cpu_ms", "cpu_p99_ms", "core_ms", "gpu_ms", "frame_ms", "gpu_mhz")
+METRICS = ("low1_fps", "low01_fps", "over7", "over12", "cpu_ms", "cpu_p99_ms", "main_ms", "main_p99_ms",
+           "render_ms", "core_ms", "gpu_ms", "frame_ms", "cpu_speed", "gpu_mhz")
 
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 kernel32.OpenProcess.restype = wintypes.HANDLE
@@ -92,6 +99,30 @@ class GpuBusy:
         items = ctypes.cast(buffer, ctypes.POINTER(RawItem))
         return {items[i].name[len(self.prefix):]: items[i].value.first / 1e7
                 for i in range(count.value) if items[i].name.startswith(self.prefix)}
+
+    def close(self):
+        self.pdh.PdhCloseQuery(self.query)
+
+
+class CounterValue(ctypes.Structure):
+    _fields_ = [("status", wintypes.DWORD), ("value", ctypes.c_double)]
+
+
+class CpuSpeed:
+    """Processor speed in % of the base clock, averaged over the time since the last read."""
+
+    def __init__(self):
+        self.pdh, self.query, self.counter = ctypes.WinDLL("pdh"), ctypes.c_void_p(), ctypes.c_void_p()
+        GpuBusy._check(self.pdh.PdhOpenQueryW(None, None, ctypes.byref(self.query)))
+        GpuBusy._check(self.pdh.PdhAddEnglishCounterW(
+            self.query, r"\Processor Information(_Total)\% Processor Performance", None, ctypes.byref(self.counter)))
+        self.pdh.PdhCollectQueryData(self.query)
+
+    def read(self):
+        value = CounterValue()
+        self.pdh.PdhCollectQueryData(self.query)
+        status = self.pdh.PdhGetFormattedCounterValue(self.counter, 0x8200, None, ctypes.byref(value))  # double, no cap
+        return value.value if not status else None
 
     def close(self):
         self.pdh.PdhCloseQuery(self.query)
@@ -225,7 +256,7 @@ def game_running():
 def edit_ini(text, changes, source):
     for key, value in changes.items():
         text, n = re.subn(rf"(?m)^{re.escape(key)}=.*?(\r?)$", rf"{key}={value}\g<1>", text)
-        if n == 0 and f'L"{key}"' in source.read_text(encoding="utf-8"):  # a switch the INI leaves out
+        if n == 0 and f'"{key}"' in source.read_text(encoding="utf-8"):  # a switch the INI leaves out
             text += f"\n{key}={value}\n"
         elif n != 1:
             raise SystemExit(f"{key}: expected one line in the INI, found {n}")
@@ -315,7 +346,7 @@ def install(args, folder):
     shutil.copy2(args.cpu_dll, win64 / "version.dll")
     cpu = dict.fromkeys(SWITCHES, "0") if args.variant == "stock" else {}
     cpu |= {"RecordFrames": "1"} | dict(pair.split("=", 1) for pair in args.cpu)
-    ini = edit_ini((CPU_DIST / "wot_cpu_opt.ini").read_text(encoding="utf-8"), cpu,
+    ini = edit_ini(args.cpu_ini.read_text(encoding="utf-8"), cpu,
                    ROOT / "shadows/cpu_opt/src/config.cpp")
     (win64 / "wot_cpu_opt.ini").write_text(ini, encoding="utf-8", newline="")
     if args.proxy is None:
@@ -355,9 +386,9 @@ def play(args, run_dir):
     launch_time = datetime.now()
     proc = subprocess.Popen([str(args.game / "win64/WorldOfTanks.exe"), str(args.replay)], cwd=args.game,
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    handle, gpu, samples, start, mouse = None, None, [], None, None
+    handle, gpu, speed, samples, start, mouse = None, None, None, [], None, None
     try:
-        handle, gpu = kernel32.OpenProcess(0x1000, False, proc.pid), GpuBusy(proc.pid)
+        handle, gpu, speed = kernel32.OpenProcess(0x1000, False, proc.pid), GpuBusy(proc.pid), CpuSpeed()
         launched = time.monotonic()
         while True:
             time.sleep(1)
@@ -379,7 +410,7 @@ def play(args, run_dir):
             if seconds < args.start - 1.5:
                 continue
             samples.append(dict(t=seconds, cpu=process_cpu_seconds(handle), gpu=gpu.read(),
-                                state=gpu_state(), front=foreground_pid() == proc.pid))
+                                state=gpu_state(), speed=speed.read(), front=foreground_pid() == proc.pid))
             if seconds > args.end + 1:
                 return dict(start_qpc=start, hz=qpc_hz(), samples=samples, mouse_events=mouse.sent if mouse else 0)
     finally:
@@ -388,6 +419,8 @@ def play(args, run_dir):
             mouse.join()
         if gpu:
             gpu.close()
+        if speed:
+            speed.close()
         if handle:
             kernel32.CloseHandle(handle)
         if proc.poll() is None:
@@ -430,9 +463,16 @@ def summarize(raw, frames_csv, begin, end):
     frame_ms = statistics.fmean(frame_times)
     counter_load = gpu / (last["t"] - first["t"])
     load = statistics.fmean(loads) / 100 if loads else counter_load
+    speeds = [s["speed"] for s in samples[1:] if s.get("speed")]
+    main = [float(row["main_cpu_ms"]) for row in frames if "main_cpu_ms" in row]  # older builds do not record it
+    present = [float(row["present_cpu_ms"]) for row in frames if "present_cpu_ms" in row]
     return dict(
         frames=len(frames), seconds=round(last["t"] - first["t"], 2),
         low1_fps=low_fps(frame_times, 0.01), low01_fps=low_fps(frame_times, 0.001),
+        over7=sum(t > 7 for t in frame_times), over12=sum(t > 12 for t in frame_times),
+        main_ms=statistics.fmean(main) if main else None, main_p99_ms=percentile(main, 0.99) if main else None,
+        render_ms=statistics.fmean(present) if present else None,
+        cpu_speed=statistics.fmean(speeds) if speeds else None,
         cpu_ms=statistics.fmean(work), cpu_median_ms=statistics.median(work), cpu_p99_ms=percentile(work, 0.99),
         core_ms=(last["cpu"] - first["cpu"]) * 1000 / len(frames),
         gpu_ms=load * frame_ms, gpu_load=load, counter_load=counter_load, frame_ms=frame_ms,
@@ -466,11 +506,11 @@ def compare(args):
     base, cand = load(args.baseline), load(args.candidate)
     print(f"{'metric':<11}{'baseline runs':>24}{'candidate runs':>24}{'change':>9}")
     for key in METRICS:
-        b, c = [r[key] for r in base], [r[key] for r in cand]
+        b, c = [r.get(key) for r in base], [r.get(key) for r in cand]
         if None in b + c:
             continue
-        change = statistics.fmean(c) / statistics.fmean(b) - 1
-        print(f"{key:<11}{' '.join(f'{v:.3f}' for v in b):>24}{' '.join(f'{v:.3f}' for v in c):>24}{change:>+9.1%}")
+        change = f"{statistics.fmean(c) / statistics.fmean(b) - 1:>+9.1%}" if statistics.fmean(b) else f"{'-':>9}"
+        print(f"{key:<11}{' '.join(f'{v:.3f}' for v in b):>24}{' '.join(f'{v:.3f}' for v in c):>24}{change}")
     if len({r["gpu_mhz"] is None for r in base + cand}) > 1:
         print("WARNING: gpu_ms comes from different sources, so it cannot be compared")
     if any(r["background_samples"] for r in base + cand):
@@ -488,6 +528,7 @@ def main():
     p.add_argument("--variant", choices=("stock", "opt"), required=True)
     p.add_argument("--cpu", action="append", default=[], metavar="KEY=VALUE", help="wot_cpu_opt.ini value")
     p.add_argument("--cpu-dll", type=Path, default=CPU_DIST / "version.dll", help="another build of the CPU optimizer")
+    p.add_argument("--cpu-ini", type=Path, default=CPU_DIST / "wot_cpu_opt.ini", help="the INI that build ships")
     p.add_argument("--proxy", nargs="*", metavar="KEY=VALUE", help="install the proxy with these INI values")
     p.add_argument("--proxy-dll", type=Path, default=PROXY_DIST / "d3d11.dll", help="another build of the proxy")
     p.add_argument("--mod", action="append", default=[], type=Path, help="package to install")

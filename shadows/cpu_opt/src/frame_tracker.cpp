@@ -18,6 +18,10 @@ struct FrameRecord {
     double workMs;
     double presentMs;
     DWORD tid;
+    uint64_t mainCycles;    // CPU cycles of the main thread since the last frame
+    uint64_t presentCycles; // and of the thread that presents
+    int mainCore;           // processor each last ran on, -1 if unknown
+    int presentCore;
 };
 
 static constexpr size_t kMaxFrames = 524288;
@@ -32,12 +36,17 @@ static volatile uint64_t g_prevEnterQpc = 0;
 static volatile uint64_t g_prevExitQpc = 0;
 static volatile DWORD g_renderTid = 0;
 static DWORD g_mainTid = 0;
+static HANDLE g_mainThread = nullptr;
+static uint64_t g_prevMainCycles = 0, g_prevPresentCycles = 0;
+static volatile LONG g_mainCore = -1;
+static uint64_t g_tsc0 = 0, g_qpc0 = 0;  // for cycles to ms
 
 static HANDLE g_writerThread = nullptr;
 static HANDLE g_stopEvent = nullptr;
 static FILE* g_csvFile = nullptr;
 
 using PFN_GetProcAddress = FARPROC(WINAPI*)(HMODULE, LPCSTR);
+using PFN_PeekMessage = BOOL(WINAPI*)(LPMSG, HWND, UINT, UINT, UINT);
 using PFN_CreateDXGIFactory = HRESULT(WINAPI*)(REFIID, void**);
 using PFN_CreateDXGIFactory1 = HRESULT(WINAPI*)(REFIID, void**);
 using PFN_CreateDXGIFactory2 = HRESULT(WINAPI*)(UINT, REFIID, void**);
@@ -53,6 +62,21 @@ using PFN_Present = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT);
 using PFN_Present1 = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain1*, UINT, UINT, const DXGI_PRESENT_PARAMETERS*);
 
 static PFN_GetProcAddress g_origGetProcAddress = nullptr;
+static PFN_PeekMessage g_origPeekMessageW = nullptr;
+static PFN_PeekMessage g_origPeekMessageA = nullptr;
+
+// The main thread pumps messages every frame; only installed to record frames.
+static void NoteMainCore() {
+    if (GetCurrentThreadId() == g_mainTid) g_mainCore = static_cast<LONG>(GetCurrentProcessorNumber());
+}
+static BOOL WINAPI Hook_PeekMessageW(LPMSG msg, HWND hwnd, UINT lo, UINT hi, UINT flags) {
+    NoteMainCore();
+    return g_origPeekMessageW(msg, hwnd, lo, hi, flags);
+}
+static BOOL WINAPI Hook_PeekMessageA(LPMSG msg, HWND hwnd, UINT lo, UINT hi, UINT flags) {
+    NoteMainCore();
+    return g_origPeekMessageA(msg, hwnd, lo, hi, flags);
+}
 static PFN_CreateDXGIFactory g_origCreateDXGIFactory = nullptr;
 static PFN_CreateDXGIFactory1 g_origCreateDXGIFactory1 = nullptr;
 static PFN_CreateDXGIFactory2 g_origCreateDXGIFactory2 = nullptr;
@@ -80,7 +104,15 @@ static void RecordFramePresent(uint64_t enterQpc, uint64_t exitQpc) {
     _WriteBarrier();
     g_frameCount = g_frameCount + 1;
 
-    if (!g_frames || prevEnter == 0) return;
+    if (!g_frames) return;
+    ULONG64 mainCycles = 0, presentCycles = 0;
+    if (g_mainThread) QueryThreadCycleTime(g_mainThread, &mainCycles);
+    QueryThreadCycleTime(GetCurrentThread(), &presentCycles);
+    const uint64_t mainUsed = mainCycles - g_prevMainCycles;
+    const uint64_t presentUsed = presentCycles - g_prevPresentCycles;
+    g_prevMainCycles = mainCycles;
+    g_prevPresentCycles = presentCycles;
+    if (prevEnter == 0) return;
 
     LONG64 idx = g_writeIdx;
     if (static_cast<size_t>(idx) >= kMaxFrames) return;
@@ -92,6 +124,10 @@ static void RecordFramePresent(uint64_t enterQpc, uint64_t exitQpc) {
     rec.workMs = static_cast<double>(enterQpc - prevExit) * g_invFreqMs;
     rec.presentMs = static_cast<double>(exitQpc - enterQpc) * g_invFreqMs;
     rec.tid = g_renderTid;
+    rec.mainCycles = mainUsed;
+    rec.presentCycles = presentUsed;
+    rec.mainCore = static_cast<int>(g_mainCore);
+    rec.presentCore = static_cast<int>(GetCurrentProcessorNumber());
     // Single Present producer. Publish only after the CSV row is complete.
     _WriteBarrier();
     g_writeIdx = idx + 1;
@@ -302,13 +338,19 @@ static void FlushFramesToCsv() {
     if (!g_csvFile || !g_frames) return;
     LONG64 target = g_writeIdx;
     if (target > static_cast<LONG64>(kMaxFrames)) target = static_cast<LONG64>(kMaxFrames);
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    const double elapsedMs = static_cast<double>(static_cast<uint64_t>(now.QuadPart) - g_qpc0) * g_invFreqMs;
+    const double msPerCycle = elapsedMs > 0 ? elapsedMs / static_cast<double>(__rdtsc() - g_tsc0) : 0.0;
     while (g_flushIdx < target) {
         const FrameRecord& r = g_frames[g_flushIdx];
-        fprintf(g_csvFile, "%llu,%llu,%.4f,%.4f,%.4f,%lu\n",
+        fprintf(g_csvFile, "%llu,%llu,%.4f,%.4f,%.4f,%lu,%.4f,%.4f,%d,%d\n",
                 static_cast<unsigned long long>(r.idx),
                 static_cast<unsigned long long>(r.qpcStart),
                 r.frameMs, r.workMs, r.presentMs,
-                static_cast<unsigned long>(r.tid));
+                static_cast<unsigned long>(r.tid),
+                static_cast<double>(r.mainCycles) * msPerCycle, static_cast<double>(r.presentCycles) * msPerCycle,
+                r.mainCore, r.presentCore);
         ++g_flushIdx;
     }
     fflush(g_csvFile);
@@ -335,8 +377,13 @@ void InitFrameTracker(DWORD mainThreadId) {
         wchar_t csvPath[MAX_PATH] = {};
         _snwprintf_s(csvPath, MAX_PATH, _TRUNCATE, L"%s\\wot_cpu_opt_frames.csv", GetWin64Dir());
         g_csvFile = _wfopen(csvPath, L"wb");
+        LARGE_INTEGER t0;
+        QueryPerformanceCounter(&t0);
+        g_qpc0 = static_cast<uint64_t>(t0.QuadPart);
+        g_tsc0 = __rdtsc();
+        g_mainThread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, mainThreadId);
         if (g_csvFile) {
-            fprintf(g_csvFile, "frame_idx,qpc_start,frame_ms,work_ms,present_ms,tid\n");
+            fprintf(g_csvFile, "frame_idx,qpc_start,frame_ms,work_ms,present_ms,tid,main_cpu_ms,present_cpu_ms,main_core,present_core\n");
             fflush(g_csvFile);
         }
         g_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -344,6 +391,15 @@ void InitFrameTracker(DWORD mainThreadId) {
     }
 
     HMODULE hExe = GetModuleHandleW(nullptr);
+    if (g_frames) {
+        void* orig = nullptr;
+        if (HookModuleIAT(hExe, "USER32.dll", "PeekMessageW", reinterpret_cast<void*>(&Hook_PeekMessageW), &orig) && orig) {
+            g_origPeekMessageW = reinterpret_cast<PFN_PeekMessage>(orig);
+        }
+        if (HookModuleIAT(hExe, "USER32.dll", "PeekMessageA", reinterpret_cast<void*>(&Hook_PeekMessageA), &orig) && orig) {
+            g_origPeekMessageA = reinterpret_cast<PFN_PeekMessage>(orig);
+        }
+    }
     void* origGPA = nullptr;
     if (HookModuleIAT(hExe, "KERNEL32.dll", "GetProcAddress", reinterpret_cast<void*>(&Hook_GetProcAddress), &origGPA)) {
         g_origGetProcAddress = reinterpret_cast<PFN_GetProcAddress>(origGPA);
@@ -374,6 +430,10 @@ void ShutdownFrameTracker() {
     if (g_frames) {
         VirtualFree(g_frames, 0, MEM_RELEASE);
         g_frames = nullptr;
+    }
+    if (g_mainThread) {
+        CloseHandle(g_mainThread);
+        g_mainThread = nullptr;
     }
 }
 

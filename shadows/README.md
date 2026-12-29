@@ -67,8 +67,12 @@ The file is `<game>\win64\wot_cpu_opt.ini`, next to `version.dll`. The app write
 | `SpikeThresholdMs` | `8.5` | Length from which the profiler keeps a frame, 1 to 100 ms |
 | `ProfileStartMs` | `0` | Start sampling this far into a frame. `0` starts at `SpikeThresholdMs`. |
 | `ProfileFromFrame` | `4500` | Ignore frames before this one. The default skips loading and most of the countdown. |
-| `TimerRes05ms`, `DisableEcoQoS`, `PinThreads` | `1` | 0.5 ms timer, no Windows power throttling, main and render threads on performance cores |
-| `TbbOptimize`, `TbbThreads` | `1`, `4` | Limits the game's worker threads |
+| `TimerRes05ms`, `DisableEcoQoS` | `1` | 0.5 ms timer, no Windows power throttling |
+| `ProcessPriority`, `ThreadPriority`, `Mmcss` | `auto` | Above-normal process and thread priority and the Windows Games class. `0` off; for the last two also `main` or `render` for one thread. |
+| `PinMainRender`, `PinTbbWorkers` | `auto` | Keep these threads on performance cores. `auto` is on only for processors with efficiency cores. |
+| `TbbOptimize`, `TbbThreads` | `1`, `4` | The game's worker threads, counting the main one. `0` picks by core count. |
+| `TbbSpin`, `TbbWorkerPriority` | `auto` | Longer worker spin before sleeping (on), worker priority (normal) |
+| `ProfileEveryMs` | `0` | Above `0`, with `Profile=1`, samples every frame for `scripts/dev/cpu_profile.py` |
 | `PythonGcOpt`, `PythonEnterOpt` | `1` | Less Python work in battle and when a tank appears |
 | `MarkerIdleOpt`, `MarkerHealthOpt` | `1` | Skips marker redraws that change nothing |
 | `UiPaceOpt` | `1` | Lets HUD animations wait in heavy frames |

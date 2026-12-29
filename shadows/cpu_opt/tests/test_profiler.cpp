@@ -44,12 +44,15 @@ static int ThreadCount() {
 }
 
 // "off": Profile=0 adds no thread. "on": runs 3 ms frames with a 90 ms hitch every 100, until killed.
+// "steady": the same frames, every one sampled into the .jsonl.
 int main(int argc, char** argv) {
     g_mainTid = GetCurrentThreadId();
     g_cfg.spikeThresholdMs = 8.5;
     g_cfg.profileStartMs = 2.0;
     g_cfg.profileFromFrame = 60;  // the first hitch, near frame 50, must be ignored
-    g_cfg.profile = argc > 1 && strcmp(argv[1], "on") == 0;
+    const bool steady = argc > 1 && strcmp(argv[1], "steady") == 0;
+    g_cfg.profile = steady || (argc > 1 && strcmp(argv[1], "on") == 0);
+    g_cfg.profileEveryMs = steady ? 2.0 : 0.0;
     const int before = ThreadCount();
     InitSpikeProfiler();
     if (!g_cfg.profile) {
