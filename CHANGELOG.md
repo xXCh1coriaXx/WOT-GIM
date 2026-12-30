@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.1.0 (in development)
+## 2.0.0-beta.4 (in development)
 
 **Water and wet tanks** (measured on captured frames; water checked in a battle on Lakeville)
 
@@ -25,6 +25,7 @@
 - **Better reflections** asks the graphics driver for the current target once per target, not before every draw.
 - **CPU & frame-time optimizer** no longer remembers an outdated colour-blind setting.
 - **Intel graphics:** a shortcut that skips repeated texture uploads could leave the game with an out-of-date texture on Intel cards. It is now off there; NVIDIA and AMD cards keep it.
+- **Frame Inspector:** on a PC without earlier RenderDoc settings, RenderDoc no longer stops at an "Error loading config" window. A settings file left that way by beta 3 is repaired.
 
 **Tank shadows** (needs **High-resolution shadows** and **Adaptive sniper shadows**; not tried in the game yet)
 
