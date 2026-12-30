@@ -19,6 +19,8 @@
 - **Intel graphics:** a shortcut that skips repeated texture uploads could leave the game with an out-of-date texture on Intel cards. It is now off there; NVIDIA and AMD cards keep it.
 - **Frame Inspector:** on a PC without earlier RenderDoc settings, RenderDoc no longer stops at an "Error loading config" window. A settings file left that way by beta 3 is repaired.
 - **Preview pictures:** camouflage, texture and attachment pictures show a loading ring until they load.
+- **After a reinstall,** **Apply to game** now says to press **Install what's missing** when the AI texture runtime is not there, instead of "No module named 'onnxruntime'".
+- **Uninstalling** also removes the app's browser cache (about 100 MB), which used to stay behind.
 
 **Tank shadows** (needs **High-resolution shadows** and **Adaptive sniper shadows**; not tried in the game yet)
 
@@ -27,7 +29,7 @@
 - **Wide camera close to a tank:** the sharp area ends just behind that tank, for up to 3.6 times finer shadows with the same video memory.
 - **Backing the camera up:** a tank 20 to 40 m away no longer drops to the coarser shadow area as soon as it passes 20 m.
 - **Lit armour** no longer shows fine stripes where the shadow map is coarse.
-- **Crisp own-tank shadows** in replays now cover every tank near the camera, with longer and finer shadows. A two-pass compute tile cull and 8-step depth chunking cut replay contact-shadow GPU time by ~72–73% on an RX 9070 XT (median 0.469 to 0.125–0.130 ms, every capture faster) while a monotonic ray-end envelope stops multi-step tail hits from compounding back to solid black at the ray end.
+- **Crisp own-tank shadows** in replays now cover every tank near the camera, with longer and finer shadows. A two-pass compute tile cull and 8-step depth chunking cut replay contact-shadow GPU time by ~72–73% on an RX 9070 XT (median 0.469 to 0.125–0.130 ms, every capture faster) while a monotonic ray-end envelope stops multi-step tail hits from compounding back to solid black at the ray end. On NVIDIA cards the pass now draws only the parts of the screen near a tank: 14% less time for that pass on an RTX 2070, same picture. **Replay cost:** on that card at 1920x1080 a replay frame takes about 0.2 to 0.3 ms (3 to 4%) more GPU time than in beta.3, all of it from these shadows; turn **Crisp own-tank shadows** off to get it back. Live battles keep beta.3's own-tank shader.
 - **Smoother shadow joins:** vehicle shadow cascades now use a C2 quintic box fade and a smooth final-distance fade (97–100% of dynamic shadow distance, e.g. 582–600 m at 600 m) in `shadow_resolve.hlsl` with identical detail outside the join areas.
 - **Less overhead:** on AMD cards, scenery shadow filtering (`scenery_shadow_amd.hlsl`, −13.1%, 0 diff), parallel tree-reduction tank probing (`kTankProbeAmdCs`, 0.045 to 0.023 ms up to 1440p), and volumetric early-exit (`shadow_resolve.hlsl` #1, −3.7%, 0 diff) cut non-caster outside-replay shadow GPU time by ~11% (same pixels). Proxy shadow CPU overhead is roughly halved (probe readback 61.1 to 14.5 µs bit-identical over 120k steps; wrapper calls 43.5 to 38.5 µs).
 

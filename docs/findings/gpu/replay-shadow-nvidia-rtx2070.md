@@ -32,3 +32,7 @@ RenderDoc crashes the game at start on this laptop (access violation in `dxgi.dl
 ## For the main PC: Fast TAA darkens on NVIDIA (not changed, also in beta.3)
 
 `test_proxy --check-fast-taa`, mode 1, on the RTX 2070: after a light fade the flat picture ends 6.87 % too dark (worst pixel 7.6 %); WARP ends 0.11 % off and Intel 0.28 %. This card rounds a UNORM UAV store up from a fraction of 0.555, not 0.5, which the dithered history of `main/fast_taa.hlsl` adds up. Adding `0.055 / 255` to `dither` as a trial gave -0.28 % on the card (and +4.9 % on WARP, so a fix has to be NVIDIA only and will not match the main shader byte for byte). This test is therefore still not in the `--hardware` list; the cinema and own-tank shadow tests now pass there and are.
+
+## In the game: beta.3 against this build
+
+Great Wall and Steppes replays, 1920x1080, `replay_bench.py`, two runs per arm (2026-12-30), graphics card at 99 % load. GPU time per frame: this build +4.1 % (+0.31 ms) and +3.0 % (+0.21 ms), 1 % low FPS -4.4 % and -2.2 %; with `OwnTankSSS=0` -0.2 % and -0.1 %. So the difference is the replay contact shadows. The pass saving above is too small to show in these whole-frame numbers. No live battle was measured.
