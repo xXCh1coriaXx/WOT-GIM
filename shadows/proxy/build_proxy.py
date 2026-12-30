@@ -255,6 +255,7 @@ SHADERS = {
     "own_tank_sss": (
         ("kOwnTankSssVs", "own_tank_sss.hlsl", "vs_main", "vs_5_0", ()),
         ("kOwnTankSssPs", "own_tank_sss.hlsl", "main", "ps_5_0", ()),
+        ("kOwnTankSssReplayVs", "own_tank_sss.hlsl", "vs_replay", "vs_5_0", ()),
         ("kOwnTankSssReplayPs", "own_tank_sss.hlsl", "replay_main", "ps_5_0", ()),
         ("kOwnTankSssReplayTilesCs", "own_tank_sss.hlsl", "cs_replay_tiles", "cs_5_0", ()),
         ("kOwnTankSssReplayDilateCs", "own_tank_sss.hlsl", "cs_dilate_2x2", "cs_5_0", ()),
@@ -795,6 +796,7 @@ def vendor_option(brand: str) -> list[str]:
 PICTURE_TESTS = {
     "fast_taa": lambda dll, test, client, brand: run_fast_taa_test(dll, test, client, ((5, brand),)),
     "fast_surfaces": lambda dll, test, client, brand: draw_fast_surfaces(dll, test, client, 1, brand),
+    "own_tank_sss": lambda dll, test, client, brand: draw_own_tank_sss(dll, test, brand),
 }
 
 
@@ -1394,6 +1396,18 @@ def run_own_tank_sss_test(out_dll: Path, out_test: Path) -> None:
                 raise RuntimeError("Proxy did not log every own-tank SSS mode")
             if log.count("replay buffers made") != own_tank_sss:
                 raise RuntimeError("Own-tank SSS did not keep its replay buffers between frames")
+
+
+def draw_own_tank_sss(out_dll: Path, out_test: Path, brand: str = "") -> tuple[bytes, str]:
+    """Replay contact shadows on random tanks and suns, and the log, with the main shaders or one brand's."""
+    with TemporaryDirectory(prefix="eu_shadow_proxy_sss_") as tmp_dir:
+        tmp = Path(tmp_dir)
+        shutil.copy2(out_dll, tmp / "d3d11.dll")
+        shutil.copy2(out_test, tmp / "test_proxy.exe")
+        (tmp / "eu_shadow_proxy.ini").write_text("[ShadowProxy]\nEnabled=1\nOwnTankSSS=1\nLogLevel=2\n", encoding="ascii")
+        run_cmd([str(tmp / "test_proxy.exe"), "--check-own-tank-sss", "2", *vendor_option(brand)],
+                env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+        return (tmp / "result.bin").read_bytes(), (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
 
 
 def run_query_poll_test(out_dll: Path, out_test: Path) -> None:

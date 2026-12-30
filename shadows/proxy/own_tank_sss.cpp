@@ -233,6 +233,7 @@ bool Pass::EnsurePipeline(ID3D11Device* device) {
     if (FAILED(CREATE_PROXY_SHADER(device, CreateVertexShader, kOwnTankSssVs, &m_vs)) ||
         FAILED(CREATE_PROXY_SHADER(device, CreatePixelShader, kOwnTankSssPs, &m_ps)) ||
         FAILED(CREATE_PROXY_SHADER(device, CreatePixelShader, kOwnTankSssReplayPs, &m_replayPs)) ||
+        FAILED(CREATE_PROXY_SHADER(device, CreateVertexShader, kOwnTankSssReplayVs, &m_replayVs)) ||
         FAILED(CREATE_PROXY_SHADER(device, CreateComputeShader, kOwnTankSssReplayTilesCs, &m_replayTilesCs)) ||
         FAILED(CREATE_PROXY_SHADER(device, CreateComputeShader, kOwnTankSssReplayDilateCs, &m_replayDilateCs)) ||
         FAILED(device->CreateBuffer(&cb, nullptr, &m_cb)) ||
@@ -243,6 +244,7 @@ bool Pass::EnsurePipeline(ID3D11Device* device) {
         m_failed = true;
         return false;
     }
+    m_replayBlocks = shader_override::ForCard(device, PROXY_SHADER(kOwnTankSssReplayVs)).id != shader_override::Id::kOwnTankSssReplayVs;
     return true;
 }
 
@@ -547,6 +549,7 @@ void Pass::Flush(ID3D11DeviceContext* ctx) {
     ID3D11GeometryShader* gs = nullptr;
     ID3D11PixelShader* ps = nullptr;
     ID3D11ShaderResourceView* savedSrvs[6] = {};
+    ID3D11ShaderResourceView* savedVsSrv = nullptr;  // t3, replays only
     ID3D11Buffer* savedCbs[3] = {};
     ID3D11Buffer* savedVsCbs[3] = {};
     ID3D11BlendState* blend = nullptr;
@@ -596,6 +599,8 @@ void Pass::Flush(ID3D11DeviceContext* ctx) {
         ctx->CSGetShaderResources(0, 2, savedCsSrvs);
         ctx->CSGetUnorderedAccessViews(0, 2, savedCsUavs);
 
+        ctx->VSGetShaderResources(3, 1, &savedVsSrv);
+        ctx->VSSetShaderResources(3, 1, noSrvs);
         ctx->PSSetShaderResources(3, 3, noSrvs);
         ctx->CopyResource(m_replayBoundsBuf, m_replayBoundsInit);
         ctx->CSSetShader(m_replayTilesCs, nullptr, 0);
@@ -631,7 +636,17 @@ void Pass::Flush(ID3D11DeviceContext* ctx) {
     ctx->OMSetDepthStencilState(m_noDepth, 0);
     ctx->RSSetState(nullptr);
     ctx->RSSetViewports(1, &whole);
-    ctx->Draw(4, 0);
+    if (isReplay) {
+        const UINT blocks = m_replayBlocks ? ((tilesX + 1u) / 2u) * ((tilesY + 1u) / 2u) : 1u;
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx->VSSetShader(m_replayVs, nullptr, 0);
+        ctx->VSSetShaderResources(3, 1, &m_replayBoundsSrv);
+        ctx->Draw(6u * blocks, 0);
+        ctx->VSSetShaderResources(3, 1, &savedVsSrv);
+        SafeRelease(savedVsSrv);
+    } else {
+        ctx->Draw(4, 0);
+    }
 
     if (isReplay) {
         const UINT keep[2] = {~0u, ~0u};
@@ -714,6 +729,7 @@ void Pass::Release() {
     SafeRelease(m_vs);
     SafeRelease(m_ps);
     SafeRelease(m_replayPs);
+    SafeRelease(m_replayVs);
     SafeRelease(m_replayTilesCs);
     SafeRelease(m_replayDilateCs);
     SafeRelease(m_cb);
