@@ -12,26 +12,7 @@
 // Written for AMD RDNA: Gather4 reads four texels at the cost of one, the search is split over
 // each 2x2 pixel quad, and the weights are plain multiply-adds.
 
-#ifndef NEAR_SOFTNESS
-#define NEAR_SOFTNESS 0.5      // share of the sun's real penumbra close to the caster
-#endif
-#ifndef FAR_SOFTNESS
-#define FAR_SOFTNESS 1.0       // and SOFTNESS_RAMP metres or more behind it
-#endif
-#define SOFTNESS_RAMP 60.0
-#define SUN_RADIUS 0.00465     // tangent of the sun's angular radius
-#define DEPTH_RANGE 6000.0     // metres in one unit of shadow depth
-#define FINEST_TEXEL (2.5 / 240.0)
-#define CONTACT_GAP 0.35       // blockers nearer than this (metres) are the surface itself
-#define MAX_SLOPE 3.0          // steepest receiver the wide filter follows
-#define SMALL_RADIUS 1.5       // texels reached by the 4x4 filter, the sharpest one
-#ifndef CERTAIN
-#define CERTAIN 1.5            // blocker weight that gives the full blur; less fades in
-#endif
-#define LARGE_RADIUS 3.25      // and by the 8x8 one
-#ifndef LEVEL_EASE
-#define LEVEL_EASE 0.6         // share of a quadtree level spent fading to the next
-#endif
+// Physical constants are inlined from shadows/asm_constants.hlsli by asm_kernel.py.
 
 cbuffer Globals : register(REG_Globals) { float4 G[C_Globals_size]; };
 cbuffer PerFrame : register(REG_PerFrame) { float4 F[C_PerFrame_size]; };
@@ -69,7 +50,7 @@ SamplerState cloudSampler1 : register(REG_s_g_cloudsShadowMap1Sml);
 Texture2D<float4> clouds1 : register(REG_t_g_cloudsShadowMap1Sml);
 #endif
 
-#define TILE_TEXELS 256.0     // stock texels per atlas tile
+// TILE_TEXELS is defined in shadows/asm_constants.hlsli.
 
 #ifndef GATHER
 #define GATHER(corner) atlas.GatherRed(pointClamp, (corner) * texel)
