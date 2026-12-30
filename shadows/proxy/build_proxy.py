@@ -1345,6 +1345,9 @@ def run_scenery_shadow_test(out_dll: Path, out_test: Path, client: Path) -> None
             stock10 = extract_stages(fxo.read("effect"))
         with ZipFile(BytesIO(pkg.read("shaders/shadow/asm.11.dx11.fxo"))) as fxo:
             stock11 = extract_stages(fxo.read("effect"))
+    for stage, layout in asm_kernel.ASM_STAGES.items():
+        if layout[0] == 0 and asm_kernel.patch_asm_dxbc(stock11[stage], stage) != asm_kernel.patch_asm_dxbc(stock10[stage], stage):
+            raise RuntimeError(f"asm.11 stage {stage} no longer matches asm.10 stage {stage}; add a layout row")
     path = PROXY_DIR / "test_scenery_shadow.hlsl"
     variants = scenery_variants()
     checks = [(*((stock10, stage, 0)), layout) for stage, layout in asm_kernel.ASM_STAGES.items()]

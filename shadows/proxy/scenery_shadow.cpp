@@ -98,6 +98,15 @@ void Pass::RegisterShader(ID3D11Device* device, uint64_t hash, ID3D11PixelShader
         }
     }
     AcquireSRWLockExclusive(&m_lock);
+    for (LONG j = 0; j < m_count; ++j) {
+        if (m_entries[j].game == shader) {
+            ReleaseSRWLockExclusive(&m_lock);
+            for (auto& builds : entry.ours) {
+                for (ID3D11PixelShader*& ours : builds) SafeRelease(ours);
+            }
+            return;
+        }
+    }
     const LONG n = m_count;
     ok = ok && n < kMaxShaders;
     if (ok) {
