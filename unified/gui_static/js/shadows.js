@@ -127,6 +127,7 @@ import { patchDayLine } from "./apply.js";
     "own_tank_sss",
     "sharp_scenery_shadows",
     "particle_optimization",
+    "wet_tank_shading",
     "fast_taa",
     "ssr_water_shader",
   ]);

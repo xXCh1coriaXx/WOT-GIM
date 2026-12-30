@@ -184,6 +184,13 @@ const GALLERIES = {
     ],
     note: "Offline preview · Game color grading · V8 sharpness 0",
   },
+  wet: {
+    button: "compareWet",
+    labels: ["Stock", "Realistic wet tanks"],
+    files: ["Stock", "New"],
+    scenes: [{ file: "Lake", name: "Tank driving through a lake", note: "Captured frame, enlarged 2×" }],
+    note: "Offline preview · Colors differ slightly from the game",
+  },
 };
 
 function setComparisonLabels(left, right, showMip) {

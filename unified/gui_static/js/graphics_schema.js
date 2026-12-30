@@ -148,6 +148,19 @@ export const DEFAULT_GRAPHICS_SCHEMA = {
       "label": "Particle optimization V3"
     },
     {
+      "key": "wet_tank_shading",
+      "type": "bool",
+      "default": false,
+      "tier": "mod",
+      "group": "vfs",
+      "client_specific": true,
+      "affects_core_sig": true,
+      "requires": [],
+      "shader_members": [],
+      "dom_id": "shWetTanks",
+      "label": "Realistic wet tanks"
+    },
+    {
       "key": "exe_shadow_patch",
       "type": "bool",
       "default": false,

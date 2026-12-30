@@ -528,6 +528,20 @@
             <details class="option-more"><summary>More</summary><p>Dense effects cost less GPU time. Measured on saved frames only.</p></details>
             <div class="sh-state" data-sh-state="particle_optimization"></div>
           </div>
+          <div class="option" data-option="wet_tank_shading">
+            <label class="option-main">
+              <input type="checkbox" role="switch" id="shWetTanks" aria-describedby="shWetTanksDesc" />
+              <span class="option-text">
+                <strong>Realistic wet tanks</strong>
+                <span class="option-desc" id="shWetTanksDesc">Wet armor turns darker and glossier, and water runs down painted hulls and over their decals.</span>
+              </span>
+            </label>
+            <details class="option-more"><summary>More</summary><p>Decals also take on the finish of the paint below them, so they no longer seem to float. A wet tank costs about 0.02 ms of GPU time, measured on one saved frame. Adds about 50 MB to the mod files, and the first Apply takes longer.</p></details>
+            <div class="sh-state" data-sh-state="wet_tank_shading"></div>
+            <div class="option-sub">
+              <button class="btn btn-secondary btn-sm" type="button" id="compareWet" aria-haspopup="dialog">Compare wet tanks</button>
+            </div>
+          </div>
           <div class="option" data-option="fast_taa">
             <label class="option-main">
               <input type="checkbox" role="switch" id="shFastTaa" aria-describedby="shFastTaaDesc" />

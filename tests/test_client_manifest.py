@@ -37,7 +37,7 @@ class ClientManifestTests(unittest.TestCase):
             root.mkdir()
             game.mkdir()
             shutil.copyfile(MANIFEST, root / "client_manifest.json")
-            config = {"shadows": {"dynamic_shadows": True, "particle_optimization": True}}
+            config = {"shadows": {"dynamic_shadows": True, "particle_optimization": True, "wet_tank_shading": True}}
 
             def signature():
                 with mock.patch.object(recipe, "REPO_ROOT", str(root)), \
@@ -46,7 +46,7 @@ class ClientManifestTests(unittest.TestCase):
 
             before = signature()
             self.assertEqual(signature(), before)
-            for key in ("fxo_sha256", "particle_sha256"):
+            for key in ("fxo_sha256", "particle_sha256", "wet_tank_sha256"):
                 changed = json.loads((root / "client_manifest.json").read_text("utf-8"))
                 changed[key][0] = "0" * 64
                 (root / "client_manifest.json").write_text(json.dumps(changed), "utf-8")

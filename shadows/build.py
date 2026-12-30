@@ -5,6 +5,7 @@ import json
 from collections.abc import Callable, Collection, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from functools import cache
 from hashlib import sha256
 from io import BytesIO
 import os
@@ -26,6 +27,7 @@ from shadows.effect import extract_stages, replace_stages
 from shadows.particle_kernel import particle_specs
 from shadows.resource_probe import MOD_RESOURCE, compile_resource_probe
 from shadows.shadow_kernel import COVERAGE_STAGE_INDICES, PATCHED_STAGE_INDICES, probe_stage
+from shadows import wet_shading
 from shadows.validate_shader import (
     CREATE_PIXEL_SHADER_SLOT,
     D3D_FEATURE_LEVEL_10_0,
@@ -64,6 +66,7 @@ def package_recipe(*source_files: str) -> bytes:
 SHADOW_RECIPE_SOURCES = (
     "asm_kernel.py", "asm_soft.hlsl", "shadow_resolve.hlsl",
     "build.py", "effect.py", "particle_kernel.py", "shadow_kernel.py", "validate_shader.py",
+    "wet_shading.hlsl", "wet_shading.py",
 )
 SHADOW_PACKAGE_RECIPE = package_recipe(*SHADOW_RECIPE_SOURCES)
 
@@ -220,20 +223,20 @@ def _check_recipe() -> None:
         raise RuntimeError("TankPort shader sources changed since this process started; restart WOT G.I.M")
 
 
-def make_soft_scenery_shadows(client: Path, *, reuse_verified: bool = True) -> dict[str, bytes]:
-    """Build the scenery shadow shaders that soften with distance as {member: contents}."""
+def _make_effects(client: Path, cache_name: str, sha256s: Mapping[str, str], build: Callable[[list[bytes]], dict[str, bytes]],
+                  reuse_verified: bool) -> dict[str, bytes]:
+    """Build effects from the client's verified ones as {member: contents}, or reuse the last build."""
     check_client(client)
     _check_recipe()
-    specs = SCENERY_SHADOW_SPECS
-    expected_members = [f"res/{spec.path}" for spec in specs]
+    expected_members = [f"res/{path}" for path in sha256s]
     with ZipFile(client / "res/packages/shaders.pkg") as stock:
-        inputs = [stock.read(spec.path) for spec in specs]
-    for spec, stock_fxo in zip(specs, inputs, strict=True):
-        if sha256(stock_fxo).hexdigest() != spec.sha256:
-            raise ValueError(f"Stock shader has an unexpected SHA-256 in {spec.path}")
+        inputs = [stock.read(path) for path in sha256s]
+    for (path, digest), stock_fxo in zip(sha256s.items(), inputs, strict=True):
+        if sha256(stock_fxo).hexdigest() != digest:
+            raise ValueError(f"Stock shader has an unexpected SHA-256 in {path}")
 
     def build_package() -> bytes:
-        built = _build_spec_members(specs, inputs)
+        built = build(inputs)
         output = BytesIO()
         with ZipFile(output, "w", compression=ZIP_STORED, allowZip64=False) as mod:
             for member in expected_members:
@@ -241,9 +244,7 @@ def make_soft_scenery_shadows(client: Path, *, reuse_verified: bool = True) -> d
         return output.getvalue()
 
     if reuse_verified:
-        archive_bytes = reuse_mod_package(
-            "shadows-scenery", inputs, expected_members, SHADOW_PACKAGE_RECIPE, build_package,
-        )
+        archive_bytes = reuse_mod_package(cache_name, inputs, expected_members, SHADOW_PACKAGE_RECIPE, build_package)
     else:
         archive_bytes = build_package()
         validate_mod_package(archive_bytes, expected_members)
@@ -251,11 +252,37 @@ def make_soft_scenery_shadows(client: Path, *, reuse_verified: bool = True) -> d
         return {member: archive.read(member) for member in expected_members}
 
 
+def make_soft_scenery_shadows(client: Path, *, reuse_verified: bool = True) -> dict[str, bytes]:
+    """Build the scenery shadow shaders that soften with distance as {member: contents}."""
+    specs = SCENERY_SHADOW_SPECS
+    return _make_effects(client, "shadows-scenery", {spec.path: spec.sha256 for spec in specs},
+                         lambda inputs: _build_spec_members(specs, inputs), reuse_verified)
+
+
+def make_wet_tank_shading(client: Path, *, reuse_verified: bool = True) -> dict[str, bytes]:
+    """Build the hull shaders with running water and wet stickers as {member: contents}."""
+    sha256s = dict(zip(wet_shading.MEMBERS, _CLIENT_MANIFEST["wet_tank_sha256"], strict=True))
+    patch = cache(wet_shading.patch_wet_dxbc)  # the effects share most of their shaders
+
+    def spec(path: str, stock_fxo: bytes) -> EffectSpec:
+        with ZipFile(BytesIO(stock_fxo)) as stock:
+            stages = extract_stages(stock.read("effect"))
+        wet = frozenset(index for index, stage in enumerate(stages) if wet_shading.is_wet(stage))
+        if not wet:
+            raise ValueError(f"No wet hull shaders in {path}")
+        return EffectSpec(path, sha256s[path], len(stages), wet, wet, lambda stage, _: patch(stage), lambda stage, _: patch(stage),
+                          shader_model_5=True)
+
+    return _make_effects(client, "wet-tanks", sha256s,
+                         lambda inputs: _build_spec_members([spec(*item) for item in zip(sha256s, inputs, strict=True)], inputs),
+                         reuse_verified)
+
+
 def _build_spec_members(specs: Collection[EffectSpec], inputs: Collection[bytes]) -> dict[str, bytes]:
-    return {
-        f"res/{spec.path}": build_effect(spec, stock_fxo)
-        for spec, stock_fxo in zip(specs, inputs, strict=True)
-    }
+    # Compressing, checking and compiling release the GIL.
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        built = pool.map(build_effect, specs, inputs)
+        return {f"res/{spec.path}": fxo for spec, fxo in zip(specs, built, strict=True)}
 
 
 def make_mod(client: Path, *, probe: bool = False, reuse_verified: bool = False,

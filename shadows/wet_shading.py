@@ -1,0 +1,312 @@
+"""Wet hulls: darker and glossier paint, running water, and stickers that belong to the paint below them.
+
+Every hull shader of ``PBS_tank*.10.dx11.fxo`` that has the game's wet block gets three edits:
+
+* four constants of that block, for darker and glossier wet paint;
+* ``wet_shading.hlsl``, compiled and inserted after the engine has blended the stickers in;
+* painted tanks also get streaks and drops from it, placed by the tank's own occlusion map.
+
+Nothing depends on fixed instruction positions: registers are found from the constants around the block.
+The ``.11`` effects have no wet shaders. ``PBS_tank_gdr`` has a second waterline and stays stock.
+"""
+
+from pathlib import Path
+from struct import pack, unpack
+
+from shadows.asm_kernel import INPUT_CBUFFER, INPUT_SAMPLER, INPUT_TEXTURE, _chunks, _compile, _reflection
+from shadows.shadow_kernel import _write_chunks
+
+SOURCE = Path(__file__).with_name("wet_shading.hlsl")
+VARIANTS = (
+    "", "_colourised", "_crash", "_crash_colourised", "_fade", "_precise_edge", "_skin_scroll", "_skin_scroll_colourised",
+    "_skinned", "_skinned_ao", "_skinned_colourised", "_skinned_crash", "_tracks", "_uvtransform_skinned", "_uvtransform_skinned_ao",
+)
+MEMBERS = tuple(f"shaders/std_effects/PBS_tank{variant}.10.dx11.fxo" for variant in VARIANTS)
+
+ENDIF, IF, INE, MOV, RET, CUSTOM_DATA = 21, 31, 39, 54, 62, 53
+SAMPLES = frozenset((69, 74))  # sample, sample_b
+DCL_CBUFFER, DCL_INPUT_PS, DCL_TEMPS = 89, 98, 104
+DECLARATIONS = frozenset((*range(88, 107), CUSTOM_DATA, *range(143, 163)))
+TEMP, INPUT, OUTPUT, LITERAL, SAMPLER, TEXTURE, CBUFFER, NULL = 0, 1, 2, 4, 6, 7, 8, 13
+XYZW = (0, 1, 2, 3)
+FIRST_PATCH_INPUT = 6  # v0 to v5 are the game's own inputs
+
+
+def _bits(value: float) -> int:
+    return unpack("<I", pack("<f", value))[0]
+
+
+def _opcode(instruction) -> int:
+    return instruction[0] & 0x7FF
+
+
+def _parse(program: bytes) -> list[list[int]]:
+    words, instructions, at = unpack(f"<{len(program) // 4}I", program), [], 2
+    while at < len(words):
+        size = words[at + 1] if words[at] & 0x7FF == CUSTOM_DATA else words[at] >> 24 & 0x7F
+        if not size:
+            raise ValueError("Invalid DXBC instruction length")
+        instructions.append(list(words[at:at + size]))
+        at += size
+    return instructions
+
+
+def _operands(instruction):
+    """(token position, type, index positions, end) of each operand, also of those that index another."""
+    found = []
+
+    def read(at):
+        start, token = at, instruction[at]
+        at += 1
+        extended = token
+        while extended >> 31:
+            extended = instruction[at]
+            at += 1
+        kind, positions = token >> 12 & 0xFF, []
+        if kind == LITERAL:
+            found.append((start, kind, positions, at + (1 if token & 3 == 1 else 4)))
+            return found[-1][3]
+        entry = len(found)
+        found.append(None)
+        for dimension in range(token >> 20 & 3):
+            representation = token >> 22 + 3 * dimension & 7
+            if representation in (1, 4):
+                raise ValueError("64-bit DXBC index")
+            if representation in (0, 3):
+                positions.append(at)
+                at += 1
+            if representation in (2, 3):
+                at = read(at)
+        found[entry] = (start, kind, positions, at)
+        return at
+
+    at, opcode = 1, instruction[0]
+    while opcode >> 31:
+        opcode = instruction[at]
+        at += 1
+    while at < len(instruction):
+        at = read(at)
+    return found
+
+
+def _direct(instruction):
+    """The operands of an instruction without the ones that only index another."""
+    direct, end = [], 0
+    for operand in _operands(instruction):
+        if operand[0] >= end:
+            direct.append(operand)
+            end = operand[3]
+    return direct
+
+
+def _literals(instruction) -> list[int]:
+    return [word for start, kind, _, end in _direct(instruction) if kind == LITERAL for word in instruction[start + 1:end]]
+
+
+def _component(token: int, channel: int) -> int:
+    """The component a source operand reads for a channel: a swizzle or a single one."""
+    return token >> 4 + 2 * channel & 3 if token >> 2 & 3 == 1 else token >> 4 & 3
+
+
+def _target(instruction) -> tuple[int, tuple[int, ...]]:
+    """Register and channels the instruction writes."""
+    start, kind, positions, _ = _direct(instruction)[0]
+    if kind != TEMP:
+        raise ValueError("Expected a temporary register")
+    return instruction[positions[0]], tuple(c for c in XYZW if instruction[start] >> 4 + c & 1)
+
+
+def _move(to: int, channels, source: int, components) -> list[int]:
+    """mov: component n of ``components`` goes to channel n of ``channels``; the other channels are not written."""
+    swizzle = [0] * 4
+    for channel, component in zip(channels, components, strict=True):
+        swizzle[channel] = component
+    return [MOV | 5 << 24, 0x100002 | sum(1 << 4 + c for c in channels), to,
+            0x100006 | sum(c << 4 + 2 * i for i, c in enumerate(swizzle)), source]
+
+
+def _only(items, what: str):
+    if len(items) != 1:
+        raise ValueError(f"{len(items)} places for {what}, not one")
+    return items[0]
+
+
+def _soak(program: bytes) -> bytes:
+    """Darker and glossier wet paint, by four constants of the game's own wet block."""
+    def floats(*values):
+        return pack(f"<{len(values)}f", *values)
+
+    waterline = floats(5) + pack("<I", 0x4001) + floats(1)
+    if program.count(floats(-.3)) != 1 or program.count(waterline) != 1:
+        raise ValueError("The wet block of this shader is not the known one")
+    darken, drain = program.index(floats(-.3)), program.index(waterline)
+    gloss, edge = program.find(floats(.8), darken, darken + 204), program.rfind(floats(10), drain - 80, drain)
+    if min(gloss, edge) < 0:
+        raise ValueError("The wet block of this shader is not the known one")
+    result = bytearray(program)
+    for at, value in ((darken, -.45), (gloss, .88), (drain, 2.5), (edge, 30)):
+        result[at:at + 4] = floats(value)
+    return bytes(result)
+
+
+def _paint_registers(body):
+    """Where the wet block leaves its results: end of the block, wetness, normal, albedo, gloss and metal."""
+    darken, minimum, finish = _bits(-.45), _bits(-.6), _bits(.1689)
+    at = _only([i for i, t in enumerate(body) if {darken, minimum} <= set(_literals(t))], "the wet paint maths")
+    operands = _direct(body[at])
+    literal = next(start for start, kind, _, _ in operands if kind == LITERAL and darken in body[at][start + 1:start + 5])
+    channel = body[at][literal + 1:literal + 5].index(darken)
+    source = operands[1]
+    wet = body[at][source[2][0]], _component(body[at][source[0]], channel)
+    gloss = next(i for i in range(at, at + 12) if finish in _literals(body[i]))
+    paint = [_target(body[i]) for i in (at - 1, at + 1, gloss - 1, gloss + 1)]
+    if [len(channels) for _, channels in paint] != [3, 3, 1, 1]:
+        raise ValueError("The wet block writes other registers than expected")
+    return gloss + 2, wet, *paint
+
+
+def _sticker_block(body, first: int, slot: int, offset: int):
+    """First and last instruction of the blending of stickers, and the register that holds their opacity."""
+    row, component = offset // 16, offset % 16 // 4
+    start = _only([
+        i for i, t in enumerate(body) if i > first and _opcode(t) == INE and any(
+            kind == CBUFFER and [t[p] for p in positions] == [slot, row] and _component(t[token], 0) == component
+            for token, kind, positions, _ in _direct(t))
+    ], "the stickers")
+    end, depth = start, 0
+    while True:
+        depth += {IF: 1, ENDIF: -1}.get(_opcode(body[end]), 0)
+        if _opcode(body[end]) == ENDIF and not depth:
+            break
+        end += 1
+    clear = body[end - 1]  # else: opacity = 0
+    if _opcode(clear) != MOV or _literals(clear)[:1] != [0]:
+        raise ValueError("The stickers end in another way than expected")
+    register, channels = _target(clear)
+    return start, end, (register, _only(channels, "the sticker opacity"))
+
+
+def _relocate(snippet, temps: int, inputs: int, outputs: int):
+    """Give the compiled HLSL registers of its own. Its first six inputs are already the game's."""
+    reads = {}
+    for instruction in snippet:
+        for start, kind, positions, _ in _operands(instruction):
+            if kind not in (TEMP, INPUT, OUTPUT, LITERAL, SAMPLER, TEXTURE, CBUFFER, NULL):
+                raise ValueError(f"Unexpected operand type {kind} in the water shader")
+            index = instruction[positions[0]] if positions else 0
+            if kind == TEMP:
+                instruction[positions[0]] = temps + index
+            elif kind == OUTPUT or kind == INPUT and index >= FIRST_PATCH_INPUT:
+                instruction[start] &= ~(0xFF << 12)
+                instruction[positions[0]] = outputs + index if kind == OUTPUT else inputs + index - FIRST_PATCH_INPUT
+            elif kind == CBUFFER:
+                reads[index] = max(reads.get(index, 0), instruction[positions[1]] + 1)
+    return reads
+
+
+def _declare(declarations, snippet_declarations, constants: dict[int, int], temps: int) -> None:
+    """Widen the game's declarations to what the water shader reads as well."""
+    declared = {}
+    for t in declarations:
+        if _opcode(t) == DCL_INPUT_PS:
+            declared[t[2]] = t
+        elif _opcode(t) == DCL_CBUFFER and t[2] in constants:
+            t[3] = max(t[3], constants.pop(t[2]))
+    if constants:
+        raise ValueError("The water shader reads a constant buffer that this shader does not have")
+    for t in snippet_declarations:
+        if _opcode(t) == DCL_INPUT_PS and t[2] < FIRST_PATCH_INPUT:
+            declared[t[2]][1] |= t[1] & 0xF0
+    _only([t for t in declarations if _opcode(t) == DCL_TEMPS], "the temporary registers")[1] = temps
+
+
+def _snippet(registers, constants):
+    offsets = constants["$Globals"][1]
+    names = {"TILING": "g_detailUVTiling", "DIRT_WET": "g_dirtWetParams", "WATER_LEVEL": "g_waterLevelWS"}
+    if registers[INPUT_CBUFFER, "$Globals"] or registers[INPUT_CBUFFER, "PerFrame"] != 1 or constants["PerFrame"][1]["g_time"] != 32:
+        raise ValueError("Constant buffers of this shader moved")
+    defines = {}
+    for define, name in names.items():
+        if offsets[name] % 16:
+            raise ValueError(f"Unexpected offset of {name}")
+        defines[define] = f"c{offsets[name] // 16}"
+    # Only painted tanks have a camouflage mask, and only their second map holds occlusion in green.
+    water = (INPUT_TEXTURE, "tintMap") in registers and (INPUT_TEXTURE, "excludeMaskAndAOMap") in registers
+    if water:
+        defines |= {
+            "WATER": "1",
+            "DIRT": f"t{registers[INPUT_TEXTURE, 'g_globalDirtNormalSml']}",
+            "WRAP": f"s{registers[INPUT_SAMPLER, 'g_globalDirtNormalSml']}",
+            "OCCLUSION": f"t{registers[INPUT_TEXTURE, 'excludeMaskAndAOMap']}",
+        }
+    header = "".join(f"#define {name} {value}\n" for name, value in defines.items())
+    code = _chunks(_compile(header.encode("ascii") + SOURCE.read_bytes(), b"ps_5_0"))[b"SHEX"]
+    return water, _parse(code)
+
+
+def is_wet(stock: bytes) -> bool:
+    """Whether this is a pixel shader with the game's wet block."""
+    return b"SV_Target" in stock and b"g_dirtWetParams" in stock and pack("<f", -.3) in stock
+
+
+def patch_wet_dxbc(stock: bytes) -> bytes:
+    chunks = _chunks(stock)
+    kind = b"SHEX" if b"SHEX" in chunks else b"SHDR"
+    program = _soak(chunks[kind])
+    if pack("<f", -.6) not in program:  # the shortened wet block of some far-away models: only the paint
+        return _write_chunks(chunks | {kind: program})
+    instructions = _parse(program)
+    split = next(i for i, t in enumerate(instructions) if _opcode(t) not in DECLARATIONS)
+    declarations, body = instructions[:split], instructions[split:]
+    registers, constants = _reflection(chunks[b"RDEF"])
+    water, snippet = _snippet(registers, constants)
+
+    wet_end, (wet, wet_channel), normal, albedo, gloss, metal = _paint_registers(body)
+    first, last, (opacity, opacity_channel) = _sticker_block(
+        body, wet_end, registers[INPUT_CBUFFER, "PerFrame"], constants["PerFrame"][1]["g_decalsBufferEnable"])
+
+    old_temps = next(t[1] for t in declarations if _opcode(t) == DCL_TEMPS)
+    inputs, outputs = old_temps, old_temps + 6
+    temps = outputs + 3
+    code = [t for t in snippet if _opcode(t) not in DECLARATIONS and _opcode(t) != RET]
+    reads = _relocate(code, temps, inputs, outputs)
+    temps += next(t[1] for t in snippet if _opcode(t) == DCL_TEMPS)
+    _declare(declarations, [t for t in snippet if _opcode(t) in DECLARATIONS], reads, temps)
+
+    def load(register, start, source):
+        return _move(register, range(start, start + len(source[1])), *source)
+
+    def store(target, register, start):
+        return _move(*target, register, range(start, start + len(target[1])))
+
+    before = body[:wet_end]
+    if water:  # keep all four channels of the game's last read of the dirt texture
+        slot = registers[INPUT_TEXTURE, "g_globalDirtNormalSml"]
+        at = [i for i, t in enumerate(before) if _opcode(t) in SAMPLES
+              and any(kind == TEXTURE and t[positions[0]] == slot for _, kind, positions, _ in _direct(t))][-1]
+        sample, (register, channels) = before[at], _target(before[at])
+        target, texture = _direct(sample)[0], next(o for o in _direct(sample) if o[1] == TEXTURE)
+        components = [_component(sample[texture[0]], c) for c in channels]
+        sample[target[0]] |= 0xF0
+        sample[target[2][0]] = inputs + 3
+        sample[texture[0]] = sample[texture[0]] & ~0xFF0 | 0xE40  # .xyzw
+        before.insert(at + 1, _move(register, channels, inputs + 3, components))
+
+    new_body = [
+        *before, _move(inputs, (3,), wet, (wet_channel,)),
+        *body[wet_end:first],
+        load(inputs + 4, 0, albedo), load(inputs + 5, 0, gloss), load(inputs + 5, 1, metal),
+        *body[first:last + 1],
+        load(inputs, 0, albedo), load(inputs + 1, 0, gloss), load(inputs + 1, 1, metal), load(inputs + 2, 0, normal),
+        _move(inputs + 4, (3,), opacity, (opacity_channel,)),
+        *code,
+        store(albedo, outputs, 0), store(gloss, outputs + 1, 0), store(metal, outputs + 1, 1), store(normal, outputs + 2, 0),
+        *body[last + 1:],
+    ]
+    words = [word for t in (*declarations, *new_body) for word in t]
+    stats = bytearray(chunks[b"STAT"])
+    stats[:8] = pack("<2I", len(new_body), temps)
+    # The inserted code is Shader Model 5. A 4.0 program is valid as 5.0, so all of them become that.
+    chunks[kind] = pack(f"<{len(words) + 2}I", 0x50, len(words) + 2, *words)
+    chunks[b"STAT"] = bytes(stats)
+    return _write_chunks({b"SHEX" if name == kind else name: data for name, data in chunks.items()})

@@ -62,7 +62,8 @@
       "unified/gui_static/js/*.js",
       "unified/gui_static/shadows/*.webp",
       "unified/gui_static/ssr/*.webp",
-      "unified/gui_static/taa/*.webp"
+      "unified/gui_static/taa/*.webp",
+      "unified/gui_static/wet/*.webp"
     ]
   },
   "exclude_within_globs": [

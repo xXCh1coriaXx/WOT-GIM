@@ -38,4 +38,18 @@ Shipped to new, water pixels only. Flicker: frame-to-frame change after TAA over
 - Stock: a ford gives about .20 (submerged share of the height), gone in 40 s, visible for about 22 s; standing in water, a tank dries.
 - `shadows/wet_tanks.py` raises `waterStrength` of 0 and 1 to .35 and `dryingSpeed` to 150. By the client's formula the hull bottom looks wet for 111 s, half height for 70 s (99 s and 51 s when the ground kind changes every 5 s).
 - Data only, no GPU cost. The hull shader already dries exposed plates first and crevices last.
-- Rejected: running drips (an extra stretched texture read per tank pixel in about 20 shader families). Rain wetness and puddles are tuned per map in `environment.xml` and stay stock.
+- Rain wetness and puddles are tuned per map in `environment.xml` and stay stock.
+
+## Realistic wet tanks
+
+`wet_tank_shading`, off by default. `shadows/wet_shading.py` patches the pixel shaders with a wet block in 15 `PBS_tank*.10` effects (974 different ones; `.11` has none) and inserts `wet_shading.hlsl` after the engine has blended the stickers in.
+
+- Four stock constants make wet paint darker and glossier: free.
+- Streaks and drops: only shaders with both `tintMap` and `excludeMaskAndAOMap`, because only they have occlusion (green) to place the sources with. Everything else gets paint and stickers.
+- Stickers: the engine blends them over the wet paint with a dry finish of their own, which made them look like they float. They now follow the paint below, wet or dry. The geometry was never the cause: within 0.4 cm of the hull in 7 captures.
+- `_skinned_ao` and `_uvtransform_skinned_ao` hold 12 shaders with a shorter wet block and no sticker maths to hook: constants only. `PBS_tank_gdr` (12 shaders, two waterlines) stays stock.
+- Shader Model 4.0 programs become 5.0, which the inserted code needs.
+- The shipped shaders give the same G-buffer as the approved prototype, to the bit, on two lake frames.
+- Cost, one lake frame, all wet-capable tank draws (stock .204 ms, RX 9070 XT): wet +.020 ms [.019, .021], 78 paired runs of the shipped shaders. Dry +.002 ms [.001, .002], 57 paired runs of the prototype.
+- Known leftovers: a few streaks start under fittings where there is no edge, drops are hard to see at a distance, mud on stickers is unchecked. Rain and drying were not captured.
+- A first build takes about 25 s, then the package cache serves it.

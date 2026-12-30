@@ -31,6 +31,7 @@ from shadows.foam_textures import FOAM_MEMBERS, make_foam_textures
 from shadows.patch_xml_optimizations import (
     _patch_terrain2_bytes,
 )
+from shadows.wet_shading import MEMBERS as WET_SHADER_MEMBERS
 from shadows.wet_tanks import WET_PRESETS, make_wet_tank_presets
 
 from unified.garage_sync.py27_pyc import build_py27_exec_pyc
@@ -55,6 +56,12 @@ OWN_TANK_MOD_ENTRY = "res/scripts/client/gui/mods/mod_wotgim_own_tank.pyc"
 
 def _shader_members(shadows):
     return [path for key, paths in SHADER_MEMBERS.items() if shadows[key] for path in paths]
+
+
+def core_shader_members(shadows: dict[str, Any]) -> list[str]:
+    """Every game shader that these settings put in the core."""
+    return [*_shader_members(shadows), *(SCENERY_SHADOW_MEMBERS if shadows["soft_scenery_shadows"] else ()),
+            *(WET_SHADER_MEMBERS if shadows["wet_tank_shading"] else ())]
 
 
 def client_matches_manifest(game_dir: str) -> bool:
@@ -123,6 +130,14 @@ def build_unified_core_wotmod(
             entries.update(shadows_build.make_soft_scenery_shadows(client_path))
         except (KeyError, ValueError, OSError, RuntimeError) as err:
             raise RuntimeError(f"Cannot build Soft Scenery Shadows: {err}") from err
+
+    if shadows["wet_tank_shading"]:
+        try:
+            from shadows import build as shadows_build
+
+            entries.update(shadows_build.make_wet_tank_shading(client_path))
+        except (KeyError, ValueError, OSError, RuntimeError) as err:
+            raise RuntimeError(f"Cannot build Realistic wet tanks: {err}") from err
 
     _emit(progress_cb, "core", 1, 5, "Water effects & terrain visuals")
 
@@ -263,6 +278,7 @@ def _core_config_signature(game_dir: str, config: dict[str, Any]) -> str:
                      "shadows/particle_kernel.py", "shadows/shadow_kernel.py", "shadows/shadow_resolve.hlsl",
                      "shadows/foam_textures.py",
                      "shadows/patch_water_effects.py", "shadows/patch_xml_optimizations.py", "shadows/wet_tanks.py",
+                     "shadows/wet_shading.hlsl", "shadows/wet_shading.py",
                      "textures/scripts/wot_common.py", "textures/scripts/packed_xml.py"):
         path = os.path.join(REPO_ROOT, relative)
         sources[relative] = _core_source(path)
@@ -270,6 +286,8 @@ def _core_config_signature(game_dir: str, config: dict[str, Any]) -> str:
     sources["fxo"] = manifest["fxo_sha256"]
     if shadows["particle_optimization"]:
         sources["particles"] = manifest["particle_sha256"]
+    if shadows["wet_tank_shading"]:
+        sources["wet_tanks"] = manifest["wet_tank_sha256"]
     client_files = ["res/engine_config.xml"]
     if config.get("profile", "enthusiast") != "stock":
         client_files.append("res/streaming_config.xml")
@@ -280,9 +298,7 @@ def _core_config_signature(game_dir: str, config: dict[str, Any]) -> str:
     if shadows.get("terrain_visuals"):
         misc_members.append("system/data/terrain2.xml")
     packages = {"misc.pkg": tuple(misc_members)}
-    shader_members = _shader_members(shadows)
-    if shadows.get("soft_scenery_shadows"):
-        shader_members += SCENERY_SHADOW_MEMBERS
+    shader_members = core_shader_members(shadows)
     if shader_members:
         packages["shaders.pkg"] = tuple(shader_members)
     if shadows.get("water_effects"):
