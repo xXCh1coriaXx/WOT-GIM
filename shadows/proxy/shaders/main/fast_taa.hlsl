@@ -229,6 +229,9 @@ static const float SMOKY = 0.003, SPARK = 0.035, MOVING_LIGHT = 3;         // pa
 static const float SMOKE_COVER = 1.7, SMOKE_MOST = 12;                   // samples kept in smoke: SMOKE_COVER / its optical depth, from MOVING_LIGHT to SMOKE_MOST
 static const float SIDE_NEW = 0.4375, SIDE = 0.21;                           // output filter: weight of the 8 outer points for a pixel with 1 or 2 samples, and for all others
 
+// Exposure of the stored luma, over the average luminance. The usual toneMapper.x, but fixed: some maps set 0.01, which leaves 8 bits about 16 steps (visible dither).
+static const float KEY = 0.18;
+
 // What is the same for the whole frame: splat weights of the 3 columns and rows for either point, jitter, exposure, dither phase.
 RWStructuredBuffer<float4> constantsOut : register(u0);
 [numthreads(1, 1, 1)]
@@ -243,7 +246,7 @@ void cs_constants()
     float2 sum = float2(dot(left, 1), dot(right, 1));
     constantsOut[0] = float4(left, jitter.x);
     constantsOut[1] = float4(right, jitter.y);
-    constantsOut[2] = float4(upper, toneMapper.x / averageLuminance.Load(int3(0, 0, 0)).x);
+    constantsOut[2] = float4(upper, KEY / averageLuminance.Load(int3(0, 0, 0)).x);
     constantsOut[3] = float4(lower, frac(constantsOut[3].w + 0.61803399));  // a new dither phase every frame, never repeating
     constantsOut[4] = float4(sum * dot(upper, 1), sum * dot(lower, 1));
 }
