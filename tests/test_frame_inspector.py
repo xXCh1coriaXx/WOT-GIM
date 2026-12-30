@@ -326,12 +326,15 @@ class EngineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(engine.os.environ, {"APPDATA": tmp}):
             path = Path(tmp) / "qrenderdoc" / "UI.config"
             engine.silence()
+            # RenderDoc rejects a settings file without its format marker.
             self.assertEqual(json.loads(path.read_text(encoding="utf-8")),
-                             {"Analytics_TotalOptOut": True, "CheckUpdate_AllowChecks": False})
-            path.write_text('{"Analytics_TotalOptOut": false, "Other": 1}', encoding="utf-8")
+                             {"rdocConfigData": 1, "Analytics_TotalOptOut": True, "CheckUpdate_AllowChecks": False})
+            path.write_text('{"Analytics_TotalOptOut": false, "CheckUpdate_AllowChecks": false, "Other": 1}',
+                            encoding="utf-8")
             engine.silence()
             self.assertEqual(json.loads(path.read_text(encoding="utf-8")),
-                             {"Analytics_TotalOptOut": False, "CheckUpdate_AllowChecks": False, "Other": 1})
+                             {"rdocConfigData": 1, "Analytics_TotalOptOut": False, "CheckUpdate_AllowChecks": False,
+                              "Other": 1})
 
 
 class InspectorPageTests(unittest.TestCase):
