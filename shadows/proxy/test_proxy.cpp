@@ -2932,7 +2932,7 @@ int CheckSkyLight(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder) {
 // between frames. Every frame must be what one of two other builds draws that the proxy does not know: the
 // filter alone, or the shortcut's own with a map that says light may be anywhere.
 int CheckSceneryShadow(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder) {
-    constexpr UINT kW = 256, kH = 144, kVariants = 6, kFrames = 240, kIndex = 64, kLevels = 4, kBuilds = 4;
+    constexpr UINT kW = 256, kH = 144, kVariants = 10, kFrames = 240, kIndex = 64, kLevels = 4, kBuilds = 4;
     const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
     ID3D11Device* device = nullptr;
     ID3D11DeviceContext* ctx = nullptr;
@@ -3184,7 +3184,7 @@ int CheckSceneryShadow(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folde
             ctx->UpdateSubresource(cbs[1], 0, nullptr, perFrame, 0, 0);
             ctx->UpdateSubresource(cbs[2], 0, nullptr, perView, 0, 0);
 
-            const UINT v = frame % kVariants, clouds = v / 2;
+            const UINT v = frame % kVariants, clouds = v < 6 ? v / 2 : 1 + (v - 6) / 2;
             ID3D11ShaderResourceView* const views[9] = {
                 heightSrv[0], heightSrv[1], indexSrv, indexSrv, clouds ? cloudSrv : gbufferSrv, clouds > 1 ? cloudSrv : clouds ? gbufferSrv : depthSrv,
                 clouds > 1 ? gbufferSrv : clouds ? depthSrv : atlasSrv, clouds > 1 ? depthSrv : clouds ? atlasSrv : nullptr,

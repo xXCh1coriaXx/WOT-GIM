@@ -19,7 +19,7 @@ struct Variant {
     UINT clouds;
 };
 const Variant kVariants[] = {
-#define SCENERY_SHADOW(hash, clouds, fades) {hash##ull, clouds},
+#define SCENERY_SHADOW(hash, clouds, fades, layout) {hash##ull, clouds},
 #include "scenery_shadow_variants.h"
 #undef SCENERY_SHADOW
 };

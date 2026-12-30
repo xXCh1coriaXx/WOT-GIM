@@ -9,18 +9,7 @@
 // - Distant tile filter keeps asm_soft's exact accumulation order to avoid 0.5 round-to-even ties.
 // - farIndex sample deferred until farShare > 0 || lit < 1.
 
-#define NEAR_SOFTNESS 0.5
-#define FAR_SOFTNESS 1.0
-#define SOFTNESS_RAMP 60.0
-#define SUN_RADIUS 0.00465
-#define DEPTH_RANGE 6000.0
-#define FINEST_TEXEL (2.5 / 240.0)
-#define CONTACT_GAP 0.35
-#define MAX_SLOPE 3.0
-#define SMALL_RADIUS 1.5
-#define CERTAIN 1.5
-#define LARGE_RADIUS 3.25
-#define LEVEL_EASE 0.6
+// Physical constants are inlined from shadows/asm_constants.hlsli by build_proxy.py.
 
 cbuffer Globals : register(REG_Globals) { float4 G[C_Globals_size]; };
 cbuffer PerFrame : register(REG_PerFrame) { float4 F[C_PerFrame_size]; };
@@ -56,7 +45,7 @@ SamplerState cloudSampler1 : register(REG_s_g_cloudsShadowMap1Sml);
 Texture2D<float4> clouds1 : register(REG_t_g_cloudsShadowMap1Sml);
 #endif
 
-#define TILE_TEXELS 256.0
+// TILE_TEXELS is defined in shadows/asm_constants.hlsli.
 #define BLOCK (DETAIL > 1.5 ? 4.0 : 1.0)
 #define GATHER(corner) atlas.GatherRed(pointClamp, (corner) * texel)
 

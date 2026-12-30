@@ -18,6 +18,7 @@ from struct import unpack_from
 from shadows import shadow_kernel
 from shadows.shadow_kernel import _read_chunks, _write_chunks
 
+ASM_CONSTANTS_SOURCE = Path(__file__).with_name("asm_constants.hlsli")
 ASM_SOURCE = Path(__file__).with_name("asm_soft.hlsl")
 # Same picture as the bytecode they replace, for less GPU time. Stage 1 of volumetric_shadows is guarded by
 # its effect digest, the dynamic_shadows stages by the program digests of shadow_kernel.
@@ -124,7 +125,7 @@ def patch_asm_dxbc(stock: bytes, stage_index: int, overrides: dict[str, str] | N
     chunks = _read_chunks(stock)
     defines = _defines(chunks[b"RDEF"], stage_index) | (overrides or {})
     header = "".join(f"#define {name} {value}\n" for name, value in defines.items())
-    return replace_program(chunks, header.encode("ascii") + ASM_SOURCE.read_bytes(), b"ps_5_0")
+    return replace_program(chunks, header.encode("ascii") + ASM_CONSTANTS_SOURCE.read_bytes() + ASM_SOURCE.read_bytes(), b"ps_5_0")
 
 
 def _resolve_defines(stage_index: int) -> dict[str, str]:

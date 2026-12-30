@@ -62,7 +62,7 @@ def package_recipe(*source_files: str) -> bytes:
 
 
 SHADOW_RECIPE_SOURCES = (
-    "asm_kernel.py", "asm_soft.hlsl", "shadow_resolve.hlsl",
+    "asm_kernel.py", "asm_constants.hlsli", "asm_soft.hlsl", "shadow_resolve.hlsl",
     "build.py", "effect.py", "particle_kernel.py", "shadow_kernel.py", "validate_shader.py",
 )
 SHADOW_PACKAGE_RECIPE = package_recipe(*SHADOW_RECIPE_SOURCES)
