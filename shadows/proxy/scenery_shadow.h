@@ -66,7 +66,7 @@ private:
     bool BeginMarkSlow(ID3D11DeviceContext* ctx);
     void BeforeSlow(ID3D11DeviceContext* ctx);
     void AfterSlow(ID3D11DeviceContext* ctx);
-    static constexpr int kMaxShaders = 12, kDetails = 2;
+    static constexpr int kMaxShaders = 16, kDetails = 2;
     struct Entry {
         ID3D11PixelShader* game;
         ID3D11PixelShader* ours[kDetails][2];  // [atlas texels per stock texel - 1][asks for the highest depth]
