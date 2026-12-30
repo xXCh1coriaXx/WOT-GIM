@@ -124,8 +124,8 @@ def patch_asm_dxbc(stock: bytes, stage_index: int, overrides: dict[str, str] | N
         raise ValueError(f"Scenery shadow stage {stage_index} has no soft filter")
     chunks = _read_chunks(stock)
     defines = _defines(chunks[b"RDEF"], stage_index) | (overrides or {})
-    header = "".join(f"#define {name} {value}\n" for name, value in defines.items())
-    return replace_program(chunks, header.encode("ascii") + ASM_CONSTANTS_SOURCE.read_bytes() + ASM_SOURCE.read_bytes(), b"ps_5_0")
+    header = "".join(f"#define {name} {value}\n" for name, value in defines.items()) + '#line 1 "asm_constants.hlsli"\n'
+    return replace_program(chunks, header.encode("ascii") + ASM_CONSTANTS_SOURCE.read_bytes() + b'\n#line 1 "asm_soft.hlsl"\n' + ASM_SOURCE.read_bytes(), b"ps_5_0")
 
 
 def _resolve_defines(stage_index: int) -> dict[str, str]:

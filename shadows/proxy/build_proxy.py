@@ -470,8 +470,8 @@ def compile_scenery_shadow_amd(clouds: int, fades: int, detail: int, layout: int
     """The faster scenery shadow filter for AMD cards (no extra highest-depth pass)."""
     path = SCENERY_FILTER_AMD
     defines = scenery_defines(clouds, fades, layout) | {"DETAIL": f"{detail}.0", "DETAIL_INT": str(detail)}
-    header = "".join(f"#define {name} {value}\n" for name, value in defines.items()).encode("ascii")
-    return strip_dxbc(compile_hlsl(header + ASM_CONSTANTS.read_bytes() + path.read_bytes(), "main", "ps_5_0", path))
+    header = ("".join(f"#define {name} {value}\n" for name, value in defines.items()) + '#line 1 "asm_constants.hlsli"\n').encode("ascii")
+    return strip_dxbc(compile_hlsl(header + ASM_CONSTANTS.read_bytes() + b'\n#line 1 "scenery_shadow_amd.hlsl"\n' + path.read_bytes(), "main", "ps_5_0", path))
 
 
 def write_scenery_shadow() -> None:
