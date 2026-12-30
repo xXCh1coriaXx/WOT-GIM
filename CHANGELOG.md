@@ -18,6 +18,7 @@
 - **CPU & frame-time optimizer** no longer remembers an outdated colour-blind setting.
 - **Intel graphics:** a shortcut that skips repeated texture uploads could leave the game with an out-of-date texture on Intel cards. It is now off there; NVIDIA and AMD cards keep it.
 - **Frame Inspector:** on a PC without earlier RenderDoc settings, RenderDoc no longer stops at an "Error loading config" window. A settings file left that way by beta 3 is repaired.
+- **Preview pictures:** camouflage, texture and attachment pictures show a loading ring until they load.
 
 **Tank shadows** (needs **High-resolution shadows** and **Adaptive sniper shadows**; not tried in the game yet)
 
