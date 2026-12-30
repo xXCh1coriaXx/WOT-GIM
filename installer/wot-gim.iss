@@ -90,6 +90,7 @@ Filename: "{app}\wot-gim.exe"; Parameters: "--tray"; \
 ; Runtime-added files (pip-installed DirectML, downloaded tools, deployed proxy build, ...).
 Type: filesandordirs; Name: "{app}\python"
 Type: filesandordirs; Name: "{app}\tools"
+Type: filesandordirs; Name: "{app}\wot-gim.exe.WebView2"
 Type: filesandordirs; Name: "{app}\shadows\dist"
 Type: files; Name: "{app}\install.json"
 Type: filesandordirs; Name: "{app}\unified\__pycache__"

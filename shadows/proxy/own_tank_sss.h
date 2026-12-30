@@ -95,6 +95,8 @@ private:
     ID3D11VertexShader* m_vs = nullptr;
     ID3D11PixelShader* m_ps = nullptr;
     ID3D11PixelShader* m_replayPs = nullptr;
+    ID3D11VertexShader* m_replayVs = nullptr;
+    bool m_replayBlocks = false;  // m_replayVs draws a rectangle per block of tiles, not one for the screen
     ID3D11ComputeShader* m_replayTilesCs = nullptr;
     ID3D11ComputeShader* m_replayDilateCs = nullptr;
     ID3D11Buffer* m_cb = nullptr;

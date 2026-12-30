@@ -241,7 +241,8 @@ void Publish(volatile cinema::StateShm* view, DWORD pid, bool active = true, flo
 // Draws nothing with `ps` bound (the cinema pass still follows a grading shader), then reads two texels.
 bool DrawAndRead(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D11Texture2D* target,
                  ID3D11Texture2D* staging, ID3D11PixelShader* ps, uint32_t* centre, uint32_t* corner) {
-    const float grey[4] = {0.5f, 0.45f, 0.4f, 1.0f};
+    // Every channel is away from the half step between two bytes, where graphics cards round differently.
+    const float grey[4] = {128.0f / 255.0f, 0.45f, 0.4f, 1.0f};
     ctx->ClearRenderTargetView(rtv, grey);
     ctx->PSSetShader(ps, nullptr, 0);
     ctx->Draw(0, 0);
@@ -3596,7 +3597,11 @@ int CheckCopies(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder) {
     return 0;
 }
 
-int CheckOwnTankSss(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile, bool enabled) {
+// mode 0 = OwnTankSSS=0 and 1 = OwnTankSSS=1: probes of every mode of the pass. 2 = as 1, but replay frames of random
+// tanks over sloping ground under many suns, every pixel of which goes to result.bin, for build_proxy.py to compare the
+// main shaders with one brand's (--vendor).
+int CheckOwnTankSss(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile, int mode) {
+    const bool enabled = mode != 0;
     wchar_t shmName[64]{};
     std::swprintf(shmName, 64, L"Local\\WotGimOwnTankTest_%lu", GetCurrentProcessId());
     SetEnvironmentVariableW(L"WOTGIM_OWN_TANK_SHM", shmName);
@@ -3612,7 +3617,7 @@ int CheckOwnTankSss(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DComp
         "    float2 uv = float2((id << 1) & 2, id & 2);\n"
         "    return float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);\n"
         "}\n";
-    const char* psSrc = "float4 main() : SV_Target { return float4(0.0, 0.5, 0.25, 1.0); }";
+    const char* psSrc = "float4 main() : SV_Target { return float4(0.0, 128.0 / 255.0, 0.25, 1.0); }";
     ID3DBlob* blob = nullptr;
     CHECK_HR(pD3DCompile(vsSrc, std::strlen(vsSrc), "vs", nullptr, nullptr, "main", "vs_5_0", 0, 0, &blob, nullptr),
              "D3DCompile(vs) failed");
@@ -3772,6 +3777,80 @@ int CheckOwnTankSss(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DComp
     };
     publish(1, 0);
     Sleep(1100);  // the proxy retries opening the mapping once a second
+
+    if (mode == 2) {
+        std::FILE* result = std::fopen("result.bin", "wb");
+        CHECK(result, "Could not write result.bin");
+        uint32_t seed = 1;
+        const auto noise = [&seed] {  // 0 to 1
+            seed = seed * 1664525u + 1013904223u;
+            return static_cast<float>(seed >> 8) / 16777216.0f;
+        };
+        const auto pack = [](float x, float y, float z) {  // B8G8R8A8: byte 2 = x, G = y, B = z
+            const auto byte = [](float v) { return static_cast<uint32_t>(std::lround((v * 0.5f + 0.5f) * 255.0f)); };
+            return byte(x) << 16 | byte(y) << 8 | byte(z);
+        };
+        std::vector<uint32_t> colour(kSssW * kSssH), normal(kSssW * kSssH);
+        std::vector<float> depth(kSssW * kSssH);
+        size_t dark = 0;
+        for (int frameAt = 0; frameAt < 48; ++frameAt) {
+            // Every other frame: a few small tanks just before a wall, so shadows fall into tiles that hold no tank.
+            const bool sparse = frameAt % 2 == 1;
+            const float farAway = sparse ? 1.5f + noise() * 3.0f : 3.0f + noise() * (frameAt % 3 == 0 ? 36.0f : 9.0f);
+            for (UINT y = 0; y < kSssH; ++y) {  // ground that comes nearer towards the bottom of the screen
+                for (UINT x = 0; x < kSssW; ++x) {
+                    const UINT i = y * kSssW + x;
+                    colour[i] = 0x00808080u;
+                    normal[i] = pack(noise() * 0.4f - 0.2f, sparse ? 0.0f : 0.7f, -0.7f);
+                    depth[i] = farAway * (sparse ? 1.0f : 1.4f - 0.6f * static_cast<float>(y) / kSssH) / kSssFar;
+                }
+            }
+            for (int shape = 0; shape < (sparse ? 10 : 60); ++shape) {  // tanks: plates, bars and single-pixel nets
+                const int width = shape % 5 == 0 ? 1 + static_cast<int>(noise() * 2) : 4 + static_cast<int>(noise() * (sparse ? 24 : 90));
+                const int height = shape % 7 == 0 ? 1 : 3 + static_cast<int>(noise() * (sparse ? 18 : 50));
+                const int left = static_cast<int>(noise() * kSssW) - 10, top = static_cast<int>(noise() * kSssH) - 10;
+                const float placed = noise(), slope = noise();
+                const float nearer = sparse ? farAway - 0.012f - 0.05f * placed : farAway * (0.7f + 0.45f * placed);
+                const float tilt = sparse ? 0.0f : (slope - 0.5f) * 0.004f;
+                const float nx = noise() * 1.6f - 0.8f, ny = noise() * 1.6f - 0.8f;
+                for (int y = std::max(top, 0); y < std::min(top + height, static_cast<int>(kSssH)); ++y) {
+                    for (int x = std::max(left, 0); x < std::min(left + width, static_cast<int>(kSssW)); ++x) {
+                        const size_t i = static_cast<size_t>(y) * kSssW + x;
+                        colour[i] = 0x05808080u;
+                        normal[i] = pack(nx + noise() * 0.1f, ny + noise() * 0.1f, -0.6f);
+                        depth[i] = (nearer + tilt * static_cast<float>(x - left) * nearer) / kSssFar;
+                    }
+                }
+            }
+            float sun[38][4]{};  // c8 = resolution scale, c37 = direction the light travels
+            sun[8][0] = sun[8][1] = 1.0f;
+            sun[37][0] = noise() * 2.0f - 1.0f;
+            sun[37][1] = noise() * 2.0f - 1.0f;
+            sun[37][2] = noise() * 1.6f - 0.8f;
+            if (sparse) sun[37][2] = 0.05f + 0.15f * std::fabs(sun[37][2]);  // light from the camera's side
+            rig.ctx->UpdateSubresource(rig.perFrame, 0, nullptr, sun, 0, 0);
+            rig.ctx->UpdateSubresource(rig.gb[0], 0, nullptr, colour.data(), kSssW * 4, 0);
+            rig.ctx->UpdateSubresource(rig.gb[1], 0, nullptr, normal.data(), kSssW * 4, 0);
+            rig.ctx->UpdateSubresource(rig.hizTex, 0, nullptr, depth.data(), kSssW * 4, 0);
+            publish(2, 0);
+            CHECK(RunSssFrame(rig, SssEnd::TargetChange, probes, 5, px), "Read failed");
+            D3D11_MAPPED_SUBRESOURCE whole{};
+            CHECK_HR(rig.ctx->Map(rig.staging, 0, D3D11_MAP_READ, 0, &whole), "Map failed");
+            for (UINT y = 0; y < kSssH; ++y) {
+                const auto* row = reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(whole.pData) + size_t(y) * whole.RowPitch);
+                for (UINT x = 0; x < kSssW; ++x) dark += SssRed(row[x]) != 0;
+                CHECK(std::fwrite(row, 4, kSssW, result) == kSssW, "Could not write result.bin");
+            }
+            rig.ctx->Unmap(rig.staging, 0);
+            rig.ctx->ClearState();
+        }
+        CHECK(std::fclose(result) == 0, "Could not write result.bin");
+        std::printf("own-tank SSS pictures: %zu shadowed pixels\n", dark);
+        CHECK(dark > 50000, "The picture frames hold hardly any shadow");
+        UnmapViewOfFile(shm);
+        CloseHandle(map);
+        return 0;
+    }
 
     // (a)-(d) OBB mode.
     CHECK(RunSssFrame(rig, SssEnd::TargetChange, probes, 5, px), "Read failed");
@@ -4348,7 +4427,7 @@ int main(int argc, char** argv) {
         return CheckEmptyPasses(pCreateDevice, emptyPassPathBuf, static_cast<uint32_t>(checkEmptyPasses));
     }
     if (checkOwnTankSss >= 0) {
-        return CheckOwnTankSss(pCreateDevice, pD3DCompile, checkOwnTankSss != 0);
+        return CheckOwnTankSss(pCreateDevice, pD3DCompile, checkOwnTankSss);
     }
 
     if (checkQueryPolls) {

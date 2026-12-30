@@ -514,6 +514,33 @@ void cs_dilate_2x2(uint3 dtid : SV_DispatchThreadID)
     }
 }
 
+// The replay draw, six vertices a rectangle. Here one rectangle, the whole screen. With REPLAY_BLOCKS (nvidia/) one for
+// each block of 2x2 tiles, none where cs_replay_tiles marked no tile: own_tank_sss.cpp then draws every block's six.
+float4 vs_replay(uint id : SV_VertexID) : SV_Position
+{
+    const uint corner = id % 6u;
+    const float2 side = float2(corner == 1u || corner == 4u || corner == 5u, corner == 2u || corner == 3u || corner == 5u);
+#ifdef REPLAY_BLOCKS
+    const uint across = (g_cfg.z + 1u) >> 1;
+    const uint2 first = uint2((id / 6u) % across, (id / 6u) / across) * 2u;
+    bool marked = t_tileBounds.Load(g_cfg.z * g_cfg.w * 8u) != 0u;
+    [branch] if (!marked)
+    {
+        [unroll] for (uint k = 0u; k < 4u; ++k)
+        {
+            const uint2 tile = min(first + uint2(k & 1u, k >> 1), g_cfg.zw - 1u);
+            const uint2 bounds = t_tileBounds.Load2((tile.y * g_cfg.z + tile.x) * 8u);
+            marked = marked || bounds.x <= bounds.y;
+        }
+    }
+    const float2 at = min((float2(first) + side * 2.0) * 16.0, g_screen.xy) * g_screen.zw;
+#else
+    const bool marked = id < 6u;
+    const float2 at = side;
+#endif
+    return marked ? float4(at * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0) : float4(0.0, 0.0, 0.0, 1.0);
+}
+
 float4 replay_main(float4 position : SV_Position) : SV_Target
 {
     const int2 pix = int2(position.xy);
