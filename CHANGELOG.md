@@ -1,6 +1,14 @@
 # Changelog
 
-## 2.0.0-beta.4 (in development)
+## 2.0.0-beta.4
+
+### Release note
+
+- **For:** World of Tanks EU **v.2.4.2.2 #1018**. Game version 2.4.3 is not supported yet.
+- **Updating from beta 3:** close the game and WOT G.I.M (including the tray icon), run the new installer, keep your data folder, then click **Apply to game**.
+- **Highlights:** steadier tank shadows and water, contact shadows from every nearby tank in replays, wet hulls that last longer, and two install fixes.
+- **Tested:** the finished build was installed, updated from beta 3, applied, restored, uninstalled and run in replays on an RTX 2070 laptop. It was not run on AMD or Intel cards or in a live battle, and the zoomed shadow flicker and wet hulls were not checked in the game.
+- **Unsigned:** Windows SmartScreen or an antivirus program may warn about the installer and the native DLLs.
 
 **Water and wet tanks** (measured on captured frames; water checked in a battle on Lakeville)
 
@@ -9,7 +17,7 @@
 - **Reflection brightness:** the blurriest reflections were about 5% too dark and slightly yellow; they now keep the scene's brightness.
 - **Wet hulls last longer:** with **Water trails for every tank** on, a tank leaves a ford with a wetter lower hull that dries over two and a half minutes, exposed plates first and crevices last, instead of being dry after about 20 seconds. A tank standing in water stays wet. No GPU cost.
 
-**Performance and fixes** (not tried in the game yet)
+**Performance and fixes**
 
 - **Faster bushes** is removed. It never skipped a leaf in the game and still cost about 0.02 ms of GPU time per frame. A working version saved nothing and left holes in bushes. The picture does not change, and saved settings drop the option by themselves.
 - **Crisp own-tank shadows** in replays no longer creates its working buffers again in every frame.
@@ -22,7 +30,7 @@
 - **After a reinstall,** **Apply to game** now says to press **Install what's missing** when the AI texture runtime is not there, instead of "No module named 'onnxruntime'".
 - **Uninstalling** also removes the app's browser cache (about 100 MB), which used to stay behind.
 
-**Tank shadows** (needs **High-resolution shadows** and **Adaptive sniper shadows**; not tried in the game yet)
+**Tank shadows** (needs **High-resolution shadows** and **Adaptive sniper shadows**)
 
 - **Zoomed and moving:** the sharp shadow area now stays still while a tank moves inside it, so shadow edges flicker much less.
 - **Large maps:** the sharp area was aimed at the wrong distance on maps with a longer view range. It now lands on the tank at every zoom level.
