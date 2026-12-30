@@ -241,7 +241,8 @@ void Publish(volatile cinema::StateShm* view, DWORD pid, bool active = true, flo
 // Draws nothing with `ps` bound (the cinema pass still follows a grading shader), then reads two texels.
 bool DrawAndRead(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* rtv, ID3D11Texture2D* target,
                  ID3D11Texture2D* staging, ID3D11PixelShader* ps, uint32_t* centre, uint32_t* corner) {
-    const float grey[4] = {0.5f, 0.45f, 0.4f, 1.0f};
+    // Every channel is away from the half step between two bytes, where graphics cards round differently.
+    const float grey[4] = {128.0f / 255.0f, 0.45f, 0.4f, 1.0f};
     ctx->ClearRenderTargetView(rtv, grey);
     ctx->PSSetShader(ps, nullptr, 0);
     ctx->Draw(0, 0);
@@ -3612,7 +3613,7 @@ int CheckOwnTankSss(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DComp
         "    float2 uv = float2((id << 1) & 2, id & 2);\n"
         "    return float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);\n"
         "}\n";
-    const char* psSrc = "float4 main() : SV_Target { return float4(0.0, 0.5, 0.25, 1.0); }";
+    const char* psSrc = "float4 main() : SV_Target { return float4(0.0, 128.0 / 255.0, 0.25, 1.0); }";
     ID3DBlob* blob = nullptr;
     CHECK_HR(pD3DCompile(vsSrc, std::strlen(vsSrc), "vs", nullptr, nullptr, "main", "vs_5_0", 0, 0, &blob, nullptr),
              "D3DCompile(vs) failed");
