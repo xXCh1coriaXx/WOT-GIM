@@ -68,7 +68,7 @@ wot_locate.py: is_game_dir:18,find_game_dirs:72,+2
 wot_lock.py: mutation_lock:14,remove_stale_build_temp_files:43
 
 ## shadows/
-asm_kernel.py: patch_asm_dxbc:121,patch_dynamic_dxbc:150,+2
+asm_kernel.py: patch_asm_dxbc:122,patch_dynamic_dxbc:151,+2
 build.py: package_recipe:61,EffectSpec:75,+15
 cpu_opt/build_cpu_opt.py: verify_cpu_opt_pe:36,build_artifacts:61,+7
 effect.py: extract_stages:87,replace_stages:92
