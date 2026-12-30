@@ -18,6 +18,7 @@ from PIL import Image
 
 from textures.scripts import dml_upscaler, upscale_runner
 from textures.scripts.dds_pipeline import BuildCancelled
+from unified.core.errors import ValidationError
 
 MODEL = "4x-PBRify_UpscalerSPANV4"
 PAD = 8
@@ -38,6 +39,25 @@ class AdapterLifetimeTests(unittest.TestCase):
             for _ in range(3):
                 self.assertEqual(hw_compute.list_gpu_adapters.__wrapped__(), [])
         self.assertEqual(len(set(native_types)), 2)  # GUID and factory pointer
+
+
+class MissingRuntimeTests(unittest.TestCase):
+    def test_build_without_the_ai_runtime_says_what_to_do(self):
+        image = Image.new("RGB", (8, 8))
+        missing = ModuleNotFoundError("No module named 'onnxruntime'")
+        for mode in ("auto", "cpu", "gpu"):
+            with mock.patch.object(dml_upscaler, "upscale_rgb_dml", side_effect=missing), \
+                    mock.patch.object(dml_upscaler, "upscale_rgb_cpu", side_effect=missing), \
+                    mock.patch.object(dml_upscaler.importlib.util, "find_spec", return_value=None), \
+                    self.assertRaisesRegex(ValidationError, "Install what's missing"):
+                upscale_runner._upscale_rgb(image, MODEL, compute_mode=mode)
+
+    def test_an_unrelated_missing_file_is_not_renamed(self):
+        with mock.patch.object(dml_upscaler, "upscale_rgb_cpu", side_effect=FileNotFoundError("cache.png")), \
+                mock.patch.object(dml_upscaler.importlib.util, "find_spec", return_value=object()), \
+                mock.patch.object(dml_upscaler, "has_onnx_model", return_value=True), \
+                self.assertRaisesRegex(FileNotFoundError, "cache.png"):
+            upscale_runner._upscale_rgb(Image.new("RGB", (8, 8)), MODEL, compute_mode="cpu")
 
 
 class FakeOrt:
