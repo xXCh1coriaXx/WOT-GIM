@@ -10,10 +10,12 @@
 #define RUN_TILT 0.30           // almost flat; only the bead at its lower end stands out
 #define HEAD_TILT 0.8
 #define RUN_DARKENS 0.20
+#define RUN_LIGHT 0.25          // the sky along one side of a run; this and TRACK_SHEEN only on dark paint
 #define TRACK 0.025             // metres, half the width of the wet band around a run
 #define TRACK_GLOSS 0.90
 #define TRACK_DARKENS 0.16      // on wet paint, and once the paint around it is dry:
 #define TRACK_DARKENS_DRY 0.42
+#define TRACK_SHEEN 0.06
 #define TRACK_STAYS 0.08        // share of the tank's height above the wet line where tracks are still wet
 #define LENS 0.55               // a drop is a lens: bright below, dark above
 #define GLINT 0.10              // the sky in the upper part of a drop
@@ -21,8 +23,8 @@
 #define BEAD_MAX 0.056          // and from afar, where they merge
 #define BEAD_PIXELS 4.0         // about this many pixels between them: 3 to 8
 #define BEAD_TILT 0.6
-#define BEAD_TILT_SLOPED 0.22   // plates that face the sky are bright: a steep or mirror-like drop looks like a hole in them
-#define BEAD_GLOSS_SLOPED 0.80
+#define BEAD_TILT_SLOPED 0.12   // plates that face the sky are bright: a steep or mirror-like drop looks like a hole in them
+#define BEAD_GLOSS_SLOPED 0.70
 #define BEAD_SHADE 0.35         // most a drop darkens the paint, before LENS
 #define SHEET_TILT 0.16         // slope of the water that pours off while the tank climbs out
 #define SHEET_FOAM 0.26         // added to the paint, so it also shows on black
@@ -170,8 +172,8 @@ void addWater(Input i, inout Output o) {
 
                 band *= band * source * track;
                 // Less on light paint, where dark lines would look drawn on.
-                float shade = saturate(1.25 - 2 * o.albedo.y) * .75 + .25;
-                o.albedo.xyz *= 1 - lerp(TRACK_DARKENS_DRY, TRACK_DARKENS, wet) * band * shade;
+                float paint = o.albedo.y, shade = saturate(1.25 - 2 * paint) * .75 + .25, dark = saturate(1.9 - 4.5 * paint) * (1 - .65 * saturate(up * 4 - .4));
+                o.albedo.xyz = o.albedo.xyz * (1 - lerp(TRACK_DARKENS_DRY, TRACK_DARKENS, wet) * band * shade);
                 o.finish.x = lerp(o.finish.x, max(o.finish.x, TRACK_GLOSS), band);
                 normal.xy *= 1 - .7 * band;
 
@@ -183,11 +185,13 @@ void addWater(Input i, inout Output o) {
                 float halfWidth = radius * lerp(lerp(.7, 1, tail), 1.5 * sqrt(head * (2 - head)), front) + 1e-4;
                 float offset = beside / halfWidth, soft = max(.8, footprint / halfWidth);
                 water = saturate((1 + soft * .5 - abs(offset)) / soft) * saturate(source * run * 2) * saturate(tail * 3) * saturate(2 * halfWidth / footprint);
+                // One side only: light down the middle or on both sides makes a run look like a cable.
+                float side = saturate(1 - abs(offset - .5) / max(.5, .9 * footprint / halfWidth)) * saturate(water * 2) * dark;
                 offset = clamp(offset, -1, 1);
                 front *= water;
-                o.albedo.xyz *= 1 - RUN_DARKENS * (water - front) * shade;
+                o.albedo.xyz = o.albedo.xyz * (1 - RUN_DARKENS * (water - front) * shade);
                 lens = front * (.5 - head);
-                glint = front * saturate(1 - 2 * abs(offset)) * head;
+                glint = front * saturate(1 - 2 * abs(offset)) * head * (1 + dark) + (RUN_LIGHT / GLINT) * side + (TRACK_SHEEN / GLINT) * band * dark;
                 tilt = float2(offset * lerp(RUN_TILT, HEAD_TILT, front), (head - 1) * HEAD_TILT) * water;
             }
         }
