@@ -3625,6 +3625,7 @@ struct MudRig {
     UINT count[2] = {};
     float driven = 0, eye = 0;  // metres the tank and the camera went forward
     float step = 0;             // metres the tank went forward since the last frame
+    float spin = 0;             // metres the wheels' rims turned since then
     float turn = 0;             // radians the tank turned to the right since then
     float middle = 0;           // from the tank's middle to that of its left track; the camera goes along
     bool moving = false;        // velocity is drawn too
@@ -3903,10 +3904,12 @@ int MudDraw(MudRig& rig, bool wheels, bool dissolve, bool colourPass, MudPicture
     if (wheels) {
         CHECK(MudWrite(rig, rig.bones, 12288, [&](float* f) {
             for (int bone = 0; bone < 200; bone += 3) {
-                for (int row = 0; row < 3; ++row) {
-                    f[(bone + row) * 4 + row] = 1;
-                    f[(bone + row) * 4 + 3] = kMudAt[row] - (row == 2 && bone >= 102 ? rig.step : 0);
-                }
+                const bool last = bone >= 102;
+                const float turn = last ? rig.spin / .35f : 0, c = std::cos(turn), s = std::sin(turn);
+                const float hub[2] = {.35f, ((bone % 102) / 3) & 2 ? .5f : -.5f};
+                const float rows[3][4] = {{1, 0, 0, 0}, {0, c, -s, hub[0] - c * hub[0] + s * hub[1]}, {0, s, c, hub[1] - s * hub[0] - c * hub[1]}};
+                std::memcpy(f + bone * 4, rows, sizeof(rows));
+                for (int row = 0; row < 3; ++row) f[(bone + row) * 4 + 3] += kMudAt[row] - (row == 2 && last ? rig.step : 0);
             }
         }), "Mapping the bones failed");
     }
@@ -4185,7 +4188,7 @@ std::string MudLastStatus() {
 }
 
 // expected: 1 clumps, 0 option off, 2 on but without the ground textures, 3 on but the game never made a track shader.
-// Motion blur on tracks and wheels: only there, along their motion, as long as the shutter says, and never through a skirt.
+// Motion blur on tracks and spinning wheels: only there, along their motion, as long as the shutter says, and never through a skirt.
 int CheckTrackBlur(MudRig& rig, PFN_D3DCompile pD3DCompile, bool on) {
     SafeRelease(rig.dsv);
     SafeRelease(rig.depth);
@@ -4226,11 +4229,11 @@ int CheckTrackBlur(MudRig& rig, PFN_D3DCompile pD3DCompile, bool on) {
     CHECK_HR(rig.device->CreateRenderTargetView(finished, nullptr, &rtv), "Picture view failed");
     CHECK_HR(rig.device->CreateShaderResourceView(other, nullptr, &marker), "Marker view failed");
 
-    enum Paint { Upright, Level, Parts };  // stripes of 4 pixels, or the moving parts white on black
+    enum Paint { Upright, Level, Edge };  // stripes of 4 pixels, or the left half dark and the right one bright
     constexpr int kSize = static_cast<int>(kMudSize);
     MudPicture parts;
     std::vector<uint8_t> before(kMudSize * kMudSize * 4), after(before.size());
-    float pace = 1.f / 60;  // seconds of the game's time per frame
+    float pace = 1.f / 100;  // seconds of the game's time per frame
     const auto shown = [&](int x, int y) { return parts.albedo[static_cast<size_t>(y * kSize + x) * 4 + 3] != 0; };
     const auto at = [&](const std::vector<uint8_t>& p, int x, int y) { return static_cast<int>(p[static_cast<size_t>(y * kSize + x) * 4]); };
     const auto frame = [&](bool wheels, Paint paint) {
@@ -4240,7 +4243,7 @@ int CheckTrackBlur(MudRig& rig, PFN_D3DCompile pD3DCompile, bool on) {
         if (MudDraw(rig, wheels, false, true, parts)) return false;
         for (int y = 0; y < kSize; ++y) {
             for (int x = 0; x < kSize; ++x) {
-                const uint8_t v = paint == Parts ? (shown(x, y) && !skirt ? 255 : 0) : ((paint == Upright ? x : y) & 4) ? 200 : 40;
+                const uint8_t v = paint == Edge ? (x < kSize / 2 ? 0 : 255) : ((paint == Upright ? x : y) & 4) ? 200 : 40;
                 uint8_t* p = &before[static_cast<size_t>(y * kSize + x) * 4];
                 p[0] = p[1] = p[2] = v;
                 p[3] = 255;
@@ -4323,8 +4326,10 @@ int CheckTrackBlur(MudRig& rig, PFN_D3DCompile pD3DCompile, bool on) {
         const char* const kind = reversed ? "reversed depth" : "usual depth";
         for (const bool wheels : {true, false}) {
             rig.top = !wheels;
-            rig.step = wheels ? .05f : .025f;  // the upper run moves twice as fast in the world
-            pace = 1.f / 60;
+            const float way = wheels ? .1f : .07f;
+            rig.step = wheels ? 0 : way;
+            rig.spin = wheels ? way : 0;
+            pace = 1.f / 100;
             for (int i = 0; i < 60; ++i) {  // the wheels' mesh and the clock are read a few frames late
                 if (!frame(wheels, Upright)) return 1;
             }
@@ -4334,40 +4339,44 @@ int CheckTrackBlur(MudRig& rig, PFN_D3DCompile pD3DCompile, bool on) {
                 CHECK(anywhere == 0, "Switched off, the blur still changes the picture");
                 continue;
             }
-            CHECK(onParts > 30, "Moving parts are not blurred");
+            CHECK(onParts > (wheels ? 15 : 30), "Moving parts are not blurred");
             CHECK(elsewhere == 0, "The blur reaches beyond the moving parts");
-            if (!frame(wheels, Level)) return 1;
-            change(onParts, elsewhere, anywhere);
-            CHECK(anywhere <= 1, "The blur does not run along the motion");
+            if (wheels) {
+                rig.step = way;
+                rig.spin = 0;
+                if (!frame(wheels, Upright)) return 1;
+                change(onParts, elsewhere, anywhere);
+                CHECK(anywhere == 0, "Wheels that only go along with the tank are blurred");
+            } else {
+                if (!frame(wheels, Level)) return 1;
+                change(onParts, elsewhere, anywhere);
+                CHECK(anywhere <= 1, "The blur does not run along the motion");
 
-            // 6.4 pixels per frame at the nearest side, for 1.25 frames of 1/60 s (50% of 1/24 s): 4 pixels to each side,
-            // squeezed a little because that is over half of the limit in this small picture.
-            for (const float slow : {1.f, .25f}) {  // and the same in a replay at a quarter of its speed
-                rig.step = (wheels ? .05f : .025f) * slow;
-                pace = slow / 60;
-                for (int i = 0; i < 60; ++i) {
-                    if (!frame(wheels, Parts)) return 1;
-                }
-                if (!wheels) continue;
-                // Single pixels are dithered: the furthest one and the mean of many rows. A trail that thins out evenly from one
-                // half to nothing leaves a quarter of its length outside.
-                int furthest = 0;
-                float spill = 0;
-                constexpr int kRows = 40;
-                for (int y = (kSize - kRows) / 2; y < (kSize + kRows) / 2; ++y) {
-                    int left = 0;
-                    while (left < kSize && !shown(left, y)) ++left;
-                    for (int x = 0; x < left; ++x) {
-                        const float v = static_cast<float>(at(after, x, y)) / 255;
-                        spill += v * v / kRows;
-                        if (v > .1f) furthest = std::max(furthest, left - x);
+                for (const float slow : {1.f, .25f}) {  // and the same in a replay at a quarter of its speed
+                    rig.step = way * slow;
+                    pace = slow / 100;
+                    for (int i = 0; i < 60; ++i) {
+                        if (!frame(wheels, Edge)) return 1;
                     }
+                    // How far the edge spreads to each side, in the middle rows: 12 to 13 pixels per frame, for .625 frames of
+                    // 1/100 s (50% of 1/80 s), make 4 pixels to each side.
+                    int left = kSize, right = 0;
+                    for (int y = kSize / 2 - 4; y < kSize / 2 + 4; ++y) {
+                        for (int x = 0; x < kSize; ++x) {
+                            if (std::abs(at(after, x, y) - at(before, x, y)) < 8) continue;
+                            left = std::min(left, x);
+                            right = std::max(right, x);
+                        }
+                    }
+                    left = kSize / 2 - left;
+                    right -= kSize / 2 - 1;
+                    std::printf("track blur, %s, speed %.2f: an edge spreads over %d + %d pixels\n", kind, slow, left, right);
+                    CHECK(left >= 3 && left <= 5 && right >= 3 && right <= 5, "The trail is not as long as the shutter says");
                 }
-                std::printf("track blur, %s, speed %.2f: trail of %d pixels, %.2f in all\n", kind, slow, furthest, spill);
-                CHECK(furthest >= 4 && furthest <= 5 && spill > .7f && spill < 1.3f, "The trail is not as long as the shutter says");
             }
-            rig.step = wheels ? .05f : .025f;
-            pace = 1.f / 60;
+            rig.step = wheels ? 0 : way;
+            rig.spin = wheels ? way : 0;
+            pace = 1.f / 100;
 
             rig.skirt = true;
             rig.gap = .025f;
@@ -4378,13 +4387,13 @@ int CheckTrackBlur(MudRig& rig, PFN_D3DCompile pD3DCompile, bool on) {
             rig.skirt = false;
             CHECK(anywhere == 0, "Parts behind a side skirt are blurred through it");
 
-            rig.step = 0;
+            rig.step = rig.spin = 0;
             if (!frame(wheels, Upright)) return 1;
             change(onParts, elsewhere, anywhere);
             CHECK(anywhere == 0, "Parts that stand still are blurred");
         }
         rig.top = false;
-        rig.step = .025f;
+        rig.step = .05f;
         if (!frame(false, Upright)) return 1;
         change(onParts, elsewhere, anywhere);
         CHECK(anywhere == 0, "The lower run lies on the ground but is blurred");

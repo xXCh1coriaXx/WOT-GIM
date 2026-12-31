@@ -55,7 +55,7 @@ struct ProxyConfig {
     bool trackMud;
     // Motion blur on tracks and road wheels only (track_blur.cpp).
     bool trackBlur;
-    unsigned int trackBlurStrength;  // tenths of 1/24 s that the shutter is open
+    unsigned int trackBlurStrength;  // tenths of 1/80 s that the shutter is open
 };
 
 constexpr unsigned int FWD_EXPORT_COUNT = 49;

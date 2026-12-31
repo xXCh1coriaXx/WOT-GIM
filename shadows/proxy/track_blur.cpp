@@ -16,11 +16,12 @@ using track_mud::Kind;
 
 // Sizes and places as in track_mud.cpp, which checks them against each shader's reflection data.
 constexpr UINT kViewSize = 1184, kFrameSize = 1136, kFrameTime = 32;
-constexpr UINT kInstanceSlot = 9, kInstanceStride = 36, kLinkStride = 32, kWheelStride = 40, kBonesSlot = 12;
+constexpr UINT kInstanceSlot = 9, kInstanceStride = 36, kLinkStride = 32, kWheelStride = 40, kHubSlot = 12;
 constexpr UINT kMaxCapture = 8u << 20;
 constexpr uint32_t kGradingGapMs = 1000;  // no finished picture for this long: nothing would use the motion
+constexpr UINT kCell = 8;                 // CELL in track_blur.hlsl
 constexpr float kLongest = .03f;          // half of the longest trail, as a share of the picture's height
-constexpr float kFilmFrame = 1.0f / 24;   // seconds. A strength of 100% keeps the shutter open for all of it
+constexpr float kLongestShutter = 1.0f / 80;  // seconds, at a strength of 100%
 constexpr float kMostFrames = 40;         // that one exposure can last
 
 struct Constants {
@@ -35,22 +36,27 @@ struct Job {
     volatile LONG owners = 1, done = 0;
     std::vector<uint8_t> vertices;
     std::vector<uint16_t> indices;
-    uint32_t bones[8] = {};
+    float hubs[256][4] = {};  // per bone: the middle of its wheel, 1
+    bool any = false;
     void Drop() {
         if (InterlockedDecrement(&owners) == 0) delete this;
     }
 };
 
-void CALLBACK FindRoundBones(PTP_CALLBACK_INSTANCE, void* context) {
+void CALLBACK FindHubs(PTP_CALLBACK_INSTANCE, void* context) {
     Job* job = static_cast<Job*>(context);
     const track_mud::Chassis chassis =
         track_mud::ReadChassis(job->vertices.data(), job->vertices.size() / kWheelStride, job->indices.data(), job->indices.size());
-    for (const track_mud::Wheel& w : chassis.wheels) job->bones[w.bone >> 5] |= 1u << (w.bone & 31);
+    for (const track_mud::Wheel& w : chassis.wheels) {
+        const float hub[4] = {w.x, w.y, w.z, 1};
+        std::memcpy(job->hubs[w.bone], hub, sizeof(hub));
+        job->any = true;
+    }
     InterlockedExchange(&job->done, 1);
     job->Drop();
 }
 
-// One wheel mesh of the game and which of its bones carry a round wheel.
+// One wheel mesh of the game and where its wheels turn.
 struct Wheels {
     enum Stage { New, CopyIndices, CopyVertices, Reading, Ready, None };
     ID3D11Buffer *vb = nullptr, *ib = nullptr;
@@ -60,12 +66,12 @@ struct Wheels {
     uint32_t usedFrame = 0;
     ID3D11Buffer* staging = nullptr;
     Job* job = nullptr;
-    ID3D11Buffer* bones = nullptr;
+    ID3D11Buffer* hubs = nullptr;
     void Release() {
         SafeRelease(vb);
         SafeRelease(ib);
         SafeRelease(staging);
-        SafeRelease(bones);
+        SafeRelease(hubs);
         if (job) job->Drop();
         *this = Wheels();
     }
@@ -91,6 +97,7 @@ struct SavedTargets {
     ID3D11RasterizerState* raster = nullptr;
     ID3D11VertexShader* vs = nullptr;
     ID3D11PixelShader* ps = nullptr;
+    ID3D11Buffer* hubs = nullptr;  // what the game has there
 
     void Get(ID3D11DeviceContext* ctx) {
         ctx->OMGetRenderTargets(ARRAYSIZE(targets), targets, &depth);
@@ -99,6 +106,7 @@ struct SavedTargets {
         ctx->RSGetState(&raster);
         ctx->VSGetShader(&vs, nullptr, nullptr);
         ctx->PSGetShader(&ps, nullptr, nullptr);
+        ctx->VSGetConstantBuffers(kHubSlot, 1, &hubs);
     }
     void Set(ID3D11DeviceContext* ctx) {
         UINT count = 0;
@@ -111,6 +119,7 @@ struct SavedTargets {
         ctx->RSSetState(raster);
         ctx->VSSetShader(vs, nullptr, 0);
         ctx->PSSetShader(ps, nullptr, 0);
+        ctx->VSSetConstantBuffers(kHubSlot, 1, &hubs);
         for (ID3D11RenderTargetView*& t : targets) SafeRelease(t);
         SafeRelease(depth);
         SafeRelease(blend);
@@ -118,6 +127,7 @@ struct SavedTargets {
         SafeRelease(raster);
         SafeRelease(vs);
         SafeRelease(ps);
+        SafeRelease(hubs);
     }
 };
 
@@ -136,7 +146,7 @@ struct State {
     ID3D11Device* device;
     bool broken = false, made = false, logged = false, loggedTime = false;
     ID3D11VertexShader *linkVs = nullptr, *wheelVs = nullptr, *linkClumpVs = nullptr, *wheelClumpVs = nullptr, *wholeVs = nullptr, *tileVs = nullptr;
-    ID3D11PixelShader *movingPs = nullptr, *tilesPs = nullptr, *aroundPs = nullptr, *blurPs = nullptr;
+    ID3D11PixelShader *movingPs = nullptr, *cellsPs = nullptr, *tilesPs = nullptr, *aroundPs = nullptr, *blurPs = nullptr;
     ID3D11InputLayout *linkLayout = nullptr, *wheelLayout = nullptr;
     ID3D11Buffer *constants = nullptr, *view = nullptr;
     ID3D11DepthStencilState *less = nullptr, *greater = nullptr, *noDepth = nullptr;
@@ -151,13 +161,14 @@ struct State {
     // This frame's motion.
     bool fresh = false;  // drawn into and not used yet
     bool mud = false;    // the last redraw went well, so the mud on the same part may follow
+    ID3D11Buffer* hubs = nullptr;  // of that part, null for links. Owned by `wheels`
     cinema::Target moved, depth;
     ID3D11Texture2D* scene = nullptr;  // the game's depth buffer
     ID3D11ShaderResourceView* sceneView = nullptr;
     bool floatDepth = false;
     D3D11_VIEWPORT area = {};
 
-    cinema::Target picture, tiles, around;
+    cinema::Target picture, cells, tiles, around;
     UINT width = 0, height = 0;
     DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
     float longest = 0;
@@ -204,6 +215,7 @@ struct State {
                   SUCCEEDED(CREATE_PROXY_SHADER(device, CreateVertexShader, kTrackBlurVs, &wholeVs)) &&
                   SUCCEEDED(CREATE_PROXY_SHADER(device, CreateVertexShader, kTrackBlurTileVs, &tileVs)) &&
                   SUCCEEDED(CREATE_PROXY_SHADER(device, CreatePixelShader, kTrackBlurMovingPs, &movingPs)) &&
+                  SUCCEEDED(CREATE_PROXY_SHADER(device, CreatePixelShader, kTrackBlurCellsPs, &cellsPs)) &&
                   SUCCEEDED(CREATE_PROXY_SHADER(device, CreatePixelShader, kTrackBlurTilesPs, &tilesPs)) &&
                   SUCCEEDED(CREATE_PROXY_SHADER(device, CreatePixelShader, kTrackBlurAroundPs, &aroundPs)) &&
                   SUCCEEDED(CREATE_PROXY_SHADER(device, CreatePixelShader, kTrackBlurPs, &blurPs)) &&
@@ -333,8 +345,8 @@ struct State {
         return true;
     }
 
-    // Which bones carry a wheel: null until that is known, or when there are none (gun barrels use the same shader).
-    ID3D11Buffer* RoundBones(ID3D11DeviceContext* ctx, ID3D11Buffer* vb, UINT vbOffset, ID3D11Buffer* ib, UINT ibOffset, UINT start, UINT count,
+    // The middle of each wheel, by bone: null until that is known, or when there are no wheels (gun barrels use the same shader).
+    ID3D11Buffer* Hubs(ID3D11DeviceContext* ctx, ID3D11Buffer* vb, UINT vbOffset, ID3D11Buffer* ib, UINT ibOffset, UINT start, UINT count,
                              INT base, uint32_t frame) {
         Wheels *w = nullptr, *oldest = &wheels[0];
         for (Wheels& each : wheels) {
@@ -366,7 +378,7 @@ struct State {
             if (w->job) w->job->Drop();
             w->job = nullptr;
         }
-        return w->bones;
+        return w->hubs;
     }
 
     // One step per draw. False: this mesh stays sharp.
@@ -377,11 +389,9 @@ struct State {
         }
         if (w.stage == Wheels::Reading) {
             if (!__atomic_load_n(&w.job->done, __ATOMIC_ACQUIRE)) return true;
-            uint32_t any = 0;
-            for (uint32_t b : w.job->bones) any |= b;
-            const D3D11_BUFFER_DESC desc = {sizeof(w.job->bones), D3D11_USAGE_IMMUTABLE, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
-            const D3D11_SUBRESOURCE_DATA data = {w.job->bones, 0, 0};
-            if (!any || FAILED(device->CreateBuffer(&desc, &data, &w.bones))) return false;
+            const D3D11_BUFFER_DESC desc = {sizeof(w.job->hubs), D3D11_USAGE_IMMUTABLE, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
+            const D3D11_SUBRESOURCE_DATA data = {w.job->hubs, 0, 0};
+            if (!w.job->any || FAILED(device->CreateBuffer(&desc, &data, &w.hubs))) return false;
             w.stage = Wheels::Ready;
             w.job->Drop();
             w.job = nullptr;
@@ -414,7 +424,7 @@ struct State {
         SafeRelease(w.staging);
         w.stage = Wheels::Reading;
         InterlockedIncrement(&w.job->owners);
-        if (TrySubmitThreadpoolCallback(FindRoundBones, w.job, nullptr)) return true;
+        if (TrySubmitThreadpoolCallback(FindHubs, w.job, nullptr)) return true;
         w.job->Drop();
         return false;
     }
@@ -469,6 +479,7 @@ struct State {
     bool EnsurePicture(UINT w, UINT h, DXGI_FORMAT f) {
         if (picture.texture && w == width && h == height && f == format) return true;
         picture.Release();
+        cells.Release();
         tiles.Release();
         around.Release();
         width = w;
@@ -477,7 +488,9 @@ struct State {
         longest = floorf(kLongest * static_cast<float>(h));
         if (longest < 4) longest = 4;
         const UINT across = static_cast<UINT>(ceilf(static_cast<float>(w) / longest)), down = static_cast<UINT>(ceilf(static_cast<float>(h) / longest));
-        const bool ok = picture.Create(device, w, h, f) && tiles.Create(device, across, down, DXGI_FORMAT_R16G16_FLOAT) &&
+        const UINT cellsAcross = (w + kCell - 1) / kCell, cellsDown = (h + kCell - 1) / kCell;
+        const bool ok = picture.Create(device, w, h, f) && cells.Create(device, cellsAcross, cellsDown, DXGI_FORMAT_R16G16_FLOAT) &&
+                        tiles.Create(device, across, down, DXGI_FORMAT_R16G16_FLOAT) &&
                         around.Create(device, across, down, DXGI_FORMAT_R16G16_FLOAT);
         if (!ok) Fail("the finished picture cannot be copied");
         return ok;
@@ -520,7 +533,7 @@ struct State {
         c.area[3] = area.Height;
         c.size[0] = static_cast<float>(w);
         c.size[1] = static_cast<float>(h);
-        c.shutter = static_cast<float>(GetProxyConfig().trackBlurStrength) * .1f * kFilmFrame / step;
+        c.shutter = static_cast<float>(GetProxyConfig().trackBlurStrength) * .1f * kLongestShutter / step;
         if (c.shutter > kMostFrames) c.shutter = kMostFrames;
         c.longest = longest;
         ctx->UpdateSubresource(constants, 0, nullptr, &c, 0, 0);
@@ -566,7 +579,9 @@ struct State {
             ctx->RSSetViewports(1, &viewport);
         };
         const float across = ceilf(c.size[0] / longest), down = ceilf(c.size[1] / longest);
-        pass(tilesPs, tiles.rtv, nullptr, across, down);
+        pass(cellsPs, cells.rtv, nullptr, static_cast<float>((w + kCell - 1) / kCell), static_cast<float>((h + kCell - 1) / kCell));
+        ctx->Draw(3, 0);
+        pass(tilesPs, tiles.rtv, cells.srv, across, down);
         ctx->Draw(3, 0);
         pass(aroundPs, around.rtv, tiles.srv, across, down);
         ctx->Draw(3, 0);
@@ -607,10 +622,10 @@ struct State {
     }
 
     void Release() {
-        IUnknown* all[] = {linkVs, wheelVs, linkClumpVs, wheelClumpVs, wholeVs, tileVs, movingPs, tilesPs, aroundPs, blurPs, linkLayout,
+        IUnknown* all[] = {linkVs, wheelVs, linkClumpVs, wheelClumpVs, wholeVs, tileVs, movingPs, cellsPs, tilesPs, aroundPs, blurPs, linkLayout,
                            wheelLayout, constants, view, less, greater, noDepth, scene, sceneView};
         for (IUnknown* each : all) SafeRelease(each);
-        for (cinema::Target* t : {&moved, &depth, &picture, &tiles, &around}) t->Release();
+        for (cinema::Target* t : {&moved, &depth, &picture, &cells, &tiles, &around}) t->Release();
         for (Raster& r : rasters) {
             SafeRelease(r.game);
             SafeRelease(r.biased);
@@ -683,21 +698,18 @@ void Pass::AfterDrawSlow(ID3D11Device* device, ID3D11DeviceContext* ctx, UINT in
     if (link) ctx->IAGetVertexBuffers(kInstanceSlot, 1, &instanceVb, &instanceStride, &instanceOffset);
     ok = vb && ib && vbStride == (link ? kLinkStride : kWheelStride) && format == DXGI_FORMAT_R16_UINT &&
          (!link || (instanceVb && instanceStride == kInstanceStride));
-    ID3D11Buffer* bones = ok && !link ? state.RoundBones(ctx, vb, vbOffset, ib, ibOffset, start, indexCount, base, m_frame) : nullptr;
-    if (ok && (link || bones) && state.Begin(ctx, link ? state.linkVs : state.wheelVs)) {
+    ID3D11Buffer* hubs = ok && !link ? state.Hubs(ctx, vb, vbOffset, ib, ibOffset, start, indexCount, base, m_frame) : nullptr;
+    if (ok && (link || hubs) && state.Begin(ctx, link ? state.linkVs : state.wheelVs)) {
         ID3D11InputLayout* layout = nullptr;
-        ID3D11Buffer* gameBones = nullptr;
         ctx->IAGetInputLayout(&layout);
-        ctx->VSGetConstantBuffers(kBonesSlot, 1, &gameBones);
         ctx->IASetInputLayout(link ? state.linkLayout : state.wheelLayout);
-        if (bones) ctx->VSSetConstantBuffers(kBonesSlot, 1, &bones);
+        if (hubs) ctx->VSSetConstantBuffers(kHubSlot, 1, &hubs);
         ctx->DrawIndexedInstanced(indexCount, instances, start, base, startInstance);
-        if (bones) ctx->VSSetConstantBuffers(kBonesSlot, 1, &gameBones);
         ctx->IASetInputLayout(layout);
         SafeRelease(layout);
-        SafeRelease(gameBones);
         state.saved.Set(ctx);
         state.mud = true;
+        state.hubs = hubs;
     }
     SafeRelease(vb);
     SafeRelease(ib);
@@ -705,7 +717,9 @@ void Pass::AfterDrawSlow(ID3D11Device* device, ID3D11DeviceContext* ctx, UINT in
 }
 
 bool Pass::BeginMud(ID3D11DeviceContext* ctx) {
-    return m_state && m_state->mud && m_state->Begin(ctx, m_kind == Kind::Link ? m_state->linkClumpVs : m_state->wheelClumpVs);
+    if (!m_state || !m_state->mud || !m_state->Begin(ctx, m_kind == Kind::Link ? m_state->linkClumpVs : m_state->wheelClumpVs)) return false;
+    if (m_state->hubs) ctx->VSSetConstantBuffers(kHubSlot, 1, &m_state->hubs);
+    return true;
 }
 
 void Pass::EndMud(ID3D11DeviceContext* ctx) { m_state->saved.Set(ctx); }

@@ -244,6 +244,7 @@ SHADERS = {
         ("kTrackBlurMovingPs", "track_blur.hlsl", "ps_moving", "ps_5_0", ("REDRAW",)),
         ("kTrackBlurVs", "track_blur.hlsl", "vs_whole", "vs_5_0", ()),
         ("kTrackBlurTileVs", "track_blur.hlsl", "vs_tile", "vs_5_0", ()),
+        ("kTrackBlurCellsPs", "track_blur.hlsl", "ps_cells", "ps_5_0", ()),
         ("kTrackBlurTilesPs", "track_blur.hlsl", "ps_tiles", "ps_5_0", ()),
         ("kTrackBlurAroundPs", "track_blur.hlsl", "ps_around", "ps_5_0", ()),
         ("kTrackBlurPs", "track_blur.hlsl", "ps_blur", "ps_5_0", ()),
