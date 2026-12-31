@@ -160,9 +160,9 @@ import { patchDayLine } from "./apply.js";
       detail: "SSR-020 holdout ratio 0.786× when combined with Better reflections. On its own it costs slightly more GPU time than stock water reflections.",
     },
     wet_tank_shading: {
-      gpu: "+0.03 ms GPU (wet tank)",
-      scope: "One saved frame · RX 9070 XT · 1440p",
-      detail: "Tank drawing 0.357 ms vs 0.324 ms stock with one tank wet as in deep water, about 0.022 ms more than stock while it dries. Several wet tanks close by cost more. Live FPS not measured.",
+      gpu: "+0.02 to 0.03 ms GPU (wet tank)",
+      scope: "Two saved frames · RX 9070 XT · 1440p",
+      detail: "Tank drawing 0.346 ms vs 0.324 ms stock with one tank wet as in deep water, about 0.029 ms more than stock while it climbs out and 0.020 ms while it dries. Several wet tanks close by cost more. Live FPS not measured.",
     },
     fast_taa: {
       vram: "~70 MB VRAM (1440p)",

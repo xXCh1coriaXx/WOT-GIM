@@ -1,11 +1,13 @@
 """The wet hull shaders: which game shaders are changed, and what every one of them must keep."""
 
 import os
+import re
 import unittest
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from struct import pack, unpack
+from types import SimpleNamespace
 from zipfile import ZipFile
 
 from shadows import build, wet_shading as wet
@@ -235,6 +237,27 @@ class WetShadingTests(unittest.TestCase):
                     read.setdefault(t[positions[0]] - wet.FIRST_PATCH_INPUT, set()).update(wet._component(t[start], c) for c in channels)
         every = {0, 1, 2, 3}  # finish and normal are copied whole, the patch stores only what it filled
         self.assertEqual(read, {0: every, 1: every, 2: every, 3: {0, 3}, 4: every, 5: {0, 1}})
+
+    def test_water_pours_off_only_while_the_tank_leaves_deep_water(self):
+        source = wet.SOURCE.read_text(encoding="utf-8")
+        level, = re.findall(r"#define SHEET_LEVEL ([\d.]+)", source)
+        formula, = re.findall(r"float pour = (.+);", source)
+        self.assertEqual(source.count("[branch] if (pour > 0)"), 1)
+        code = compile(formula.replace("SHEET_LEVEL", level), "wet_shading.hlsl", "eval")
+
+        def pour(depth, lingering):
+            return eval(code, {"saturate": lambda x: min(max(x, 0.0), 1.0), "dirtWet": SimpleNamespace(z=depth, w=lingering)})
+
+        self.assertGreater(pour(.3, .44), .5)   # climbing out
+        self.assertGreater(pour(.1, .44), .5)
+        self.assertEqual(pour(0, .44), 0)       # out
+        for depth in (.1, .2, .47, 1):
+            self.assertEqual(pour(depth, depth), 0)  # standing in water
+            self.assertEqual(pour(depth, .35), 0)    # 16 s later, stopped in a ford
+
+    def test_the_shader_only_reads_the_two_levels_of_the_wetness(self):
+        """The game and the track mud option change x and y of ``g_dirtWetParams``."""
+        self.assertEqual(set(re.findall(r"dirtWet\.(\w+)", wet.SOURCE.read_text(encoding="utf-8"))), {"z", "w"})
 
     def test_wheels_only_get_the_wet_line_and_other_constants(self):
         for blob in wet_stages(self.stock[effect("wheel_skinned")]):
