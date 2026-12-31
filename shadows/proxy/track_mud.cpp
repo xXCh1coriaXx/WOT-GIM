@@ -30,7 +30,7 @@ constexpr uint32_t kReportMs = 1000, kStatusHoldMs = 5000;
 constexpr uint32_t kMaxCapture = 8u << 20;
 
 constexpr uint32_t kTileMagic = 0x54544757u;  // "WGTT", written by shadows/track_mud_tiles.py
-constexpr uint32_t kTileVersion = 1u, kTiles = 5u, kSoilTile = 4u;
+constexpr uint32_t kTileVersion = 2u, kTiles = 7u;
 constexpr uint32_t kTileSize = 1024, kTileMips = 11, kTileHeights = 256 * 256, kTileBytes = 1398128;
 
 struct TileHeader {
@@ -42,20 +42,48 @@ struct TileHeader {
 struct Look {
     float colA[4], colB[4], gloss[4], noise[4], edge[4], misc[4];
 };
-// Order of Material. Fields as in track_mud.hlsl; colA.w comes from the vehicle.
+// One per tile: the map materials in the order of Material, then soil on snow maps, grass and stones. Fields as in track_mud.hlsl.
+constexpr uint32_t kSnowSoilTile = 4, kGrassTile = 5, kRockTile = 6;
 constexpr Look kLooks[] = {
     {{.235f, .200f, .160f, 0}, {.405f, .350f, .280f, .8f}, {.14f, .08f, .60f, .62f}, {330, 1.1f, 11, 4.2f}, {.75f, .60f, .38f, .010f}, {0, .25f, 0, .003f}},
     {{.270f, .220f, .165f, 0}, {.460f, .385f, .295f, .9f}, {.08f, .05f, .12f, .25f}, {380, 1.2f, 11, 5.0f}, {.75f, .45f, .40f, .009f}, {0, .10f, 0, .003f}},
     {{.620f, .670f, .740f, 0}, {.900f, .920f, .940f, .6f}, {.22f, .16f, .25f, .42f}, {420, .55f, 13, 4.5f}, {.40f, .22f, .55f, .005f}, {0, .04f, 0, .003f}},
     {{.270f, .215f, .155f, 0}, {.560f, .465f, .360f, .8f}, {.07f, .04f, .04f, .14f}, {700, 1.0f, 15, 4.5f}, {.70f, .50f, .28f, .006f}, {0, .04f, 0, .003f}},
+    {{.200f, .160f, .115f, 0}, {.330f, .265f, .195f, 1}, {.22f, .16f, .30f, .42f}, {420, .55f, 13, 5.8f}, {.60f, .40f, .55f, .005f}, {0, .04f, 0, .003f}},
+    {{.170f, .155f, .090f, 0}, {.325f, .305f, .165f, .85f}, {.13f, .08f, .15f, .30f}, {380, 1.2f, 11, 2.6f}, {.60f, .70f, .38f, .009f}, {0, .12f, 0, .003f}},
+    {{.270f, .250f, .220f, 0}, {.480f, .450f, .405f, .85f}, {.10f, .05f, .06f, .20f}, {380, 1.2f, 11, 3.4f}, {.60f, .45f, .40f, .010f}, {0, .06f, 0, .003f}},
 };
-static_assert(sizeof(kLooks) / sizeof(kLooks[0]) == static_cast<size_t>(Material::Count), "one look per material");
+static_assert(sizeof(kLooks) / sizeof(kLooks[0]) == kTiles, "one look per tile");
 
-struct Constants {
+struct Layer {
     Look look;
-    float tileMean[4], tileHeight[4], state[4];
+    float mean[4];    // w = tile
+    float height[4];  // scale, bias
 };
-static_assert(sizeof(Constants) == 144, "cbuffer Mud");
+struct Constants {
+    Layer layers[kGrounds];
+    float cuts[2][4];  // where the shares end on the left and right side: soil, grass, sand, rock. Snow takes the rest.
+    float state[4];
+    float shape[4];  // swell and patch frequency of the map's own material
+};
+static_assert(sizeof(Constants) == 704, "cbuffer Mud");
+
+// How a ground looks on this map.
+Layer LayerOf(int ground, uint32_t material, const TileHeader* tiles, const float* tint) {
+    const auto of = [](Material m) { return static_cast<uint32_t>(m); };
+    const uint32_t soil = material == of(Material::Snow) ? kSnowSoilTile : material == of(Material::Mud) ? of(Material::Mud) : of(Material::Dry);
+    const uint32_t byGround[kGrounds] = {soil, kGrassTile, of(Material::Sand), kRockTile, of(Material::Snow)};
+    const uint32_t tile = byGround[ground];
+    Layer layer = {kLooks[tile], {}, {tiles[tile].scale, tiles[tile].bias}};
+    layer.mean[3] = static_cast<float>(tile);
+    for (int k = 0; k < 3; ++k) {
+        layer.mean[k] = tiles[tile].mean[k];
+        if (tile != material) continue;  // the map's colour belongs to its own material
+        layer.look.colA[k] *= tint[k];
+        layer.look.colB[k] *= tint[k];
+    }
+    return layer;
+}
 
 uint64_t UnixMs() {
     FILETIME ft;
@@ -263,8 +291,8 @@ struct State {
     uint32_t tileMaterial = 0;
     Tile tile;
     TileHeader tileHeaders[kTiles] = {};
-    std::vector<uint8_t> tileData[2];
-    ID3D11ShaderResourceView* tiles[2] = {};
+    std::vector<uint8_t> tileData;
+    ID3D11ShaderResourceView* tiles = nullptr;
 
     // Pipeline
     bool pipelineTried = false, pipelineReady = false;
@@ -290,8 +318,8 @@ struct State {
     explicit State(ID3D11Device* d) : device(d) { device->AddRef(); }
     ~State() {
         ClearShapes();
+        SafeRelease(tiles);
         for (int i = 0; i < 2; ++i) {
-            SafeRelease(tiles[i]);
             SafeRelease(vs[i]);
             SafeRelease(ps[i]);
             SafeRelease(layout[i]);
@@ -454,34 +482,30 @@ struct State {
             tile.height.resize(kTileHeights);
             for (uint32_t i = 0; i < kTileHeights; ++i) tile.height[i] = heights[i] / 32.0f;
         }
-        const uint32_t which[2] = {mat, kSoilTile};
-        for (int i = 0; i < 2 && ok; ++i) {
-            tileData[i].resize(kTileBytes);
-            ok = read(base + static_cast<uint64_t>(which[i]) * head[3] + kTileHeights, tileData[i].data(), kTileBytes);
+        if (ok) tileData.resize(kTiles * kTileBytes);
+        for (uint32_t i = 0; i < kTiles && ok; ++i) {
+            ok = read(base + static_cast<uint64_t>(i) * head[3] + kTileHeights, tileData.data() + i * kTileBytes, kTileBytes);
         }
         CloseHandle(file);
         return ok && (uploadHere || UploadTiles());
     }
 
     bool UploadTiles() {
-        D3D11_TEXTURE2D_DESC desc = {kTileSize, kTileSize, kTileMips, 1, DXGI_FORMAT_BC3_UNORM, {1, 0}, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0};
-        for (int i = 0; i < 2; ++i) {
-            if (tileData[i].size() != kTileBytes) return false;
-            D3D11_SUBRESOURCE_DATA mips[kTileMips] = {};
-            uint32_t at = 0;
-            for (uint32_t m = 0; m < kTileMips; ++m) {
-                const uint32_t blocks = (kTileSize >> m) > 4 ? (kTileSize >> m) / 4 : 1;
-                mips[m] = {tileData[i].data() + at, blocks * 16, 0};
-                at += blocks * blocks * 16;
-            }
-            ID3D11Texture2D* texture = nullptr;
-            bool ok = at == kTileBytes && SUCCEEDED(device->CreateTexture2D(&desc, mips, &texture)) &&
-                      SUCCEEDED(device->CreateShaderResourceView(texture, nullptr, &tiles[i]));
-            SafeRelease(texture);
-            std::vector<uint8_t>().swap(tileData[i]);
-            if (!ok) return false;
+        D3D11_TEXTURE2D_DESC desc = {kTileSize, kTileSize, kTileMips, kTiles, DXGI_FORMAT_BC3_UNORM, {1, 0}, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0};
+        if (tileData.size() != kTiles * kTileBytes) return false;
+        D3D11_SUBRESOURCE_DATA mips[kTiles * kTileMips] = {};
+        uint32_t at = 0;
+        for (uint32_t i = 0; i < kTiles * kTileMips; ++i) {
+            const uint32_t size = kTileSize >> i % kTileMips, blocks = size > 4 ? size / 4 : 1;
+            mips[i] = {tileData.data() + at, blocks * 16, 0};
+            at += blocks * blocks * 16;
         }
-        return true;
+        ID3D11Texture2D* texture = nullptr;
+        const bool ok = at == tileData.size() && SUCCEEDED(device->CreateTexture2D(&desc, mips, &texture)) &&
+                        SUCCEEDED(device->CreateShaderResourceView(texture, nullptr, &tiles));
+        SafeRelease(texture);
+        std::vector<uint8_t>().swap(tileData);
+        return ok;
     }
 
     // ---- shared memory ----
@@ -744,15 +768,14 @@ struct State {
         Queue({Job::Build, &s, own, material}, own != 0);
     }
 
-    // A new map can need another tile.
+    // The mesh is shaped by the tile of the map's own material.
     void CheckTiles() {
         if (tileState < 2 || tileMaterial == material) return;
         AcquireSRWLockExclusive(&lock);
         const bool idle = !busy && jobs.empty();
         ReleaseSRWLockExclusive(&lock);
         if (!idle) return;
-        SafeRelease(tiles[0]);
-        SafeRelease(tiles[1]);
+        SafeRelease(tiles);
         tileState = 0;
     }
 
@@ -1101,7 +1124,7 @@ void Pass::AfterDrawSlow(ID3D11DeviceContext* ctx, UINT indexCount, UINT instanc
         state.progress.ready |= built->state == 3;
         state.progress.noMesh |= built->state == 4;
     }
-    if (state.uploadHere && state.tileState == 2 && !state.tiles[0] && !state.UploadTiles()) state.tileState = 3;
+    if (state.uploadHere && state.tileState == 2 && !state.tiles && !state.UploadTiles()) state.tileState = 3;
 
     float amounts[2];
     for (int i = 0; i < 2; ++i) amounts[i] = Clamp01(link ? vehicle.links[m_side] : vehicle.wheels[i]);
@@ -1144,21 +1167,16 @@ void Pass::AfterDrawSlow(ID3D11DeviceContext* ctx, UINT indexCount, UINT instanc
         while (bucket + 1 < kBuckets && most > kBucketStart[bucket + 1]) ++bucket;
 
         Constants c = {};
-        c.look = kLooks[state.material];
-        for (int k = 0; k < 3; ++k) {
-            c.look.colA[k] *= state.shm.tint[k];
-            c.look.colB[k] *= state.shm.tint[k];
-            c.tileMean[k] = state.tileHeaders[state.material].mean[k];
-        }
-        c.look.colA[3] = Clamp01(vehicle.soil);
-        c.tileHeight[0] = state.tileHeaders[state.material].scale;
-        c.tileHeight[1] = state.tileHeaders[state.material].bias;
-        c.tileHeight[2] = state.tileHeaders[kSoilTile].scale;
-        c.tileHeight[3] = state.tileHeaders[kSoilTile].bias;
+        for (int k = 0; k < kGrounds; ++k) c.layers[k] = LayerOf(k, state.material, state.tileHeaders, state.shm.tint);
         for (int i = 0; i < 2; ++i) {
+            const int side = link ? m_side : i;
             c.state[i] = amounts[i] * fade;
-            c.state[2 + i] = Clamp01(vehicle.wet[link ? m_side : i]);
+            c.state[2 + i] = Clamp01(vehicle.wet[side]);
+            float sum = 0;
+            for (int k = 0; k < kSnow; ++k) c.cuts[i][k] = Clamp01(sum += Clamp01(vehicle.mix[side][k]));
         }
+        c.shape[0] = kLooks[state.material].misc[3];
+        c.shape[1] = kLooks[state.material].noise[2];
 
         ID3D11RasterizerState* gameRaster = nullptr;
         ctx->RSGetState(&gameRaster);
@@ -1172,14 +1190,14 @@ void Pass::AfterDrawSlow(ID3D11DeviceContext* ctx, UINT indexCount, UINT instanc
             ID3D11PixelShader* gamePs = nullptr;
             ID3D11InputLayout* gameLayout = nullptr;
             ID3D11Buffer *gameVsCb = nullptr, *gamePsCb = nullptr;
-            ID3D11ShaderResourceView* gameTiles[2] = {};
+            ID3D11ShaderResourceView* gameTiles = nullptr;
             ID3D11SamplerState* gameSampler = nullptr;
             ctx->VSGetShader(&gameVs, nullptr, nullptr);
             ctx->PSGetShader(&gamePs, nullptr, nullptr);
             ctx->IAGetInputLayout(&gameLayout);
             ctx->VSGetConstantBuffers(13, 1, &gameVsCb);
             ctx->PSGetConstantBuffers(13, 1, &gamePsCb);
-            ctx->PSGetShaderResources(20, 2, gameTiles);
+            ctx->PSGetShaderResources(20, 1, &gameTiles);
             ctx->PSGetSamplers(10, 1, &gameSampler);
 
             const int part = link ? 0 : 1;
@@ -1191,7 +1209,7 @@ void Pass::AfterDrawSlow(ID3D11DeviceContext* ctx, UINT indexCount, UINT instanc
             ctx->PSSetShader(state.ps[level ? 1 : 0], nullptr, 0);
             ctx->VSSetConstantBuffers(13, 1, &state.constants);
             ctx->PSSetConstantBuffers(13, 1, &state.constants);
-            ctx->PSSetShaderResources(20, 2, state.tiles);
+            ctx->PSSetShaderResources(20, 1, &state.tiles);
             ctx->PSSetSamplers(10, 1, &state.sampler);
             ctx->RSSetState(culled);
             if (link) {
@@ -1222,7 +1240,7 @@ void Pass::AfterDrawSlow(ID3D11DeviceContext* ctx, UINT indexCount, UINT instanc
 
             ctx->RSSetState(gameRaster);
             ctx->PSSetSamplers(10, 1, &gameSampler);
-            ctx->PSSetShaderResources(20, 2, gameTiles);
+            ctx->PSSetShaderResources(20, 1, &gameTiles);
             ctx->PSSetConstantBuffers(13, 1, &gamePsCb);
             ctx->VSSetConstantBuffers(13, 1, &gameVsCb);
             ctx->PSSetShader(gamePs, nullptr, 0);
@@ -1235,8 +1253,7 @@ void Pass::AfterDrawSlow(ID3D11DeviceContext* ctx, UINT indexCount, UINT instanc
             SafeRelease(gameLayout);
             SafeRelease(gameVsCb);
             SafeRelease(gamePsCb);
-            SafeRelease(gameTiles[0]);
-            SafeRelease(gameTiles[1]);
+            SafeRelease(gameTiles);
             SafeRelease(gameSampler);
         }
         SafeRelease(gameRaster);

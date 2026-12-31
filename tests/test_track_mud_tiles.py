@@ -37,7 +37,7 @@ class TrackMudTiles(unittest.TestCase):
         self.pack("01_karelia.pkg", self.names[4:])
         data = tiles.make_tiles(self.client)
         self.assertEqual(len(data), tiles.FILE_BYTES)
-        self.assertEqual(struct.unpack_from("<4I", data), (tiles.MAGIC, tiles.VERSION, 5, tiles.TILE_BYTES))
+        self.assertEqual(struct.unpack_from("<4I", data), (tiles.MAGIC, tiles.VERSION, 7, tiles.TILE_BYTES))
         for i, (colour, height, _) in enumerate(tiles.TILES):
             at = 16 + 32 * len(tiles.TILES) + i * tiles.TILE_BYTES + tiles.HEIGHT_SIZE**2
             block = data[at:at + 16]

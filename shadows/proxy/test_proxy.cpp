@@ -3610,6 +3610,7 @@ int CheckCopies(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder) {
 
 // ---- 3D track mud: a made-up track and four wheels, drawn with the game's constant buffer layout ----
 struct MudRig {
+    float mix[2][5] = {{1, 0, 0, 0, 0}, {1, 0, 0, 0, 0}};  // left and right: soil, grass, sand, rock, snow
     ID3D11Device* device = nullptr;
     ID3D11DeviceContext* ctx = nullptr;
     ID3D11VertexShader* vs[2] = {};
@@ -3786,7 +3787,7 @@ void MudPublish(MudRig& rig, float amount, uint32_t session, uint32_t ageMs = 0,
     volatile LONG* const seq = reinterpret_cast<volatile LONG*>(rig.shm + 12);
     InterlockedIncrement(seq);
     u[0] = 0x4D544757u;
-    u[1] = 1;
+    u[1] = 2;
     u[2] = GetCurrentProcessId();
     std::memcpy(rig.shm + 16, &ms, 8);
     u[6] = active;
@@ -3798,8 +3799,9 @@ void MudPublish(MudRig& rig, float amount, uint32_t session, uint32_t ageMs = 0,
     std::memcpy(rig.shm + 40, rest, sizeof(rest));
     u[20] = 7;
     u[21] = 1;  // own
-    const float vehicle[13] = {kMudAt[0], kMudAt[1], kMudAt[2] + rig.driven, 0, 0, speed, amount, amount, amount, amount, 0, 0, 0};
+    const float vehicle[12] = {kMudAt[0], kMudAt[1], kMudAt[2] + rig.driven, 0, 0, speed, amount, amount, amount, amount, 0, 0};
     std::memcpy(rig.shm + 88, vehicle, sizeof(vehicle));
+    std::memcpy(rig.shm + 136, rig.mix, sizeof(rig.mix));
     InterlockedIncrement(seq);
 }
 
@@ -4182,7 +4184,7 @@ int CheckTrackMud(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompil
     CHECK_HR(pCreateDevice(TestAdapter(), kDriver, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &rig.device, nullptr, &rig.ctx),
              "D3D11CreateDevice(WARP) failed");
     // Binds shaders until the proxy's log ends with this status. The log is written at LogLevel=0 too.
-    const auto status = [&](const char* expect, uint32_t ageMs, uint32_t session, ID3D11VertexShader* shader, uint32_t version = 1, bool active = true) {
+    const auto status = [&](const char* expect, uint32_t ageMs, uint32_t session, ID3D11VertexShader* shader, uint32_t version = 2, bool active = true) {
         const std::string want = std::string("Track mud status: ") + expect;
         std::string last;
         const DWORD from = GetTickCount();
@@ -4206,8 +4208,8 @@ int CheckTrackMud(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompil
         return false;
     };
     const auto share = [&] {
-        rig.mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 2640, shmName);
-        if (rig.mapping) rig.shm = static_cast<uint8_t*>(MapViewOfFile(rig.mapping, FILE_MAP_WRITE, 0, 0, 2640));
+        rig.mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 3920, shmName);
+        if (rig.mapping) rig.shm = static_cast<uint8_t*>(MapViewOfFile(rig.mapping, FILE_MAP_WRITE, 0, 0, 3920));
         return rig.shm != nullptr;
     };
     if (expected == 3) {
@@ -4330,8 +4332,8 @@ int CheckTrackMud(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompil
 
     CHECK(share(), "Shared memory failed");
     if (expected) {
-        CHECK(status("wrong-data", 0, 1, nullptr, 2), "The log does not tell that the mod is another version");
-        CHECK(status("waiting", 0, 1, nullptr, 1, false), "The log does not tell that it waits for a battle");
+        CHECK(status("wrong-data", 0, 1, nullptr, 1), "The log does not tell that the mod is another version");
+        CHECK(status("waiting", 0, 1, nullptr, 2, false), "The log does not tell that it waits for a battle");
         CHECK(status("stale", 60000, 1, nullptr), "The log does not tell that the data is old");
         CHECK(status("no-draw", 0, 2, nullptr), "The log does not tell that no track was drawn");
         CHECK(status("no-tank", 0, 3, rig.vs[0]), "The log does not tell that no tank was found");
@@ -4398,6 +4400,26 @@ int CheckTrackMud(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompil
     MudPublish(rig, .4f, 1);
     if (draw()) return 1;
     CHECK(now[0].clumps > 0 && now[1].clumps > 0, "The clumps did not come back after unusual writes");
+
+    // Each side shows the ground it picked up. The wheels are seen from the right, where little of the left ones shows.
+    Sleep(40);  // ticks last up to 16 ms, and the proxy reads the mod's data once per tick
+    if (draw()) return 1;
+    const MudPicture soil[2] = {now[0], now[1]};
+    int changed[2][2] = {};
+    for (int side = 0; side < 2; ++side) {
+        rig.mix[side][0] = 0;
+        rig.mix[side][4] = 1;  // snow
+        MudPublish(rig, .4f, 1);
+        Sleep(40);
+        if (draw()) return 1;
+        CHECK(now[0].clumps == soil[0].clumps && now[1].clumps == soil[1].clumps, "Another ground changed the shape of the clumps");
+        for (int k = 0; k < 2; ++k) now[k].Shared(soil[k], changed[side][k]);
+        rig.mix[side][0] = 1;
+        rig.mix[side][4] = 0;
+    }
+    std::printf("Track mud: snow instead of soil on the left changes %d link and %d wheel pixels, on the right %d and %d\n",
+                changed[0][0], changed[0][1], changed[1][0], changed[1][1]);
+    CHECK((changed[0][0] > 1000) != (changed[1][0] > 1000) && changed[1][1] > 1000 && changed[0][1] * 5 < changed[1][1], "Clumps do not show the ground of their own side");
 
     // The tank drives over its track: links on the ground keep their place in the world, and so must their mud.
     // The camera follows the tank and then looks from `eye` links ahead of the start.
