@@ -2,6 +2,7 @@
 
 #include "config.h"
 #include "shader_override.h"
+#include "track_blur.h"
 #include "track_mud_dxbc.h"
 #include "track_mud_mesh.h"
 
@@ -125,6 +126,8 @@ private:
     uint32_t m_size = 0;
 };
 
+}  // namespace
+
 Kind Identify(const void* code, SIZE_T size) {
     const Reflection r(code, size);
     // PerFrame marks the colour pass; shadow and depth-only versions do without it.
@@ -143,6 +146,8 @@ Kind Identify(const void* code, SIZE_T size) {
     }
     return Kind::None;
 }
+
+namespace {
 
 const D3D11_INPUT_ELEMENT_DESC kLinkLayout[] = {
     {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
@@ -1050,7 +1055,7 @@ void Pass::FlushSlow(ID3D11DeviceContext* ctx) {
     m_held = nullptr;
 }
 
-void Pass::AfterDrawSlow(ID3D11DeviceContext* ctx, UINT indexCount, UINT instances, UINT start, INT base, UINT startInstance) {
+void Pass::AfterDrawSlow(ID3D11DeviceContext* ctx, UINT indexCount, UINT instances, UINT start, INT base, UINT startInstance, track_blur::Pass* blur) {
     State& state = *m_state;
     const Vehicle none = {};
     const Vehicle& vehicle = m_vehicle ? *m_vehicle : none;
@@ -1194,30 +1199,37 @@ void Pass::AfterDrawSlow(ID3D11DeviceContext* ctx, UINT indexCount, UINT instanc
             ctx->PSSetShaderResources(20, 2, state.tiles);
             ctx->PSSetSamplers(10, 1, &state.sampler);
             ctx->RSSetState(culled);
-            if (link) {
-                // Every nth link shares a deposit: one draw per deposit that steps over n instances at a time.
-                // Counting starts at the link that was first when the track was first seen, so there are up to two runs.
-                const UINT batch = own ? kVariants : kVariants / 2, first = instanceOffset + kInstanceStride * startInstance;
-                const UINT shift = state.Shift(ctx, *shape, vehicle.id * 2 + static_cast<UINT>(m_side), now, m_place, m_forward, instanceVb, first, instances);
-                const bool closed = instances % batch == 0;  // the deposits repeat without a seam
-                const UINT runs[2][3] = {{0, closed ? instances : shift, instances - shift}, {shift, closed ? 0 : instances - shift, 0}};
-                for (const auto& [from, links, id] : runs) {
-                    for (UINT k = 0; k < batch && k < links; ++k) {
-                        const Range& r = built->mesh.ranges[level][((id + k) % batch * (kVariants / batch) + static_cast<UINT>(m_side) * (kVariants / 2)) % kVariants];
-                        if (!r.upTo[bucket]) continue;
-                        const UINT step = kInstanceStride * batch, at = first + kInstanceStride * (from + k);
-                        ctx->IASetVertexBuffers(kInstanceSlot, 1, &instanceVb, &step, &at);
-                        ctx->DrawIndexedInstanced(r.upTo[bucket], (links + batch - 1 - k) / batch, r.first, 0, 0);
+            // Every nth link shares a deposit: one draw per deposit that steps over n instances at a time.
+            // Counting starts at the link that was first when the track was first seen, so there are up to two runs.
+            const UINT batch = own ? kVariants : kVariants / 2, first = instanceOffset + kInstanceStride * startInstance;
+            const UINT shift = link ? state.Shift(ctx, *shape, vehicle.id * 2 + static_cast<UINT>(m_side), now, m_place, m_forward, instanceVb, first, instances) : 0;
+            const auto draw = [&] {
+                if (link) {
+                    const bool closed = instances % batch == 0;  // the deposits repeat without a seam
+                    const UINT runs[2][3] = {{0, closed ? instances : shift, instances - shift}, {shift, closed ? 0 : instances - shift, 0}};
+                    for (const auto& [from, links, id] : runs) {
+                        for (UINT k = 0; k < batch && k < links; ++k) {
+                            const Range& r = built->mesh.ranges[level][((id + k) % batch * (kVariants / batch) + static_cast<UINT>(m_side) * (kVariants / 2)) % kVariants];
+                            if (!r.upTo[bucket]) continue;
+                            const UINT step = kInstanceStride * batch, at = first + kInstanceStride * (from + k);
+                            ctx->IASetVertexBuffers(kInstanceSlot, 1, &instanceVb, &step, &at);
+                            ctx->DrawIndexedInstanced(r.upTo[bucket], (links + batch - 1 - k) / batch, r.first, 0, 0);
+                            state.progress.drawn = true;
+                        }
+                    }
+                    ctx->IASetVertexBuffers(kInstanceSlot, 1, &instanceVb, &instanceStride, &instanceOffset);
+                } else {
+                    const Range& r = built->mesh.ranges[level][0];
+                    if (r.upTo[bucket]) {
+                        ctx->DrawIndexed(r.upTo[bucket], r.first, 0);
                         state.progress.drawn = true;
                     }
                 }
-                ctx->IASetVertexBuffers(kInstanceSlot, 1, &instanceVb, &instanceStride, &instanceOffset);
-            } else {
-                const Range& r = built->mesh.ranges[level][0];
-                if (r.upTo[bucket]) {
-                    ctx->DrawIndexed(r.upTo[bucket], r.first, 0);
-                    state.progress.drawn = true;
-                }
+            };
+            draw();
+            if (blur && level < 2 && blur->BeginMud(ctx)) {
+                draw();
+                blur->EndMud(ctx);
             }
 
             ctx->RSSetState(gameRaster);

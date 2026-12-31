@@ -236,6 +236,18 @@ SHADERS = {
         ("kTrackMudNearPs", "track_mud.hlsl", "ps_near", "ps_5_0", ()),
         ("kTrackMudFarPs", "track_mud.hlsl", "ps_far", "ps_5_0", ()),
     ),
+    "track_blur": (
+        ("kTrackBlurLinkVs", "track_blur.hlsl", "vs_moving_link", "vs_5_0", ("REDRAW", "LINK")),
+        ("kTrackBlurWheelVs", "track_blur.hlsl", "vs_moving_wheel", "vs_5_0", ("REDRAW",)),
+        ("kTrackBlurLinkClumpVs", "track_blur.hlsl", "vs_moving_clump", "vs_5_0", ("REDRAW", "LINK")),
+        ("kTrackBlurWheelClumpVs", "track_blur.hlsl", "vs_moving_clump", "vs_5_0", ("REDRAW",)),
+        ("kTrackBlurMovingPs", "track_blur.hlsl", "ps_moving", "ps_5_0", ("REDRAW",)),
+        ("kTrackBlurVs", "track_blur.hlsl", "vs_whole", "vs_5_0", ()),
+        ("kTrackBlurTileVs", "track_blur.hlsl", "vs_tile", "vs_5_0", ()),
+        ("kTrackBlurTilesPs", "track_blur.hlsl", "ps_tiles", "ps_5_0", ()),
+        ("kTrackBlurAroundPs", "track_blur.hlsl", "ps_around", "ps_5_0", ()),
+        ("kTrackBlurPs", "track_blur.hlsl", "ps_blur", "ps_5_0", ()),
+    ),
     "tank_probe": (
         ("kTankProbeVs", "tank_probe.hlsl", "vs_main", "vs_5_0", ()),
         ("kTankProbeSumPs", "tank_probe.hlsl", "sum_main", "ps_5_0", ()),
@@ -602,6 +614,7 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         PROXY_DIR / "scenery_shadow.cpp",
         PROXY_DIR / "track_mud.cpp",
         PROXY_DIR / "track_mud_mesh.cpp",
+        PROXY_DIR / "track_blur.cpp",
         PROXY_DIR / "pass_checks.cpp",
         PROXY_DIR / "empty_pass.cpp",
         PROXY_DIR / "grading_copy.cpp",
@@ -1423,12 +1436,16 @@ def run_own_tank_sss_test(out_dll: Path, out_test: Path) -> None:
                 raise RuntimeError("Own-tank SSS did not keep its replay buffers between frames")
 
 
-def run_track_mud_test(out_dll: Path, out_test: Path) -> None:
-    # Made-up ground textures: flat, light grey.
+def mud_test_tiles() -> bytes:
+    """Made-up ground textures: flat, light grey."""
     block = bytes((128, 128, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0))
     tile = bytes(track_mud_tiles.HEIGHT_SIZE**2) + block * (track_mud_tiles.CHAIN_BYTES // len(block))
-    tiles = (struct.pack("<4I", track_mud_tiles.MAGIC, track_mud_tiles.VERSION, len(track_mud_tiles.TILES), track_mud_tiles.TILE_BYTES)
+    return (struct.pack("<4I", track_mud_tiles.MAGIC, track_mud_tiles.VERSION, len(track_mud_tiles.TILES), track_mud_tiles.TILE_BYTES)
              + struct.pack("<8f", 1, 0, 1, 1, 1, 0, 0, 0) * len(track_mud_tiles.TILES) + tile * len(track_mud_tiles.TILES))
+
+
+def run_track_mud_test(out_dll: Path, out_test: Path) -> None:
+    tiles = mud_test_tiles()
 
     def run(case: tuple[int, bool, int, int]) -> None:
         on, textures, level, expected = case
@@ -1459,6 +1476,32 @@ def run_track_mud_test(out_dll: Path, out_test: Path) -> None:
     print("--- Running WARP test: 3D track mud (on, off, no ground textures, no shaders, no diagnostic logs) ---")
     with ThreadPoolExecutor(3) as pool:
         list(pool.map(run, ((1, True, 2, 1), (0, True, 2, 0), (1, False, 2, 2), (1, True, 2, 3), (1, True, 0, 1), (0, True, 0, 0))))
+
+
+def run_track_blur_test(out_dll: Path, out_test: Path, client: Path) -> None:
+    grading = extract_grading_dxbc(client)
+
+    def run(case: tuple[int, int, int]) -> None:
+        on, mud, expected = case
+        with TemporaryDirectory(prefix="eu_shadow_proxy_blur_") as tmp_dir:
+            tmp = Path(tmp_dir)
+            shutil.copy2(out_dll, tmp / "d3d11.dll")
+            shutil.copy2(out_test, tmp / "test_proxy.exe")
+            (tmp / "grading.dxbc").write_bytes(grading)
+            if mud:
+                (tmp / "eu_shadow_track_mud.bin").write_bytes(mud_test_tiles())
+            (tmp / "eu_shadow_proxy.ini").write_text(f"[ShadowProxy]\nEnabled=1\nTrackMud={mud}\nTrackBlur={on}\nLogLevel=2\n", encoding="ascii")
+            run_cmd([str(tmp / "test_proxy.exe"), "--check-track-mud", str(expected)],
+                    env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+            log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
+            if f"TrackBlur={on}, TrackBlurStrength=50" not in log:
+                raise RuntimeError("Proxy did not log the TrackBlur settings")
+            if ("Track blur: first picture" in log) != bool(on) or "Track blur: off" in log:
+                raise RuntimeError(f"Wrong track blur messages in the proxy log:\n{log}")
+
+    print("--- Running WARP test: track motion blur (off, on, on with mud) ---")
+    with ThreadPoolExecutor(3) as pool:
+        list(pool.map(run, ((0, 0, 4), (1, 0, 5), (1, 1, 6))))
 
 
 def run_query_poll_test(out_dll: Path, out_test: Path) -> None:
@@ -1501,6 +1544,7 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
     run_cinema_test(out_dll, out_test, client, overrides=True)
     run_own_tank_sss_test(out_dll, out_test)
     run_track_mud_test(out_dll, out_test)
+    run_track_blur_test(out_dll, out_test, client)
     run_fast_taa_test(out_dll, out_test, client)
     run_vendor_picture_tests(out_dll, out_test, client)
     run_ssr_v34_test(out_dll, out_test, client)

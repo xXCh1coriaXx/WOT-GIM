@@ -3634,6 +3634,10 @@ struct MudRig {
     // A side skirt outside the track or wheels, seen from outside with a depth buffer.
     bool aside = false, skirt = false, lid = false;  // lid: a level plate above the tread instead of a skirt
     float gap = 0;  // from the track to that plate
+    bool top = false;          // the links are the track's upper run
+    bool reversed = false;     // depth 1 is near
+    float time = 0;            // the game's clock
+    ID3D11DepthStencilState* nearIsOne = nullptr;
     float yaw = 0, pitch = 0;  // more than a quarter turn: from the tank's left, with the plate on that side
     ID3D11Texture2D* depth = nullptr;
     ID3D11DepthStencilView* dsv = nullptr;
@@ -3660,6 +3664,7 @@ struct MudRig {
         SafeRelease(velocityRtv);
         SafeRelease(depth);
         SafeRelease(dsv);
+        SafeRelease(nearIsOne);
         SafeRelease(skirtVs);
         SafeRelease(skirtPs);
         SafeRelease(skirtPlace);
@@ -3808,7 +3813,8 @@ int MudDraw(MudRig& rig, bool wheels, bool dissolve, bool colourPass, MudPicture
     const int k = wheels ? 1 : 0;
     const float clear[4] = {};
     for (ID3D11RenderTargetView* r : rig.rtv) ctx->ClearRenderTargetView(r, clear);
-    if (rig.dsv) ctx->ClearDepthStencilView(rig.dsv, D3D11_CLEAR_DEPTH, 1, 0);
+    if (rig.dsv) ctx->ClearDepthStencilView(rig.dsv, D3D11_CLEAR_DEPTH, rig.reversed ? 0.f : 1.f, 0);
+    ctx->OMSetDepthStencilState(rig.reversed ? rig.nearIsOne : nullptr, 0);
     ID3D11RenderTargetView* const rtvs[4] = {rig.rtv[0], rig.rtv[1], rig.rtv[2], rig.velocityRtv};
     if (rig.moving) ctx->ClearRenderTargetView(rig.velocityRtv, clear);
     ctx->OMSetRenderTargets(rig.moving ? 4 : colourPass ? 3 : 1, rtvs, rig.aside ? rig.dsv : nullptr);
@@ -3822,7 +3828,8 @@ int MudDraw(MudRig& rig, bool wheels, bool dissolve, bool colourPass, MudPicture
         const float slid = std::fmod(std::fmod(-rig.driven, kMudPitch) + kMudPitch * 1.0001f, kMudPitch);
         CHECK(MudWrite(rig, rig.instances, kMudLinks * 36, [&](float* f) {
             for (UINT i = 0; i < kMudLinks; ++i) {
-                f[i * 9] = f[i * 9 + 2] = 1;
+                f[i * 9] = rig.top ? -1.f : 1.f;
+                f[i * 9 + 2] = 1;
                 f[i * 9 + 3] = (static_cast<float>(i) - 4.5f) * kMudPitch + slid;
             }
         }), "Mapping the links failed");
@@ -3858,6 +3865,10 @@ int MudDraw(MudRig& rig, bool wheels, bool dissolve, bool colourPass, MudPicture
             for (int j = 0; j < 4; ++j) m[3][j] -= m[i][j] * eye[i];
         }
         m[3][2] -= .1f;
+        if (rig.reversed) {
+            m[0][2] = m[1][2] = m[2][2] = 0;
+            m[3][2] = .1f;
+        }
         // To texture coordinates, as in the game. The last frame's picture lay kMudPan further right.
         for (int i = 0; i < 4; ++i) {
             lastView[i][0] = m[i][0] * .5f + m[i][3] * (.5f + kMudPan);
@@ -3901,6 +3912,7 @@ int MudDraw(MudRig& rig, bool wheels, bool dissolve, bool colourPass, MudPicture
     }
     // g_writeGBufferVelocityBranch (f[2]) is 0 in battle.
     CHECK(MudWrite(rig, rig.frame, 1136, [&](float* f) {
+        f[8] = rig.time;
         f[14] = f[15] = 1.f / kMudSize;
         std::memcpy(f + 16, lastView, sizeof(lastView));
     }), "Mapping PerFrame failed");
@@ -4173,6 +4185,219 @@ std::string MudLastStatus() {
 }
 
 // expected: 1 clumps, 0 option off, 2 on but without the ground textures, 3 on but the game never made a track shader.
+// Motion blur on tracks and wheels: only there, along their motion, as long as the shutter says, and never through a skirt.
+int CheckTrackBlur(MudRig& rig, PFN_D3DCompile pD3DCompile, bool on) {
+    SafeRelease(rig.dsv);
+    SafeRelease(rig.depth);
+    D3D11_TEXTURE2D_DESC td = {kMudSize, kMudSize, 1, 1, DXGI_FORMAT_R32_TYPELESS, {1, 0}, D3D11_USAGE_DEFAULT,
+                               D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE, 0, 0};
+    D3D11_DEPTH_STENCIL_VIEW_DESC dd = {};
+    dd.Format = DXGI_FORMAT_D32_FLOAT;
+    dd.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+    CHECK_HR(rig.device->CreateTexture2D(&td, nullptr, &rig.depth), "Readable depth failed");
+    CHECK_HR(rig.device->CreateDepthStencilView(rig.depth, &dd, &rig.dsv), "Readable depth view failed");
+    D3D11_DEPTH_STENCIL_DESC ds = {};
+    ds.DepthEnable = TRUE;
+    ds.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+    ds.DepthFunc = D3D11_COMPARISON_GREATER;
+    CHECK_HR(rig.device->CreateDepthStencilState(&ds, &rig.nearIsOne), "Depth state failed");
+
+    uint8_t* code = nullptr;
+    size_t size = 0;
+    ID3D11PixelShader* grading = nullptr;
+    CHECK(ReadFileBytes(L"grading.dxbc", &code, &size), "Failed to read grading.dxbc");
+    const HRESULT made = rig.device->CreatePixelShader(code, size, nullptr, &grading);
+    std::free(code);
+    CHECK_HR(made, "Grading PS rejected");
+    const char* vsSource = "float4 main(uint id : SV_VertexID) : SV_Position { return float4(0, 0, 0, 1); }";
+    ID3DBlob* blob = nullptr;
+    ID3D11VertexShader* vs = nullptr;
+    CHECK_HR(pD3DCompile(vsSource, std::strlen(vsSource), "vs", nullptr, nullptr, "main", "vs_5_0", 0, 0, &blob, nullptr), "D3DCompile(vs) failed");
+    const HRESULT vsMade = rig.device->CreateVertexShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &vs);
+    SafeRelease(blob);
+    CHECK_HR(vsMade, "VS failed");
+    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    ID3D11Texture2D *finished = nullptr, *other = nullptr;
+    ID3D11RenderTargetView* rtv = nullptr;
+    ID3D11ShaderResourceView* marker = nullptr;
+    CHECK_HR(rig.device->CreateTexture2D(&td, nullptr, &finished), "Picture failed");
+    CHECK_HR(rig.device->CreateTexture2D(&td, nullptr, &other), "Marker failed");
+    CHECK_HR(rig.device->CreateRenderTargetView(finished, nullptr, &rtv), "Picture view failed");
+    CHECK_HR(rig.device->CreateShaderResourceView(other, nullptr, &marker), "Marker view failed");
+
+    enum Paint { Upright, Level, Parts };  // stripes of 4 pixels, or the moving parts white on black
+    constexpr int kSize = static_cast<int>(kMudSize);
+    MudPicture parts;
+    std::vector<uint8_t> before(kMudSize * kMudSize * 4), after(before.size());
+    float pace = 1.f / 60;  // seconds of the game's time per frame
+    const auto shown = [&](int x, int y) { return parts.albedo[static_cast<size_t>(y * kSize + x) * 4 + 3] != 0; };
+    const auto at = [&](const std::vector<uint8_t>& p, int x, int y) { return static_cast<int>(p[static_cast<size_t>(y * kSize + x) * 4]); };
+    const auto frame = [&](bool wheels, Paint paint) {
+        rig.time += pace;
+        if (rig.shm) MudPublish(rig, 1, 1);
+        const bool skirt = rig.skirt;
+        if (MudDraw(rig, wheels, false, true, parts)) return false;
+        for (int y = 0; y < kSize; ++y) {
+            for (int x = 0; x < kSize; ++x) {
+                const uint8_t v = paint == Parts ? (shown(x, y) && !skirt ? 255 : 0) : ((paint == Upright ? x : y) & 4) ? 200 : 40;
+                uint8_t* p = &before[static_cast<size_t>(y * kSize + x) * 4];
+                p[0] = p[1] = p[2] = v;
+                p[3] = 255;
+            }
+        }
+        rig.ctx->UpdateSubresource(finished, 0, nullptr, before.data(), kMudSize * 4, 0);
+        rig.ctx->OMSetRenderTargets(1, &rtv, nullptr);
+        rig.ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
+        rig.ctx->VSSetShader(vs, nullptr, 0);
+        rig.ctx->PSSetShaderResources(0, 1, &marker);
+        rig.ctx->PSSetShader(grading, nullptr, 0);
+        rig.ctx->Draw(0, 0);
+
+        ID3D11RenderTargetView* gotRtv = nullptr;
+        ID3D11VertexShader* gotVs = nullptr;
+        ID3D11PixelShader* gotPs = nullptr;
+        ID3D11ShaderResourceView* got[5] = {};
+        ID3D11Buffer* gotCb = nullptr;
+        D3D11_PRIMITIVE_TOPOLOGY topology;
+        D3D11_VIEWPORT viewport = {};
+        UINT one = 1;
+        rig.ctx->OMGetRenderTargets(1, &gotRtv, nullptr);
+        rig.ctx->VSGetShader(&gotVs, nullptr, nullptr);
+        rig.ctx->PSGetShader(&gotPs, nullptr, nullptr);
+        rig.ctx->PSGetShaderResources(0, 5, got);
+        rig.ctx->VSGetConstantBuffers(0, 1, &gotCb);
+        rig.ctx->IAGetPrimitiveTopology(&topology);
+        rig.ctx->RSGetViewports(&one, &viewport);
+        const bool same = gotRtv == rtv && gotVs == vs && gotPs == grading && got[0] == marker && !got[1] && !got[2] && !got[3] && !got[4] &&
+                          gotCb == (skirt ? rig.skirtPlace : rig.globals[wheels]) && topology == D3D11_PRIMITIVE_TOPOLOGY_POINTLIST && viewport.Width == kMudSize;
+        SafeRelease(gotRtv);
+        SafeRelease(gotVs);
+        SafeRelease(gotPs);
+        for (ID3D11ShaderResourceView*& g : got) SafeRelease(g);
+        SafeRelease(gotCb);
+        if (!same) {
+            std::printf("[FAIL] track blur left its own state bound\n");
+            return false;
+        }
+        ID3D11ShaderResourceView* none = nullptr;
+        rig.ctx->PSSetShaderResources(0, 1, &none);
+        rig.ctx->PSSetShader(nullptr, nullptr, 0);
+        rig.ctx->CopyResource(rig.staging, finished);
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        if (FAILED(rig.ctx->Map(rig.staging, 0, D3D11_MAP_READ, 0, &mapped))) return false;
+        for (size_t y = 0; y < kMudSize; ++y) {
+            std::memcpy(&after[y * kMudSize * 4], static_cast<const uint8_t*>(mapped.pData) + y * mapped.RowPitch, kMudSize * 4);
+        }
+        rig.ctx->Unmap(rig.staging, 0);
+        return true;
+    };
+    // The mean change on the parts, and the largest one further from them than a trail can reach.
+    const auto change = [&](float& onParts, int& elsewhere, int& anywhere) {
+        int sum = 0, count = 0;
+        elsewhere = anywhere = 0;
+        for (int y = 0; y < kSize; ++y) {
+            for (int x = 0; x < kSize; ++x) {
+                const int d = std::abs(at(after, x, y) - at(before, x, y));
+                anywhere = std::max(anywhere, d);
+                if (shown(x, y)) {
+                    sum += d;
+                    ++count;
+                    continue;
+                }
+                if (!d) continue;
+                bool close = false;
+                for (int v = std::max(y - 9, 0); v <= std::min(y + 9, kSize - 1) && !close; ++v) {
+                    for (int u = std::max(x - 9, 0); u <= std::min(x + 9, kSize - 1) && !close; ++u) close = shown(u, v);
+                }
+                if (!close) elsewhere = std::max(elsewhere, d);
+            }
+        }
+        onParts = count ? static_cast<float>(sum) / static_cast<float>(count) : 0;
+    };
+    rig.aside = true;
+    float onParts = 0;
+    int elsewhere = 0, anywhere = 0;
+    for (const bool reversed : {false, true}) {
+        rig.reversed = reversed;
+        const char* const kind = reversed ? "reversed depth" : "usual depth";
+        for (const bool wheels : {true, false}) {
+            rig.top = !wheels;
+            rig.step = wheels ? .05f : .025f;  // the upper run moves twice as fast in the world
+            pace = 1.f / 60;
+            for (int i = 0; i < 60; ++i) {  // the wheels' mesh and the clock are read a few frames late
+                if (!frame(wheels, Upright)) return 1;
+            }
+            change(onParts, elsewhere, anywhere);
+            std::printf("track blur, %s, %s: %.1f on the parts, %d elsewhere\n", kind, wheels ? "wheels" : "upper run", onParts, elsewhere);
+            if (!on) {
+                CHECK(anywhere == 0, "Switched off, the blur still changes the picture");
+                continue;
+            }
+            CHECK(onParts > 30, "Moving parts are not blurred");
+            CHECK(elsewhere == 0, "The blur reaches beyond the moving parts");
+            if (!frame(wheels, Level)) return 1;
+            change(onParts, elsewhere, anywhere);
+            CHECK(anywhere <= 1, "The blur does not run along the motion");
+
+            // 6.4 pixels per frame at the nearest side, for 1.25 frames of 1/60 s (50% of 1/24 s): 4 pixels to each side.
+            for (const float slow : {1.f, .25f}) {  // and the same in a replay at a quarter of its speed
+                rig.step = (wheels ? .05f : .025f) * slow;
+                pace = slow / 60;
+                for (int i = 0; i < 60; ++i) {
+                    if (!frame(wheels, Parts)) return 1;
+                }
+                if (!wheels) continue;
+                // Single pixels are dithered: the furthest one and the mean of many rows. A trail that thins out evenly from one
+                // half to nothing leaves a quarter of its length outside.
+                int furthest = 0;
+                float spill = 0;
+                constexpr int kRows = 40;
+                for (int y = (kSize - kRows) / 2; y < (kSize + kRows) / 2; ++y) {
+                    int left = 0;
+                    while (left < kSize && !shown(left, y)) ++left;
+                    for (int x = 0; x < left; ++x) {
+                        const float v = static_cast<float>(at(after, x, y)) / 255;
+                        spill += v * v / kRows;
+                        if (v > .1f) furthest = std::max(furthest, left - x);
+                    }
+                }
+                std::printf("track blur, %s, speed %.2f: trail of %d pixels, %.2f in all\n", kind, slow, furthest, spill);
+                CHECK(furthest >= 4 && furthest <= 5 && spill > .8f && spill < 1.3f, "The trail is not as long as the shutter says");
+            }
+            rig.step = wheels ? .05f : .025f;
+            pace = 1.f / 60;
+
+            rig.skirt = true;
+            rig.gap = .025f;
+            for (int i = 0; i < 3; ++i) {
+                if (!frame(wheels, Upright)) return 1;
+            }
+            change(onParts, elsewhere, anywhere);
+            rig.skirt = false;
+            CHECK(anywhere == 0, "Parts behind a side skirt are blurred through it");
+
+            rig.step = 0;
+            if (!frame(wheels, Upright)) return 1;
+            change(onParts, elsewhere, anywhere);
+            CHECK(anywhere == 0, "Parts that stand still are blurred");
+        }
+        rig.top = false;
+        rig.step = .025f;
+        if (!frame(false, Upright)) return 1;
+        change(onParts, elsewhere, anywhere);
+        CHECK(anywhere == 0, "The lower run lies on the ground but is blurred");
+    }
+    SafeRelease(marker);
+    SafeRelease(rtv);
+    SafeRelease(other);
+    SafeRelease(finished);
+    SafeRelease(vs);
+    SafeRelease(grading);
+    std::printf("[PASS] track blur %s\n", on ? "only on moving tracks and wheels, along their motion" : "off: the picture is unchanged");
+    return 0;
+}
+
 int CheckTrackMud(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile, int expected) {
     MudRig rig;
     wchar_t shmName[64] = {};
@@ -4222,7 +4447,7 @@ int CheckTrackMud(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompil
         "cbuffer PerView : register(b2) { float4 v0[24]; float4 g_jitteredViewProjMat[4]; float4 v1[46]; };\n"
         "struct Out { float4 pos : SV_Position; float2 dirt : DIRT; };\n"
         "Out Finish(float3 w) { Out o; o.pos = w.x * g_jitteredViewProjMat[0] + w.y * g_jitteredViewProjMat[1] + w.z * g_jitteredViewProjMat[2]\n"
-        "    + g_jitteredViewProjMat[3] + g_TAAParams; o.dirt = g_dirtWetParams.xy; return o; }\n";
+        "    + g_jitteredViewProjMat[3] + float4(g_TAAParams.xy, 0, 0); o.dirt = g_dirtWetParams.xy; return o; }\n";
     const char* own[2] = {
         "float4 a0; float4 g_world[4]; float4 g_prevWorld[4]; float4 p0[89]; float3 p1; float g_enableDissolve; float4 p2[8];\n"
         "float4 g_dirtWetParams; float4 p3[9]; float4 g_physicalTracksPlaneOffset;\n%s"
@@ -4316,6 +4541,10 @@ int CheckTrackMud(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompil
     td.BindFlags = 0;
     td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     CHECK_HR(rig.device->CreateTexture2D(&td, nullptr, &rig.staging), "Staging failed");
+    if (expected >= 4) {  // 4: motion blur off, 5: on, 6: on, with mud
+        CHECK(expected != 6 || share(), "Shared memory failed");
+        return CheckTrackBlur(rig, pD3DCompile, expected > 4);
+    }
 
     MudPicture now[2];
     const auto draw = [&](bool dissolve = false, bool colourPass = true) {
