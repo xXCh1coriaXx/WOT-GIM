@@ -1,4 +1,4 @@
-"""Longer lasting wet hulls: the game's own dirt presets with a higher splash level and slower drying.
+"""Longer lasting wet hulls: the game's own dirt presets with a splash level and slower drying.
 
 The client keeps one wet level per tank. In water it is the submerged share of the tank's height, about 0.2 in a ford, and
 40 s later it is gone; a tank that stops in the water even dries there. The level is data, so this costs no GPU or CPU time.
@@ -20,8 +20,8 @@ WET_PRESETS: dict[str, tuple[str, ...]] = {
 }
 # The client picks these entries itself: 0 driving through water, 1 standing in it. (2 is standing on land.)
 IN_WATER = (0, 1)
-SPLASH_LEVEL = 0.35  # the hull shader soaks the lower hull at this level and fades to dry at the turret roof
-DRYING_SECONDS = 150
+SPLASH_LEVEL = 0.15  # share of the hull height that spray reaches; deeper water wets up to its own depth
+DRYING_SECONDS = 100
 
 
 def _text(value: float) -> bytes:
@@ -29,7 +29,7 @@ def _text(value: float) -> bytes:
 
 
 def soak_preset(stock: bytes) -> bytes:
-    """A dirt preset whose tanks leave water with a wet lower hull and dry over DRYING_SECONDS."""
+    """A dirt preset whose tanks leave water with a wet lower hull and dry within DRYING_SECONDS."""
     magic, names, root = parse_packed_xml(stock)
     if serialize_packed_xml(magic, names, root) != stock:
         raise ValueError("The dirt preset does not survive a round trip")

@@ -36,7 +36,8 @@ Shipped to new, water pixels only. Flicker: frame-to-frame change after TAA over
 
 - The client keeps one wet level per tank (function RVA `0x2265240`) and `PBS_tank*` draws it. It reads `maps/dirt_presets/*.xml`: `matkinds` 0 = driving through water, 1 = standing in water, **2 = standing on land**, then ground kinds. Raising 2 wets every parked tank.
 - Stock: a ford gives about .20 (submerged share of the height), gone in 40 s, visible for about 22 s; standing in water, a tank dries.
-- `shadows/wet_tanks.py` raises `waterStrength` of 0 and 1 to .35 and `dryingSpeed` to 150. By the client's formula the hull bottom looks wet for 111 s, half height for 70 s (99 s and 51 s when the ground kind changes every 5 s).
+- `shadows/wet_tanks.py` sets `waterStrength` of 0 and 1 to at least .15 and `dryingSpeed` to at least 100, for everyone with `water_effects` on. By the client's formula the hull bottom looks wet for 55 s after a .20 ford, a quarter of the height for 40 s (46 s and 31 s when the ground kind changes every 5 s).
+- It was .35 and 150 until the first battles: every contact with water jumped to .35 at once, and the level had only fallen from .49 to .48 about 10 s after leaving the lake.
 - Data only, no GPU cost. The hull shader already dries exposed plates first and crevices last.
 - Rain wetness and puddles are tuned per map in `environment.xml` and stay stock.
 
@@ -44,12 +45,15 @@ Shipped to new, water pixels only. Flicker: frame-to-frame change after TAA over
 
 `wet_tank_shading`, off by default. `shadows/wet_shading.py` patches the pixel shaders with a wet block in 15 `PBS_tank*.10` effects and `PBS_wheel_skinned.10` (`.11` has none) and inserts `wet_shading.hlsl` after the engine has blended the stickers in.
 
-- Four stock constants: wet paint is darker and glossier, and the wet band above the waterline is twice as tall with a sharper edge. Free.
-- Streaks and drops: only shaders with both `tintMap` and `excludeMaskAndAOMap`, because only they have occlusion (green) to place the sources with. Everything else gets paint and stickers.
+- Wet line, in all 978 wet shaders: paint is wet below `max(submerged share now, wet level) * (1.2 + .25 * dirt texture)` of the tank's height and fades over 22% of the height. The game's own five instructions wet the whole tank from half the level, so they are replaced by four. A tank that only touches water stays dry above the running gear, and the line falls as it dries.
+- Three stock constants (darkening, gloss, how easily open plates get wet). Free. The game still dries exposed plates first and crevices last.
+- Streaks and drops are computed, no texture: at most one streak per 8.5 cm column, with a winding path and a drop that runs down with `g_time`; drops on a 1.4 cm grid. They need paint well below the wet line, so they thin out and stop before the paint is dry.
+- The first version read them from the blue channel of `g_globalDirtNormalSml`. That channel is empty in the game's texture; only the prototype's edited copy had a pattern, so no streak ever showed in game.
+- They appear only on shaders with both `tintMap` and `excludeMaskAndAOMap`, because only those have occlusion (green) to place the sources with. Everything else gets paint and stickers.
 - Stickers: the engine blends them over the wet paint with a dry finish of their own, which made them look like they float. They now follow the paint below, wet or dry. The geometry was never the cause: within 0.4 cm of the hull in 7 captures. The registers come from the blending itself: 70 `_fade` and `_ao` shaders move the paint after the wet block.
-- Wheels (8 shaders) and 12 shaders of `_skinned_ao` and `_uvtransform_skinned_ao` have a shorter wet block: constants only. `PBS_tank_gdr` (12 shaders, two waterlines) and the seven `*preview*` effects stay stock; where the game uses the previews is unknown.
+- Wheels (8 shaders) and 12 shaders of `_skinned_ao` and `_uvtransform_skinned_ao` have a shorter wet block: wet line and constants only. `PBS_tank_gdr` (12 shaders, two waterlines) and the seven `*preview*` effects stay stock; where the game uses the previews is unknown.
 - Shader Model 4.0 programs become 5.0, which the inserted code needs, so graphics cards without DirectX 11.0 features cannot run them.
-- On two lake frames the shipped shaders give the same 8-bit G-buffer colors as the approved prototype. Those frames use five of the shaders; the others are only checked by validation. `tests/test_wet_shading.py` checks the registers in a sample of every effect; the HLSL itself is only judged by eye.
-- Cost, one lake frame, all wet-capable tank draws (stock .204 ms, RX 9070 XT): wet +.020 ms [.019, .021], 78 paired runs of the shipped shaders. Dry +.002 ms [.001, .002], 57 paired runs of the prototype.
-- Known leftovers: a few streaks start under fittings where there is no edge, drops are hard to see at a distance, mud on stickers is unchecked. Rain, drying, moving tanks and the `_fade` and `_ao` shaders were not captured. Streaks follow one of 8 directions, picked from the screen, so they could switch while a tank tilts. Steep painted plates stop at .70 gloss (more sparkles), wheels and tracks can reach .88.
+- Judged on two lake captures, which use five of the shaders; the others are only checked by validation. `tests/test_wet_shading.py` checks the registers in a sample of every effect and, in every shader, that nothing reads what the wet line overwrites. The HLSL itself is only judged by eye.
+- Cost, all tank draws, one tank, 1440p, RX 9070 XT, 23 to 27 interleaved runs each. Hull deep in water (stock .322 ms): +.023 ms [.022, .025], the first version +.038. Drying at level .35 (stock .257 ms): +.005 ms [.000, .012], the first version +.021. Dry (stock .319 ms): +.003 ms [.001, .005], same as the first version.
+- Known leftovers: a few streaks start under fittings where there is no edge, drops are hard to see at a distance, mud on stickers is unchecked. Drying was rendered by setting the level by hand in the captures. Rain, moving tanks and the `_fade` and `_ao` shaders were not captured. Streaks follow one of 8 directions, picked from the screen, so they could switch while a tank tilts. Steep painted plates stop at .70 gloss (more sparkles), wheels and tracks can reach .84.
 - A first build takes about 25 s, then the package cache serves it.

@@ -188,7 +188,7 @@ const GALLERIES = {
     button: "compareWet",
     labels: ["Stock", "Realistic wet tanks"],
     files: ["Stock", "New"],
-    scenes: [{ file: "Lake", name: "Tank driving through a lake", note: "Captured frame, enlarged 2×" }],
+    scenes: [{ file: "Lake", name: "Tank at a lake shore, hull still wet", note: "Captured frame, wet level set by hand, enlarged 2×" }],
     note: "Offline preview · Colors differ slightly from the game",
   },
 };

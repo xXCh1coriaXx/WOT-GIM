@@ -2,7 +2,7 @@
 
 Every shader of ``PBS_tank*.10.dx11.fxo`` and ``PBS_wheel_skinned.10.dx11.fxo`` that has the game's wet block gets three edits:
 
-* four constants of that block, for darker and glossier wet paint;
+* its wet level, which follows how deep the tank is, and three constants for darker and glossier wet paint;
 * ``wet_shading.hlsl``, compiled and inserted after the engine has blended the stickers in;
 * painted tanks also get streaks and drops from it, placed by the tank's own occlusion map.
 
@@ -24,13 +24,18 @@ VARIANTS = (
 MEMBERS = (*(f"shaders/std_effects/PBS_tank{variant}.10.dx11.fxo" for variant in VARIANTS),
            "shaders/std_effects/PBS_wheel_skinned.10.dx11.fxo")
 
-ENDIF, IF, INE, MAD, MOV, MUL, RET, CUSTOM_DATA = 21, 31, 39, 50, 54, 56, 62, 53
+ADD, ENDIF, IF, INE, MAD, MAX, MOV, MUL, RET, CUSTOM_DATA = 0, 21, 31, 39, 50, 52, 54, 56, 62, 53
+SATURATE, NEGATE = 1 << 13, 0x41
 SAMPLES = frozenset((69, 74))  # sample, sample_b
 DCL_CBUFFER, DCL_INPUT_PS, DCL_TEMPS = 89, 98, 104
 DECLARATIONS = frozenset((*range(88, 107), CUSTOM_DATA, *range(143, 163)))
 TEMP, INPUT, OUTPUT, LITERAL, SAMPLER, TEXTURE, CBUFFER, NULL = 0, 1, 2, 4, 6, 7, 8, 13
 XYZW = (0, 1, 2, 3)
 FIRST_PATCH_INPUT = 6  # v0 to v5 are the game's own inputs
+# The wet line: paint is wet up to level * (WET_REACH + WET_RAGGED * dirt texture), as a share of the tank's height.
+WET_REACH, WET_RAGGED = 1.2, .25
+DARKEN, GLOSS, SOAK = -.4, .84, 8.0  # of soaked paint, stock -.3, .8, 10; SOAK: how easily open plates get there
+WET_FADE = 4.5  # 1 / the share of the height over which wet turns to dry
 
 
 def _bits(value: float) -> int:
@@ -133,7 +138,7 @@ def _only(items, what: str):
 
 
 def _soak(program: bytes) -> bytes:
-    """Darker and glossier wet paint, by four constants of the game's own wet block."""
+    """Darker and glossier wet paint that dries in the open first, by three constants of the game's own wet block."""
     def floats(*values):
         return pack(f"<{len(values)}f", *values)
 
@@ -145,14 +150,55 @@ def _soak(program: bytes) -> bytes:
     if min(gloss, edge) < 0:
         raise ValueError("The wet block of this shader is not the known one")
     result = bytearray(program)
-    for at, value in ((darken, -.45), (gloss, .88), (drain, 2.5), (edge, 30)):
+    for at, value in ((darken, DARKEN), (gloss, GLOSS), (edge, SOAK)):
         result[at:at + 4] = floats(value)
     return bytes(result)
 
 
+def _wet_line(body, dirt_slot: int, spare: int) -> None:
+    """Wet below a ragged line that follows the depth, then falls as the tank dries. ``spare``.x keeps the height below it.
+
+    The game wets the whole tank at half the level: its five instructions are replaced by four.
+    """
+    two = {_bits(2), _bits(-1)}
+    at = _only([i for i, t in enumerate(body) if _opcode(t) == MAD and t[0] & SATURATE and two <= set(_literals(t))
+                and any(kind == CBUFFER for _, kind, _, _ in _direct(t))], "the wet level")
+    first, last = at - 2, at + 2
+    if [_opcode(t) for t in body[first:last + 1]] != [ADD, MOV, MAD, ADD, MAD]:
+        raise ValueError("The wet level of this shader is not the known one")
+    level = _only([body[at][start:end] for start, kind, _, end in _direct(body[at]) if kind == CBUFFER], "the wet constant")
+    height = _only([body[last][start:end] for start, kind, _, end in _direct(body[last]) if kind == INPUT], "the height")
+    if level[0] >> 31 or height[0] >> 31:
+        raise ValueError("Unexpected modifiers in the wet level")
+    result = body[last][slice(*_direct(body[last])[0][::3])]
+
+    def instruction(opcode, *operands):
+        words = [word for operand in operands for word in operand]
+        return [opcode | len(words) + 1 << 24, *words]
+
+    def literal(value):
+        return [0x4001, _bits(value)]
+
+    # select_1 of a component: cb.z is the depth right now, cb.w the level that dries slowly
+    depth = [level[0] & ~0xFFC | 0x8 | 2 << 4, *level[1:]]
+    x, y, to_x, to_y = [0x10000A, spare], [0x10001A, spare], [0x100012, spare], [0x100022, spare]
+    body[first:last + 1] = [
+        instruction(MAX, to_y, depth, level),
+        instruction(MAD, to_x, x, literal(WET_RAGGED), literal(WET_REACH)),
+        instruction(MAD, to_x, y, x, [height[0] | 1 << 31, NEGATE, *height[1:]]),
+        instruction(MUL | SATURATE, result, x, literal(WET_FADE)),
+    ]
+    at = _only([i for i, t in enumerate(body[:first]) if _opcode(t) in SAMPLES
+                and any(kind == TEXTURE and t[positions[0]] == dirt_slot for _, kind, positions, _ in _direct(t))][-1:], "the dirt texture")
+    register, channels = _target(body[at])
+    texture = next(o[0] for o in _direct(body[at]) if o[1] == TEXTURE)
+    alpha = _only([c for c in channels if _component(body[at][texture], c) == 3], "the dirt texture's alpha")
+    body.insert(at + 1, _move(spare, (0,), register, (alpha,)))
+
+
 def _wet_paint(body):
     """Where the wet block ends and which register holds how wet the pixel is."""
-    darken, minimum, finish = _bits(-.45), _bits(-.6), _bits(.1689)
+    darken, minimum, finish = _bits(DARKEN), _bits(-.6), _bits(.1689)
     at = _only([i for i, t in enumerate(body) if {darken, minimum} <= set(_literals(t))], "the wet paint maths")
     operands = _direct(body[at])
     literal = _only([start for start, kind, _, _ in operands if kind == LITERAL and darken in body[at][start + 1:start + 5]], "the wet darkening")
@@ -249,7 +295,6 @@ def _snippet(registers, constants):
     if water:
         defines |= {
             "WATER": "1",
-            "DIRT": f"t{registers[INPUT_TEXTURE, 'g_globalDirtNormalSml']}",
             "WRAP": f"s{registers[INPUT_SAMPLER, 'g_globalDirtNormalSml']}",
             "OCCLUSION": f"t{registers[INPUT_TEXTURE, 'excludeMaskAndAOMap']}",
         }
@@ -263,16 +308,30 @@ def is_wet(stock: bytes) -> bool:
     return b"SV_Target" in stock and b"g_dirtWetParams" in stock and pack("<f", -.3) in stock
 
 
+def _assemble(chunks, kind: bytes, version: int, declarations, body, temps: int) -> bytes:
+    words = [word for t in (*declarations, *body) for word in t]
+    stats = bytearray(chunks[b"STAT"])
+    stats[:8] = pack("<2I", len(body), temps)
+    program, statistics = pack(f"<{len(words) + 2}I", version, len(words) + 2, *words), bytes(stats)
+    name = b"SHEX" if version == 0x50 else kind
+    return _write_chunks({name if key == kind else key: program if key == kind else statistics if key == b"STAT" else data
+                          for key, data in chunks.items()})
+
+
 def patch_wet_dxbc(stock: bytes) -> bytes:
     chunks = _chunks(stock)
     kind = b"SHEX" if b"SHEX" in chunks else b"SHDR"
     program = _soak(chunks[kind])
-    if pack("<f", -.6) not in program:  # the shortened wet block of wheels and some _ao shaders: only the paint
-        return _write_chunks(chunks | {kind: program})
     instructions = _parse(program)
     split = next(i for i, t in enumerate(instructions) if _opcode(t) not in DECLARATIONS)
     declarations, body = instructions[:split], instructions[split:]
     registers, constants = _reflection(chunks[b"RDEF"])
+    old_temps = next(t[1] for t in declarations if _opcode(t) == DCL_TEMPS)
+    inputs, outputs = old_temps, old_temps + 6
+    _wet_line(body, registers[INPUT_TEXTURE, "g_globalDirtNormalSml"], inputs + 3)
+    if pack("<f", -.6) not in program:  # the shortened wet block of wheels and some _ao shaders: only the paint
+        _only([t for t in declarations if _opcode(t) == DCL_TEMPS], "the temporary registers")[1] = inputs + 4
+        return _assemble(chunks, kind, unpack("<I", program[:4])[0], declarations, body, inputs + 4)
     water, snippet = _snippet(registers, constants)
 
     wet_end, (wet, wet_channel) = _wet_paint(body)
@@ -280,8 +339,6 @@ def patch_wet_dxbc(stock: bytes) -> bytes:
         body, wet_end, registers[INPUT_CBUFFER, "PerFrame"], constants["PerFrame"][1]["g_decalsBufferEnable"])
     normal, albedo, gloss, metal = _blended(body[first:last + 1])
 
-    old_temps = next(t[1] for t in declarations if _opcode(t) == DCL_TEMPS)
-    inputs, outputs = old_temps, old_temps + 6
     temps = outputs + 3
     code = [t for t in snippet if _opcode(t) not in DECLARATIONS and _opcode(t) != RET]
     reads = _relocate(code, temps, inputs, outputs)
@@ -294,21 +351,8 @@ def patch_wet_dxbc(stock: bytes) -> bytes:
     def store(target, register, start):
         return _move(*target, register, range(start, start + len(target[1])))
 
-    before = body[:wet_end]
-    if water:  # keep all four channels of the game's last read of the dirt texture
-        slot = registers[INPUT_TEXTURE, "g_globalDirtNormalSml"]
-        at = _only([i for i, t in enumerate(before) if _opcode(t) in SAMPLES
-                    and any(kind == TEXTURE and t[positions[0]] == slot for _, kind, positions, _ in _direct(t))][-1:], "the dirt texture")
-        sample, (register, channels) = before[at], _target(before[at])
-        target, texture = _direct(sample)[0], next(o for o in _direct(sample) if o[1] == TEXTURE)
-        components = [_component(sample[texture[0]], c) for c in channels]
-        sample[target[0]] |= 0xF0
-        sample[target[2][0]] = inputs + 3
-        sample[texture[0]] = sample[texture[0]] & ~0xFF0 | 0xE40  # .xyzw
-        before.insert(at + 1, _move(register, channels, inputs + 3, components))
-
     new_body = [
-        *before, _move(inputs, (3,), wet, (wet_channel,)),
+        *body[:wet_end], _move(inputs, (3,), wet, (wet_channel,)),
         *body[wet_end:first],
         load(inputs + 4, 0, albedo), load(inputs + 5, 0, gloss), load(inputs + 5, 1, metal),
         *body[first:last + 1],
@@ -318,10 +362,5 @@ def patch_wet_dxbc(stock: bytes) -> bytes:
         store(albedo, outputs, 0), store(gloss, outputs + 1, 0), store(metal, outputs + 1, 1), store(normal, outputs + 2, 0),
         *body[last + 1:],
     ]
-    words = [word for t in (*declarations, *new_body) for word in t]
-    stats = bytearray(chunks[b"STAT"])
-    stats[:8] = pack("<2I", len(new_body), temps)
     # The inserted code is Shader Model 5. A 4.0 program is valid as 5.0, so all of them become that.
-    chunks[kind] = pack(f"<{len(words) + 2}I", 0x50, len(words) + 2, *words)
-    chunks[b"STAT"] = bytes(stats)
-    return _write_chunks({b"SHEX" if name == kind else name: data for name, data in chunks.items()})
+    return _assemble(chunks, kind, 0x50, declarations, new_body, temps)
