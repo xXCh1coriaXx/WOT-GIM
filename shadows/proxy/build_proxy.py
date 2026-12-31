@@ -664,6 +664,7 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         str(PROXY_DIR / "cinema.cpp"),
         str(PROXY_DIR / "shader_override.cpp"),
         str(PROXY_DIR / "scenery_detail.cpp"),
+        str(PROXY_DIR / "track_mud_mesh.cpp"),
         "-luser32",
         "-lkernel32",
         "-ldxgi",

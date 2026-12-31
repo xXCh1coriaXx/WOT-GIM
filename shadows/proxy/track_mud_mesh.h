@@ -22,7 +22,9 @@ struct Vertex {
     uint8_t ao;
     int8_t anchor[3];   // millimetres from pos to the point under the surface it grows out of
     int8_t birth;       // amount at which it starts to grow, * 127
-    uint8_t seed, bone, pad[2];
+    uint8_t seed, bone;
+    uint8_t beside;     // 10 + millimetres past the end of the link or the outer face of the wheel, where a side skirt may hang
+    uint8_t above;      // 10 + millimetres above the highest bar of the link, where a fender may sit
 };
 static_assert(sizeof(Vertex) == 24, "input layout");
 

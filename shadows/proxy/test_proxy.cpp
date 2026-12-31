@@ -27,6 +27,7 @@
 #include <share.h>
 
 #include "cinema.h"
+#include "track_mud_mesh.h"
 
 void ProxyLog(int, const char*, ...) {}
 
@@ -3623,6 +3624,22 @@ struct MudRig {
     uint8_t* shm = nullptr;
     UINT count[2] = {};
     float driven = 0, eye = 0;  // metres the tank and the camera went forward
+    float step = 0;             // metres the tank went forward since the last frame
+    float turn = 0;             // radians the tank turned to the right since then
+    float middle = 0;           // from the tank's middle to that of its left track; the camera goes along
+    bool moving = false;        // velocity is drawn too
+    ID3D11Texture2D *velocity = nullptr, *velocityRead = nullptr;
+    ID3D11RenderTargetView* velocityRtv = nullptr;
+
+    // A side skirt outside the track or wheels, seen from outside with a depth buffer.
+    bool aside = false, skirt = false, lid = false;  // lid: a level plate above the tread instead of a skirt
+    float gap = 0;  // from the track to that plate
+    float yaw = 0, pitch = 0;  // more than a quarter turn: from the tank's left, with the plate on that side
+    ID3D11Texture2D* depth = nullptr;
+    ID3D11DepthStencilView* dsv = nullptr;
+    ID3D11VertexShader* skirtVs = nullptr;
+    ID3D11PixelShader* skirtPs = nullptr;
+    ID3D11Buffer* skirtPlace = nullptr;
 
     ~MudRig() {
         if (ctx) ctx->ClearState();
@@ -3638,6 +3655,14 @@ struct MudRig {
             SafeRelease(rtv[i]);
         }
         SafeRelease(ps);
+        SafeRelease(velocity);
+        SafeRelease(velocityRead);
+        SafeRelease(velocityRtv);
+        SafeRelease(depth);
+        SafeRelease(dsv);
+        SafeRelease(skirtVs);
+        SafeRelease(skirtPs);
+        SafeRelease(skirtPlace);
         SafeRelease(instances);
         SafeRelease(frame);
         SafeRelease(view);
@@ -3654,9 +3679,13 @@ struct MudRig {
 constexpr UINT kMudSize = 256, kMudLinks = 10;
 constexpr float kMudAt[3] = {100, 5, 50};  // where the tank stands
 constexpr float kMudPitch = .16f;          // between two links
+constexpr float kMudEnd[2] = {.25f, 1.10f};  // outer side of the test's links and wheels, from the middle of the track or tank
+constexpr float kMudOff = -.01f;            // the left track's place in the draw, or on top of MudRig::middle
+constexpr float kMudPan = .1f;             // how far the picture moved to the left since the last frame, part of its width
+constexpr float kMudBar = .05f;            // the links' highest bar, below the tank's origin
 
 struct MudPicture {
-    int stock = 0, clumps = 0;
+    int stock = 0, clumps = 0, skirt = 0;
     float dirt = -1;  // the game's own dirt amount as its shader saw it
     std::vector<uint8_t> albedo;  // alpha 0 where there is nothing
 
@@ -3779,7 +3808,10 @@ int MudDraw(MudRig& rig, bool wheels, bool dissolve, bool colourPass, MudPicture
     const int k = wheels ? 1 : 0;
     const float clear[4] = {};
     for (ID3D11RenderTargetView* r : rig.rtv) ctx->ClearRenderTargetView(r, clear);
-    ctx->OMSetRenderTargets(colourPass ? 3 : 1, rig.rtv, nullptr);
+    if (rig.dsv) ctx->ClearDepthStencilView(rig.dsv, D3D11_CLEAR_DEPTH, 1, 0);
+    ID3D11RenderTargetView* const rtvs[4] = {rig.rtv[0], rig.rtv[1], rig.rtv[2], rig.velocityRtv};
+    if (rig.moving) ctx->ClearRenderTargetView(rig.velocityRtv, clear);
+    ctx->OMSetRenderTargets(rig.moving ? 4 : colourPass ? 3 : 1, rtvs, rig.aside ? rig.dsv : nullptr);
     const D3D11_VIEWPORT viewport = {0, 0, kMudSize, kMudSize, 0, 1};
     ctx->RSSetViewports(1, &viewport);
     ctx->RSSetState(rig.raster);
@@ -3796,21 +3828,42 @@ int MudDraw(MudRig& rig, bool wheels, bool dissolve, bool colourPass, MudPicture
         }), "Mapping the links failed");
         ctx->IASetVertexBuffers(9, 1, &rig.instances, &instanceStride, &zero);
     }
+    const float outside = std::cos(rig.yaw) > 0 ? 1.f : -1.f, end = outside * kMudEnd[k] + (wheels ? 0 : kMudOff);
     // Once per pass, before the track shaders are bound.
     ctx->VSSetShader(nullptr, nullptr, 0);
+    float lastView[4][4] = {};
     CHECK(MudWrite(rig, rig.view, 1184, [&](float* f) {
         // Links from below, wheels from the right. Left-handed, as in the game.
         float (*m)[4] = reinterpret_cast<float (*)[4]>(f + 96);
-        const float eye[3] = {kMudAt[0] + (wheels ? 4.f : 0), kMudAt[1] + (wheels ? .35f : -1.5f), kMudAt[2] + rig.eye};
-        const float right[3] = {wheels ? 0 : -1.f, 0, wheels ? 1.f : 0}, up[3] = {0, wheels ? 1.f : 0, wheels ? 0 : 1.f};
-        const float forward[3] = {wheels ? -1.f : 0, wheels ? 0 : 1.f, 0};
+        float eye[3] = {kMudAt[0] + (wheels ? 4.f : rig.middle), kMudAt[1] + (wheels ? .35f : -1.5f), kMudAt[2] + rig.eye};
+        float right[3] = {wheels ? 0 : -1.f, 0, wheels ? 1.f : 0}, up[3] = {0, wheels ? 1.f : 0, wheels ? 0 : 1.f};
+        float forward[3] = {wheels ? -1.f : 0, wheels ? 0 : 1.f, 0};
+        if (rig.aside) {
+            const float cy = std::cos(rig.yaw), sy = std::sin(rig.yaw), cp = std::cos(rig.pitch), sp = std::sin(rig.pitch);
+            const float look[3][3] = {{-cp * cy, -sp, -cp * sy}, {-sy, 0, cy}, {-sp * cy, cp, -sp * sy}};
+            for (int i = 0; i < 3; ++i) {
+                forward[i] = look[0][i];
+                right[i] = look[1][i];
+                up[i] = look[2][i];
+                eye[i] = kMudAt[i] - 3 * forward[i];
+            }
+            eye[0] += end;
+            eye[1] += wheels ? .35f : 0;
+        }
         for (int i = 0; i < 3; ++i) {
-            m[i][0] = 1.6f * right[i];
-            m[i][1] = 1.6f * up[i];
+            const float zoom = !rig.aside ? 1.6f : wheels ? 3.f : 4.f;
+            m[i][0] = zoom * right[i];
+            m[i][1] = zoom * up[i];
             m[i][2] = m[i][3] = forward[i];
             for (int j = 0; j < 4; ++j) m[3][j] -= m[i][j] * eye[i];
         }
         m[3][2] -= .1f;
+        // To texture coordinates, as in the game. The last frame's picture lay kMudPan further right.
+        for (int i = 0; i < 4; ++i) {
+            lastView[i][0] = m[i][0] * .5f + m[i][3] * (.5f + kMudPan);
+            lastView[i][1] = m[i][1] * -.5f + m[i][3] * .5f;
+            lastView[i][2] = lastView[i][3] = m[i][3];
+        }
     }), "Mapping PerView failed");
     ctx->VSSetShader(rig.vs[k], nullptr, 0);
     ctx->PSSetShader(rig.ps, nullptr, 0);
@@ -3819,18 +3872,21 @@ int MudDraw(MudRig& rig, bool wheels, bool dissolve, bool colourPass, MudPicture
     ctx->IASetVertexBuffers(0, 1, &rig.vb[k], &stride, &zero);
     CHECK(MudWrite(rig, rig.globals[k], wheels ? 672 : 1888, [&](float* f) {
         if (wheels) {
-            f[4] = 100;
+            f[4] = 102;  // where the last frame's bones start
             f[107] = dissolve;
             f[140] = f[141] = 1;
         } else {
             for (int m : {4, 20}) {
                 f[m] = f[m + 5] = f[m + 10] = f[m + 15] = 1;
                 std::memcpy(f + m + 12, kMudAt, 12);
-                f[m + 14] += rig.driven;
+                f[m + 14] += rig.driven - (m == 20 ? rig.step : 0);
             }
+            f[20] = f[30] = std::cos(rig.turn);
+            f[22] = std::sin(rig.turn);
+            f[28] = -f[22];
             f[395] = dissolve;
             f[428] = f[429] = 1;
-            f[468] = -.01f;  // the left track
+            f[468] = rig.middle + kMudOff;
         }
     }), "Mapping the globals failed");
     if (wheels) {
@@ -3838,14 +3894,19 @@ int MudDraw(MudRig& rig, bool wheels, bool dissolve, bool colourPass, MudPicture
             for (int bone = 0; bone < 200; bone += 3) {
                 for (int row = 0; row < 3; ++row) {
                     f[(bone + row) * 4 + row] = 1;
-                    f[(bone + row) * 4 + 3] = kMudAt[row];
+                    f[(bone + row) * 4 + 3] = kMudAt[row] - (row == 2 && bone >= 102 ? rig.step : 0);
                 }
             }
         }), "Mapping the bones failed");
     }
-    CHECK(MudWrite(rig, rig.frame, 1136, [](float* f) { f[2] = 1; }), "Mapping PerFrame failed");
+    // g_writeGBufferVelocityBranch (f[2]) is 0 in battle.
+    CHECK(MudWrite(rig, rig.frame, 1136, [&](float* f) {
+        f[14] = f[15] = 1.f / kMudSize;
+        std::memcpy(f + 16, lastView, sizeof(lastView));
+    }), "Mapping PerFrame failed");
     ID3D11Buffer* const constants[4] = {rig.globals[k], rig.frame, rig.view, rig.bones};
     ctx->VSSetConstantBuffers(0, 4, constants);
+    ctx->PSSetConstantBuffers(1, 1, &rig.frame);
     if (wheels) ctx->DrawIndexed(rig.count[1], 0, 0);
     else ctx->DrawIndexedInstanced(rig.count[0], kMudLinks, 0, 0, 0);
 
@@ -3887,6 +3948,16 @@ int MudDraw(MudRig& rig, bool wheels, bool dissolve, bool colourPass, MudPicture
     SafeRelease(raster);
     CHECK(same, "Track mud left its own state bound");
 
+    if (rig.skirt) {
+        const float place[4] = {kMudAt[0] + (rig.lid ? 0 : end + outside * rig.gap), kMudAt[1] - (rig.lid ? kMudBar + rig.gap : 0), kMudAt[2], rig.lid ? 1.f : 0.f};
+        CHECK(MudWrite(rig, rig.skirtPlace, 16, [&](float* f) { std::memcpy(f, place, 16); }), "Mapping the skirt failed");
+        ctx->VSSetShader(rig.skirtVs, nullptr, 0);
+        ctx->PSSetShader(rig.skirtPs, nullptr, 0);
+        ctx->IASetInputLayout(nullptr);
+        ctx->VSSetConstantBuffers(0, 1, &rig.skirtPlace);
+        ctx->Draw(6, 0);
+    }
+
     std::vector<uint8_t> pixels[2];
     for (int i = 0; i < 2; ++i) {  // material and albedo
         ctx->CopyResource(rig.staging, rig.target[i * 2]);
@@ -3901,7 +3972,9 @@ int MudDraw(MudRig& rig, bool wheels, bool dissolve, bool colourPass, MudPicture
     out = {};
     for (size_t i = 0; i < pixels[0].size(); i += 4) {
         const uint8_t *material = &pixels[0][i], *albedo = &pixels[1][i];
-        if (colourPass ? albedo[0] == 255 && albedo[1] == 0 && albedo[2] == 255 : material[2] == 255) {
+        if (rig.skirt && albedo[0] == 0 && albedo[1] == 255 && albedo[2] == 255) {
+            ++out.skirt;
+        } else if (colourPass ? albedo[0] == 255 && albedo[1] == 0 && albedo[2] == 255 : material[2] == 255) {
             ++out.stock;
             out.dirt = material[0] / 255.f;
         } else if (material[3] || albedo[0] || albedo[1] || albedo[2]) {
@@ -3910,7 +3983,135 @@ int MudDraw(MudRig& rig, bool wheels, bool dissolve, bool colourPass, MudPicture
     }
     out.albedo = pixels[1];
     for (size_t i = 0; i < pixels[1].size(); i += 4) out.albedo[i + 3] = pixels[0][i + 3] || pixels[1][i] ? 255 : 0;
-    CHECK(out.stock > 1000, "The game's own track or wheels are missing");
+    CHECK(out.stock > (rig.skirt ? -1 : rig.aside ? 50 : 1000), "The game's own track or wheels are missing");
+    return 0;
+}
+
+// Side skirts hang about 25 mm outside the track. Mud must neither show through one nor stick out far beside a bare track.
+int CheckMudSkirt(MudRig& rig) {
+    struct Cover {
+        const char* name;
+        int wheels;
+        bool lid;
+        float gap;
+    };
+    // Gaps in the game's own models: 2.5 cm on the FV226 Contradictious, below 1 cm on one skirted tank in twelve.
+    const Cover covers[] = {{"Links, skirt", 0, false, .0245f}, {"Links, close skirt", 0, false, .004f}, {"Links, fender", 0, true, .010f},
+                            {"Links, close fender", 0, true, .004f}, {"Wheels, skirt", 1, false, .0245f}, {"Wheels, close skirt", 1, false, .004f}};
+    MudPicture picture;
+    rig.aside = true;
+    for (const Cover& cover : covers) {
+        rig.lid = cover.lid;
+        rig.gap = cover.gap;
+        for (const float yaw : {0.f, .9f, -1.35f, 3.1416f, 4.04f, 1.79f}) {  // from the right, then the same from the left
+            for (const float pitch : {cover.lid ? -.35f : 0.f, cover.lid ? -1.f : .6f}) {  // a fender is seen from its far side, here from below
+                rig.yaw = yaw;
+                rig.pitch = pitch;
+                int bare = 0;
+                for (const float amount : {0.f, 1.f, .48f}) {
+                    MudPublish(rig, amount, 1);
+                    Sleep(40);  // ticks last up to 16 ms
+                    rig.skirt = false;
+                    if (MudDraw(rig, cover.wheels, false, true, picture)) return 1;
+                    const int seen = picture.clumps;
+                    rig.skirt = true;
+                    if (MudDraw(rig, cover.wheels, false, true, picture)) return 1;
+                    if (amount == 0) {
+                        bare = picture.skirt;
+                        CHECK(bare > 10000 && picture.stock == 0, "The skirt does not cover the track in this view, so it proves nothing");
+                        continue;
+                    }
+                    if (picture.skirt != bare)
+                        std::printf("%s, view %.2f %.2f, amount %.2f: %d of %d mud pixels are in front\n", cover.name, static_cast<double>(yaw),
+                                    static_cast<double>(pitch), static_cast<double>(amount), bare - picture.skirt, seen);
+                    CHECK(seen > (cover.wheels ? 100 : 300), "No mud is seen from the side without a skirt");
+                    CHECK(picture.skirt == bare, "Mud shows through a side skirt or a fender");
+                }
+            }
+        }
+    }
+    rig.aside = rig.skirt = rig.lid = false;
+    MudPublish(rig, 1, 1);
+    Sleep(40);  // ticks last up to 16 ms
+    return 0;
+}
+
+// The game's temporal filter follows the velocity target. Mud without its own motion there smears into fur.
+int CheckMudVelocity(MudRig& rig) {
+    D3D11_TEXTURE2D_DESC td = {kMudSize, kMudSize, 1, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
+    CHECK_HR(rig.device->CreateTexture2D(&td, nullptr, &rig.velocity), "Velocity target failed");
+    CHECK_HR(rig.device->CreateRenderTargetView(rig.velocity, nullptr, &rig.velocityRtv), "Velocity view failed");
+    td.Usage = D3D11_USAGE_STAGING;
+    td.BindFlags = 0;
+    td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    CHECK_HR(rig.device->CreateTexture2D(&td, nullptr, &rig.velocityRead), "Velocity staging failed");
+    rig.moving = true;
+    for (const int move : {0, 1, 2}) {  // the lower run and the wheels of a tank going straight on, then the left track of one that turns
+        const bool wheels = move == 1;
+        rig.step = move == 2 ? 0 : .15f;
+        rig.turn = move == 2 ? .05f : 0;
+        rig.middle = move == 2 ? -1.f : 0;
+        MudPicture picture;
+        if (MudDraw(rig, wheels, false, true, picture)) return 1;
+        rig.ctx->CopyResource(rig.velocityRead, rig.velocity);
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        CHECK_HR(rig.ctx->Map(rig.velocityRead, 0, D3D11_MAP_READ, 0, &mapped), "Reading the velocity failed");
+        // The lower run lies still on the ground while the tank rolls over it. Wheels go with the tank, to the right here: by the step
+        // times the view's zoom, over twice the distance. The near ones are about 3 m from the camera, the far ones 5 m.
+        // A turning tank's lower run only turns, around the track's own middle: the ground keeps it from sliding along. (right, up) is
+        // the place in the picture, 0 in the middle and 1 at the edges. At 1.5 m the track moves .001 to the side as well.
+        const auto fits = [&](float x, float y, float right, float up) {
+            if (move == 2) return std::fabs(x + kMudPan + rig.turn / 2 * up) < .002f && std::fabs(y + rig.turn / 2 * right) < .002f;
+            if (!wheels) return std::fabs(x + kMudPan) < .001f && std::fabs(y) < .001f;
+            const float distance = rig.step * 1.6f / 2 / (x + kMudPan);
+            return (std::fabs(distance - 3) < .2f || std::fabs(distance - 5) < .2f) && std::fabs(y) < .001f;
+        };
+        int mud = 0, wrong = 0;
+        double sum[2] = {};
+        for (size_t y = 0; y < kMudSize; ++y) {
+            const float* row = reinterpret_cast<const float*>(static_cast<const uint8_t*>(mapped.pData) + y * mapped.RowPitch);
+            for (size_t x = 0; x < kMudSize; ++x) {
+                const uint8_t* albedo = &picture.albedo[(y * kMudSize + x) * 4];
+                if (!albedo[3] || (albedo[0] == 255 && albedo[1] == 0 && albedo[2] == 255)) continue;
+                ++mud;
+                sum[0] += static_cast<double>(row[x * 4]);
+                sum[1] += static_cast<double>(row[x * 4 + 1]);
+                wrong += !fits(row[x * 4], row[x * 4 + 1], (static_cast<float>(x) + .5f) / 128 - 1, 1 - (static_cast<float>(y) + .5f) / 128);
+            }
+        }
+        rig.ctx->Unmap(rig.velocityRead, 0);
+        std::printf("Track mud: velocity %.4f %.4f on %s, wrong on %d of %d pixels\n", sum[0] / std::max(mud, 1), sum[1] / std::max(mud, 1),
+                    wheels ? "wheels" : move ? "turning links" : "links", wrong, mud);
+        CHECK(mud > 200, "Too little mud to check its velocity");
+        CHECK(wrong == 0, "The mud's velocity is not that of the link or wheel it sits on");
+    }
+    rig.moving = false;
+    rig.turn = rig.middle = 0;
+    return 0;
+}
+
+int CheckMudOverhang(const MudVertices& link, const MudVertices& wheels) {
+    track_mud::Tile tile;
+    tile.height.assign(65536, 0.f);
+    for (size_t i = 0; i < 65536; ++i) tile.height[i] = (i * 2654435761u >> 16 & 255) / 73.6f - 1.73f;  // rough, unit deviation
+    for (uint32_t material = 0; material < static_cast<uint32_t>(track_mud::Material::Count); ++material) {
+        const track_mud::Mesh mesh = track_mud::BuildLink(link.data.data(), link.data.size() / 32, link.indices.data(), link.indices.size(), kMudPitch, {},
+                                                          static_cast<track_mud::Material>(material), tile, {true}, 5);
+        CHECK(!mesh.vertices.empty(), "No link mesh was built");
+        float most = 0;
+        for (const track_mud::Vertex& v : mesh.vertices) most = std::max(most, std::fabs(v.pos[0]) - .25f);
+        std::printf("Track mud: material %u sticks out %.1f mm beside the link\n", material, static_cast<double>(most * 1000));
+        CHECK(most < .032f, "Mud sticks out too far beside the link");
+        CHECK(material || most > .010f, "The track's sides carry no clumps");
+        const track_mud::Mesh faces = track_mud::BuildWheels(
+            track_mud::ReadChassis(wheels.data.data(), wheels.data.size() / 40, wheels.indices.data(), wheels.indices.size()),
+            static_cast<track_mud::Material>(material), tile, {true}, 5);
+        CHECK(!faces.vertices.empty(), "No wheel mesh was built");
+        most = 0;
+        for (const track_mud::Vertex& v : faces.vertices) most = std::max(most, std::fabs(v.pos[0]) - 1.10f);
+        std::printf("Track mud: material %u sticks out %.1f mm beside the wheels\n", material, static_cast<double>(most * 1000));
+        CHECK(most < .032f, "Mud sticks out too far beside the wheels");
+    }
     return 0;
 }
 
@@ -4070,6 +4271,22 @@ int CheckTrackMud(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompil
         const D3D11_SUBRESOURCE_DATA init = {data, 0, 0};
         return rig.device->CreateBuffer(&desc, data ? &init : nullptr, out);
     };
+    const char* skirtSource =
+        "cbuffer Place : register(b0) { float4 place; };\n"
+        "cbuffer PerView : register(b2) { float4 v0[24]; float4 m[4]; };\n"
+        "float4 vs(uint id : SV_VertexID) : SV_Position {\n"
+        "    float2 c = float2(id == 1 || id == 2 || id == 4 ? 1 : -1, id == 2 || id == 4 || id == 5 ? 1 : -1) * 30;\n"
+        "    float3 p = place.xyz + (place.w ? float3(c.x, 0, c.y) : float3(0, c.x, c.y)); return p.x * m[0] + p.y * m[1] + p.z * m[2] + m[3]; }\n"
+        "void ps(out float4 a : SV_Target0, out float4 b : SV_Target1, out float4 c : SV_Target2) { a = float4(0, 0, 0, 1); b = 0; c = float4(0, 1, 1, 1); }\n";
+    CHECK_HR(pD3DCompile(skirtSource, std::strlen(skirtSource), "skirt", nullptr, nullptr, "vs", "vs_5_0", 0, 0, &blob, nullptr), "D3DCompile(skirt vs) failed");
+    const HRESULT skirtVs = rig.device->CreateVertexShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &rig.skirtVs);
+    SafeRelease(blob);
+    CHECK_HR(pD3DCompile(skirtSource, std::strlen(skirtSource), "skirt", nullptr, nullptr, "ps", "ps_5_0", 0, 0, &blob, nullptr), "D3DCompile(skirt ps) failed");
+    const HRESULT skirtPs = rig.device->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &rig.skirtPs);
+    SafeRelease(blob);
+    CHECK(SUCCEEDED(skirtVs) && SUCCEEDED(skirtPs), "Skirt shaders failed");
+    CHECK_HR(buffer(D3D11_BIND_CONSTANT_BUFFER, nullptr, 16, &rig.skirtPlace), "Skirt constants failed");
+    if (expected == 1 && CheckMudOverhang(parts[0], parts[1])) return 1;
     for (int i = 0; i < 2; ++i) {
         rig.count[i] = static_cast<UINT>(parts[i].indices.size());
         CHECK_HR(buffer(D3D11_BIND_VERTEX_BUFFER, parts[i].data.data(), parts[i].data.size(), &rig.vb[i]), "Vertex buffer failed");
@@ -4090,6 +4307,11 @@ int CheckTrackMud(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompil
         CHECK_HR(rig.device->CreateTexture2D(&td, nullptr, &rig.target[i]), "Target failed");
         CHECK_HR(rig.device->CreateRenderTargetView(rig.target[i], nullptr, &rig.rtv[i]), "Target view failed");
     }
+    td.Format = DXGI_FORMAT_D32_FLOAT;
+    td.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+    CHECK_HR(rig.device->CreateTexture2D(&td, nullptr, &rig.depth), "Depth failed");
+    CHECK_HR(rig.device->CreateDepthStencilView(rig.depth, nullptr, &rig.dsv), "Depth view failed");
+    td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
     td.Usage = D3D11_USAGE_STAGING;
     td.BindFlags = 0;
     td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
@@ -4160,6 +4382,7 @@ int CheckTrackMud(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompil
     CHECK(MudLastStatus() == "Track mud status: drawing", "The log does not tell that mud is drawn");
     CHECK(now[0].dirt == 1 && now[1].dirt == 1, "Dirty tracks lost the game's dirt");
     const int full = now[0].clumps;
+    if (CheckMudSkirt(rig) || CheckMudVelocity(rig)) return 1;
 
     Sleep(40);  // ticks last up to 16 ms
     MudPublish(rig, .4f, 1);
