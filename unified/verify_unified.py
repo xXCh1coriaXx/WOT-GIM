@@ -359,7 +359,7 @@ def _native_shadow_facts(
                         and int(ini_cfg.atlas_scale) == shadow_int(shadows_cfg, "atlas_scale")
                         and _scenery_detail_matches(ini_cfg, shadows_cfg)
                         and _proxy_detail_matches(ini_cfg, shadows_cfg)
-                        and (ini_cfg.track_mud and track_mud_tiles) == bool(shadows_cfg.get("track_mud", False))
+                        and _track_mud_on(ini_cfg, {"track_mud_tiles": track_mud_tiles}) == bool(shadows_cfg.get("track_mud", False))
                         and _logs_match(getattr(ini_cfg, "log_level", 1), shadows_cfg)
                     )
                 else:
