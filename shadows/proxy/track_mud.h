@@ -69,11 +69,16 @@ public:
     // The rest runs on the immediate context's thread.
     void BindShader(ID3D11Device* device, ID3D11DeviceContext* ctx, ID3D11VertexShader* shader);
     void Mapped(ID3D11Resource* resource, void* data) {
-        if (m_kind != Kind::None) MappedSlow(resource, data);
+        if (resource == m_viewBuffer) {
+            m_view = resource;
+            m_viewData = static_cast<uint8_t*>(data);
+        } else if (m_kind != Kind::None) {
+            MappedSlow(resource, data);
+        }
     }
     // True: the unmap is held back until the wheels' position is known.
     bool Unmapping(ID3D11DeviceContext* ctx, ID3D11Resource* resource) {
-        return resource == m_mapped && m_mapped ? UnmappingSlow(ctx) : false;
+        return resource && (resource == m_mapped || resource == m_view) ? UnmappingSlow(ctx, resource) : false;
     }
     void BeforeMap(ID3D11DeviceContext* ctx, ID3D11Resource* resource) {
         if (m_held && m_held == resource) FlushSlow(ctx);
@@ -88,8 +93,9 @@ public:
 
 private:
     void MappedSlow(ID3D11Resource* resource, void* data);
-    bool UnmappingSlow(ID3D11DeviceContext* ctx);
+    bool UnmappingSlow(ID3D11DeviceContext* ctx, ID3D11Resource* resource);
     void FlushSlow(ID3D11DeviceContext* ctx);
+    void Report(ID3D11Device* device, uint32_t now);
     void AfterDrawSlow(ID3D11DeviceContext* ctx, UINT indexCount, UINT instances, UINT start, INT base, UINT startInstance);
 
     static constexpr LONG kMaxShaders = 8;
@@ -102,14 +108,20 @@ private:
     Shader m_shaders[kMaxShaders] = {};
 
     State* m_state = nullptr;
+    uint32_t m_binds = 0, m_nextReportMs = GetTickCount();
     Kind m_kind = Kind::None;
     ID3D11Resource* m_mapped = nullptr;  // the buffer being written, one of the two below
     uint8_t* m_data = nullptr;
     bool m_bones = false;
+    // The camera constants of the track and wheel draws. The game writes them once per pass, under any shader.
+    ID3D11Buffer* m_viewBuffer = nullptr;
+    ID3D11Resource* m_view = nullptr;  // the same while it is being written
+    uint8_t* m_viewData = nullptr;
     ID3D11Resource* m_held = nullptr;  // wheel constants whose unmap waits
     uint8_t* m_heldData = nullptr;
     const Vehicle* m_vehicle = nullptr;  // whose track or wheels the next draws are
     int m_side = 0;
+    float m_place[3] = {}, m_forward[3] = {};  // of that track in the world
     bool m_dissolving = false;
     bool m_newWheels = false;  // wheels not read yet, so their vehicle is unknown
 };

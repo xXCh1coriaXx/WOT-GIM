@@ -1429,18 +1429,25 @@ def run_track_mud_test(out_dll: Path, out_test: Path) -> None:
     tiles = (struct.pack("<4I", track_mud_tiles.MAGIC, track_mud_tiles.VERSION, len(track_mud_tiles.TILES), track_mud_tiles.TILE_BYTES)
              + struct.pack("<8f", 1, 0, 1, 1, 1, 0, 0, 0) * len(track_mud_tiles.TILES) + tile * len(track_mud_tiles.TILES))
 
-    def run(case: tuple[int, bool]) -> None:
-        on, textures = case
+    def run(case: tuple[int, bool, int, int]) -> None:
+        on, textures, level, expected = case
         with TemporaryDirectory(prefix="eu_shadow_proxy_mud_") as tmp_dir:
             tmp = Path(tmp_dir)
             shutil.copy2(out_dll, tmp / "d3d11.dll")
             shutil.copy2(out_test, tmp / "test_proxy.exe")
             if textures:
                 (tmp / "eu_shadow_track_mud.bin").write_bytes(tiles)
-            (tmp / "eu_shadow_proxy.ini").write_text(f"[ShadowProxy]\nEnabled=1\nTrackMud={on}\nLogLevel=2\n", encoding="ascii")
-            run_cmd([str(tmp / "test_proxy.exe"), "--check-track-mud", str(on if textures else 2)],
+            (tmp / "eu_shadow_proxy.ini").write_text(f"[ShadowProxy]\nEnabled=1\nTrackMud={on}\nLogLevel={level}\n", encoding="ascii")
+            run_cmd([str(tmp / "test_proxy.exe"), "--check-track-mud", str(expected)],
                     env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
-            log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
+            log_path = tmp / "eu_shadow_proxy.log"
+            if not level:
+                if log_path.exists() != bool(on) or (on and "[L1]" in log_path.read_text(encoding="ascii")):
+                    raise RuntimeError("Without diagnostic logs only track mud's status may be logged, and only while it is on")
+                return
+            if expected == 3:
+                return
+            log = log_path.read_text(encoding="ascii")
             if f"TrackMud={on}" not in log:
                 raise RuntimeError("Proxy did not log the TrackMud setting")
             if any((f"Track mud: {kind} vertex shader found" in log) != bool(on) for kind in ("track", "wheel")):
@@ -1448,9 +1455,9 @@ def run_track_mud_test(out_dll: Path, out_test: Path) -> None:
             if ("ground textures missing" in log) == textures:
                 raise RuntimeError(f"Wrong ground texture message in the proxy log:\n{log}")
 
-    print("--- Running WARP test: 3D track mud (on, off, no ground textures) ---")
+    print("--- Running WARP test: 3D track mud (on, off, no ground textures, no shaders, no diagnostic logs) ---")
     with ThreadPoolExecutor(3) as pool:
-        list(pool.map(run, ((1, True), (0, True), (1, False))))
+        list(pool.map(run, ((1, True, 2, 1), (0, True, 2, 0), (1, False, 2, 2), (1, True, 2, 3), (1, True, 0, 1), (0, True, 0, 0))))
 
 
 def run_query_poll_test(out_dll: Path, out_test: Path) -> None:

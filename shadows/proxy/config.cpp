@@ -290,7 +290,9 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         DWORD length = GetPrivateProfileStringW(L"ShadowProxy", L"ShaderDir", L"", shaderDir, MAX_PATH, iniPath);
         if (length == MAX_PATH - 1) shaderDir[0] = L'\0';
     }
-    if ((g_config.logLevel > 0 || shaderDir[0]) && (g_isWotExe || g_config.wrapAllCallers || g_isTestEnv)) {
+    // Track mud always leaves its status, so a missing link shows without diagnostic logs.
+    const bool logStatus = g_config.trackMud && g_config.enabled;
+    if ((g_config.logLevel > 0 || shaderDir[0] || logStatus) && (g_isWotExe || g_config.wrapAllCallers || g_isTestEnv)) {
         wchar_t logPath[MAX_PATH] = {};
         BuildSiblingPath(selfModule, L"eu_shadow_proxy.log", logPath, MAX_PATH);
         if (logPath[0] != L'\0') {
@@ -357,6 +359,10 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
     for (uint32_t i = 0; i < g_config.zoomCullVsCount; ++i) {
         ProxyLog(1, "ZoomFrontCullCasterVS[%u]=%016llx", i, static_cast<unsigned long long>(g_config.zoomCullVs[i]));
     }
+    if (logStatus) {
+        const bool runs = !g_isSafeMode && (!g_isWotExe || g_isSupportedWotBuild);
+        ProxyLog(0, "Track mud status: %s", runs ? "started" : "inactive");
+    }
     if (g_isSafeMode) {
         ProxyLog(1, "Safe Mode (-safe); forwarding D3D11 without TankPort changes");
     } else if (g_isWotExe && !g_isSupportedWotBuild) {
@@ -414,7 +420,7 @@ bool ShouldWrapCaller(HMODULE /*selfModule*/, void* returnAddress) {
 }
 
 void ProxyLog(int level, const char* fmt, ...) {
-    // Level zero is reserved for explicit developer shader trials.
+    // Level zero is for the track mud status and explicit developer shader trials.
     if (level != 0 && (level > g_config.logLevel || g_logFile == INVALID_HANDLE_VALUE)) {
         return;
     }

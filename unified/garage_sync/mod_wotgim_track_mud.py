@@ -50,9 +50,11 @@ PROXY_INI = 'win64/eu_shadow_proxy.ini'  # from the game folder, where the clien
 
 _ACTIVE_INTERVAL = 0.1
 _IDLE_INTERVAL = 0.5
+_REPORT_TICK = 50  # five seconds in, when the tanks are there
 _STATE_TICKS = 3  # each vehicle's buildup advances every third tick, a third of them at a time
 
 MUD, DRY, SNOW, SAND = range(4)  # enum Material in track_mud.h
+_NAMES = {MUD: 'mud', DRY: 'dry soil', SNOW: 'snow', SAND: 'sand'}
 _PRESETS = {
     'dust_1': SAND, 'snow_1': SNOW, 'wetmud': MUD,
     'drymud': DRY, 'citymaps': DRY, 'citymaps2': DRY, 'dirt_1': DRY, 'dirt_2': DRY,
@@ -324,6 +326,8 @@ class Tracker(object):
             rows.sort(key=lambda row: (not row[0], sum((a - b) ** 2 for a, b in zip(row[1], camera))))
         focal = 1.0 / math.tan(max(0.02, BigWorld.projection().fov) * 0.5)
         publisher.write(self.session, self.material, self.tint, camera, focal, [row[2] for row in rows])
+        if self.ticks == _REPORT_TICK:
+            LOG_WARNING('[WOT-GIM] Track mud: battle data running, %s, %d tanks' % (_NAMES[self.material], len(rows)))
 
     def _vehicle(self, vehicle, now, wall, own, sent, player):
         """(is it the player's, position, packed struct Vehicle)."""
@@ -455,6 +459,7 @@ def init():
         _running = True
         if BigWorld is not None:
             _cb_id = BigWorld.callback(_IDLE_INTERVAL, _tick)
+        LOG_WARNING('[WOT-GIM] Track mud: on')
     except Exception as exc:
         LOG_WARNING('[WOT-GIM] Track mud failed to start: %s' % (exc,))
 
