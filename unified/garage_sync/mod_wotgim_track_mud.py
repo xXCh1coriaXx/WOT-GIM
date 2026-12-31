@@ -181,8 +181,12 @@ class VehicleState(object):
             if self.pose_time - now < _CLOCK_JITTER:
                 return  # the server clock was corrected, not a replay seek
             self.rewind(now)
-        if max(grounds) < 0:
-            return  # the game has not looked at the ground yet: a loading vehicle still stands at the map's origin
+        if max(grounds) < 0:  # the game has not looked at the ground yet, so nothing is added
+            if self.pose is None:
+                self.pose_time = now  # still loading: its position is the map's origin
+            elif now - self.pose_time <= 2.0:
+                self.pose, self.pose_time = pose, now
+            return
         last, elapsed = self.pose, now - self.pose_time
         self.pose = pose
         self.pose_time = now

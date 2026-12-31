@@ -150,6 +150,21 @@ class BuildupTests(unittest.TestCase):
         self.assertGreater(direct.sides[0].link, 0.0)
         self.assertEqual(state.sides[0].values(), direct.sides[0].values())
 
+    def test_short_gap_with_unknown_ground_adds_nothing(self):
+        state = tm.VehicleState()
+        now, z = drive(state, 10.0)
+        before = state.sides[0].link
+        now, z = drive(state, 30.0, now, z, grounds=[-1, -1], kinds=[-1, -1], speed=20.0)
+        state.advance(now + 0.3, (0.0, 0.0, z, 0.0), **LAND)
+        self.assertEqual(state.sides[0].link, before)
+
+    def test_replay_seek_back_while_the_ground_is_unknown_starts_clean(self):
+        state = tm.VehicleState(pending=150.0)
+        state.advance(400.0, (0.0, 0.0, 0.0, 0.0), **dict(LAND, grounds=[-1, -1]))
+        for i in range(5):
+            state.advance(10.0 + i * 0.3, (50.0, 0.0, 50.0, 0.0), **LAND)
+        self.assertEqual(state.sides[0].link, 0.0)
+
     def test_replay_seek_back_restores_that_moment(self):
         state = tm.VehicleState()
         now, z = drive(state, 30.0)
