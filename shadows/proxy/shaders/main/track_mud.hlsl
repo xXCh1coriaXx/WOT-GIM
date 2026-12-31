@@ -37,7 +37,7 @@ struct VsIn {
     float3 pos : POSITION;
     float4 normalAo : NORMAL;
     float4 anchorBirth : ANCHOR;  // millimetres / 127, amount
-    uint2 seedBone : SEED;
+    uint4 seedBone : SEED;  // z = 10 + millimetres past the end of the link or the outer face of the wheel, w = above the link
 #ifdef LINK
     float3 dir : TEXCOORD7;
     float3 centre : TEXCOORD8;
@@ -73,12 +73,31 @@ float3 grown(VsIn i, float3 normal, float amount) {
     return i.pos + i.anchorBirth.xyz * 0.127 * (1 - g) + normal * (misc.w * g);
 }
 
-VsOut finish(VsIn i, float3 normal, float3 worldPos, float3 prevPos, float3x3 rotation, float wet) {
+// Side skirts and fenders sit millimetres from the track, and mud reaches centimetres. Past the track it keeps its place in the picture,
+// but takes the depth where the line of sight is no more than 3 mm out, so they cover it on any tank. Clumps keep their order.
+// Moving a point away from the camera by the factor 1 + k takes k / (1 + k) of the depth that clip space has at the camera.
+float pastTrack(float3 eye, float3 outward, float reach) {
+    const float away = -dot(eye, outward);  // the camera is outside by this much
+    return reach > 0 && away > 0 ? (reach - reach / (1 + reach / .003)) / away : 0;
+}
+
+float behindCover(float4 clip, float3 eye, float k) {
+    k = min(k, .25 / length(eye));
+    const float3 z = float3(viewProj[0].z, viewProj[1].z, viewProj[2].z), w = float3(viewProj[0].w, viewProj[1].w, viewProj[2].w);
+    return clip.z - k / (1 + k) * (viewProj[3].z - viewProj[3].w * dot(z, w) / dot(w, w));
+}
+
+VsOut finish(VsIn i, float3 normal, float3 worldPos, float3 prevPos, float3x3 rotation, float wet, float3 outward, float3 at) {
     VsOut o;
     o.pos = worldPos.x * viewProj[0] + worldPos.y * viewProj[1] + worldPos.z * viewProj[2] + viewProj[3];
     o.prevClip = frame0.z != 0
         ? (prevPos.x * prevViewProj[0] + prevPos.y * prevViewProj[1] + prevPos.z * prevViewProj[2] + prevViewProj[3]).xyw : 0;
     o.eye = worldPos - cameraPosition();
+    const float side = i.pos.x > 0 ? 1 : -1;
+    float cover = 0;
+    if (i.seedBone.z) cover = pastTrack(o.eye, outward * side, i.seedBone.z * .001 - .010 + (at.x - i.pos.x) * side);
+    if (i.seedBone.w) cover = max(cover, pastTrack(o.eye, rotation[1], i.seedBone.w * .001 - .010 + at.y - i.pos.y));
+    if (cover > 0) o.pos.z = behindCover(o.pos, o.eye, cover);
     o.rotation = rotation;
     o.localNormal = normal;
     o.local = i.pos;  // the full-grown place, so the pattern does not swim while a chunk grows
@@ -98,7 +117,7 @@ VsOut vs_link(VsIn i) {
     const float3 pw = q.x * prevWorld[0].xyz + q.y * prevWorld[1].xyz + q.z * prevWorld[2].xyz + prevWorld[3].xyz;
     const float3x3 link = {1, 0, 0, 0, -t.x, t.y, 0, -t.y, -t.x};
     const float3x3 body = {normalize(world[0].xyz), normalize(world[1].xyz), normalize(world[2].xyz)};
-    return finish(i, normal, w, pw, mul(link, body), state.z);
+    return finish(i, normal, w, pw, mul(link, body), state.z, body[0], p);
 }
 #else
 VsOut vs_wheel(VsIn i) {
@@ -108,7 +127,8 @@ VsOut vs_wheel(VsIn i) {
     const uint a = i.seedBone.y, b = a + int(world[0].x);
     const float3 w = float3(dot(bone[a], p), dot(bone[a + 1], p), dot(bone[a + 2], p));
     const float3 pw = float3(dot(bone[b], p), dot(bone[b + 1], p), dot(bone[b + 2], p));
-    return finish(i, normal, w, pw, transpose(float3x3(bone[a].xyz, bone[a + 1].xyz, bone[a + 2].xyz)), right ? state.w : state.z);
+    return finish(i, normal, w, pw, transpose(float3x3(bone[a].xyz, bone[a + 1].xyz, bone[a + 2].xyz)), right ? state.w : state.z,
+                  float3(bone[a].x, bone[a + 1].x, bone[a + 2].x), p.xyz);
 }
 #endif
 

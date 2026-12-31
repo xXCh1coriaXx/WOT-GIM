@@ -89,10 +89,12 @@ constexpr float kRecess[3] = {.10f, .62f, .90f};   // chance of a chunk per cell
 constexpr float kBridge[3] = {0.0f, .02f, .20f};   // chance on top of a bar
 constexpr float kEdge[3] = {.35f, 1.5f, 2.8f};     // chunks per link end
 constexpr float kInner[3] = {.10f, .55f, .95f};    // chance on the wheel side
-constexpr float kWheelBare[3] = {1.02f, .62f, .33f};
-constexpr float kWheelEdge[3] = {3.f, 12.f, 26.f};
+constexpr float kWheelBare[3] = {1.02f, .54f, .33f};
+constexpr float kWheelEdge[3] = {1.f, 6.f, 12.f};
+constexpr float kWheelClean = .94f;                // rolling wears the rim outside this share of the radius clean
 constexpr float kFill = 1.05f, kOver = .013f, kSize = 1.25f;
 constexpr float kInnerLoose = .026f, kInnerTooth = .70f, kInnerCrust = .006f;
+constexpr float kBeside = .020f;                   // how far deposits reach past the end of a link, before their roughness
 constexpr float kWheelFill = 1.0f, kWheelOver = .026f, kWheelSize = 1.45f;
 
 constexpr float kLinkTriangles[kLods] = {2000, 550, 120};       // per link
@@ -196,6 +198,8 @@ struct Ground {  // what the chunks sit on
     const std::vector<float>& high;  // with its neighbours
     const std::vector<float>& low;
     float bare;                     // surfaces above this stay clear
+    float left, right, radius;      // nothing grows past these
+    float front = 9;                // and nothing reaches higher than this
 };
 
 float TileHeight(const Tile& tile, float repeat, V3 p, V3 shift) {
@@ -263,7 +267,8 @@ Surface MeshChunks(const std::vector<Chunk>& chunks, Random& rng, const Ground& 
                         rough[n] = coarse.At(p) * .4f + (.5f - std::fabs(ridge.At(p))) * trait.ridge * .5f +
                                    fine.At(p) * trait.fine * .4f - TileHeight(tile, trait.repeat, p, shift) * trait.tile;
                     }
-                    w += rough[n] * jag;
+                    const float past = std::max({ground.left - p.x, p.x - ground.right, std::hypot(p.x, p.z) - ground.radius, p.y - ground.front});
+                    w = std::max(w + rough[n] * jag, past + std::max(rough[n] * jag, -.005f));
                     const float h = Clamp(.5f + .5f * (field[n] - w) / trait.blend, 0, 1);
                     field[n] = field[n] * (1 - h) + w * h - trait.blend * h * (1 - h);
                     birth[n] = birth[n] * (1 - h) + c.birth * h;
@@ -798,6 +803,7 @@ struct Part {
     Surface surface;
     std::vector<V3> anchors;
     uint8_t bone = 0;
+    float left = -9, right = 9, top = 9;  // beyond these is the room of a side skirt or a fender
 };
 
 bool Append(Mesh& mesh, Range& range, const std::vector<Part>& parts, uint8_t seed) {
@@ -842,6 +848,8 @@ bool Append(Mesh& mesh, Range& range, const std::vector<Part>& parts, uint8_t se
             v.birth = static_cast<int8_t>(std::lround(Clamp(p.birth, 0, .75f) * 127));
             v.seed = seed;
             v.bone = part.bone;
+            v.beside = static_cast<uint8_t>(Clamp(std::ceil(std::max(part.left - p.pos.x, p.pos.x - part.right) * 1000) + 10, 0, 255));
+            v.above = static_cast<uint8_t>(Clamp(std::ceil((p.pos.y - part.top) * 1000) + 10, 0, 255));
             mesh.vertices.push_back(v);
         }
     }
@@ -899,11 +907,12 @@ std::vector<Chunk> OuterChunks(Random& rng, const Heights& h, const std::vector<
             int i = side < 0 ? 0 : h.nx - 1;
             while (i >= 0 && i < h.nx && high[h.At(i, j)] <= -5) i -= side;
             if (i < 0 || i >= h.nx) continue;
-            const float r = .024f * size * Clamp(std::exp(-.05f + .4f * rng.Normal()), .45f, 1.9f);
+            const float r = .021f * size * Clamp(std::exp(-.05f + .4f * rng.Normal()), .45f, 1.9f);
             const float hi = high[h.At(i, j)], lo = low[h.At(i, j)];
             const float y = rng.In(lo - .2f * r, std::max(std::min(hi, top - .6f * r), lo));
-            const float x = h.X(i) + static_cast<float>(side) * r * rng.In(-.15f, .55f);
-            out.push_back({{x, y, z}, {r * rng.In(.8f, 1.3f), r * rng.In(.7f, 1.2f), r * rng.In(.8f, 1.5f)}, BirthOf(roll, chance)});
+            const float wide = std::min(r * rng.In(.8f, 1.3f), kBeside);
+            const float x = h.X(i) + static_cast<float>(side) * (kBeside * rng.In(.3f, 1.2f) - wide);
+            out.push_back({{x, y, z}, {wide, r * rng.In(.7f, 1.2f), r * rng.In(.8f, 1.5f)}, BirthOf(roll, chance)});
         }
     }
     return out;
@@ -998,7 +1007,7 @@ Mesh BuildLink(const uint8_t* vertices, size_t vertexCount, const uint16_t* indi
         if (any) zSum += h.Z(j), ++rows;
     }
     if (tops.size() < 50 || rows == 0) return mesh;
-    const float middle = zSum / static_cast<float>(rows), top = Percentile(tops, .97f), base = Percentile(faces, .5f);
+    const float middle = zSum / static_cast<float>(rows), highest = *std::max_element(tops.begin(), tops.end()), top = Percentile(tops, .97f), base = Percentile(faces, .5f);
     const int shift = static_cast<int>(std::lround(pitch / h.cell));
     const std::vector<float> high = WithNeighbours(h, h.high, shift, true), low = WithNeighbours(h, h.low, shift, false);
     Heights under = h;  // the wheel side seen from the wheels
@@ -1014,9 +1023,9 @@ Mesh BuildLink(const uint8_t* vertices, size_t vertexCount, const uint16_t* indi
         Random rng(static_cast<uint64_t>(seed) * 1000 + static_cast<uint64_t>(v));
         const float outerCell = quality.own ? .0065f : .008f, innerCell = quality.own ? .0065f : .009f;
         Surface outer = MeshChunks(OuterChunks(rng, h, high, low, pitch, x0, x1, middle, top, trait), rng,
-                                   {h, high, low, kBridge[2] * trait.bridge < .2f ? top - .010f : 9.f}, trait, tile, outerCell);
+                                   {h, high, low, kBridge[2] * trait.bridge < .2f ? top - .010f : 9.f, x0 - kBeside, x1 + kBeside, 9}, trait, tile, outerCell);
         Surface inner = MeshChunks(InnerChunks(rng, under, underHigh, pitch, x0, x1, middle, base, bands, trait), rng,
-                                   {under, under.high, under.low, base + .03f}, trait, tile, innerCell);
+                                   {under, under.high, under.low, base + .03f, x0 - kBeside, x1 + kBeside, 9}, trait, tile, innerCell);
         const size_t outerPoints = outer.points.size();
         for (Point& p : inner.points) {
             p.pos.y = -p.pos.y;
@@ -1030,6 +1039,9 @@ Mesh BuildLink(const uint8_t* vertices, size_t vertexCount, const uint16_t* indi
             level = Simplify(level, static_cast<size_t>(kLinkTriangles[l] * (quality.own ? 1.f : .5f)), kCrumb[l]);
             Part part;
             part.surface = level;
+            part.left = x0;
+            part.right = x1;
+            part.top = highest;
             DropHidden(part.surface, link);
             for (const Point& p : part.surface.points) part.anchors.push_back(AnchorOf(p.pos, h, x0 + .006f, x1 - .006f, 0));
             parts[l][v].push_back(std::move(part));
@@ -1142,12 +1154,12 @@ Bands WheelBands(const Chassis& chassis) {
 
 namespace {
 
-std::vector<Chunk> WheelChunks(Random& rng, const Heights& h, float radius, int face, const Trait& t) {
+std::vector<Chunk> WheelChunks(Random& rng, const Heights& h, float radius, float cell, int face, const Trait& t) {
     const float size = kWheelSize * t.size, step = .046f * std::sqrt(size), bias = .55f * (1 - t.recess) + (face < 0 ? .06f : 0);
     const std::vector<float> rim = Spread(h, h.high, 9);
     const Noise broad(rng, 1 / (.42f * radius)), small(rng, 1 / (.16f * radius));
     std::vector<Chunk> out;
-    for (float ring = step * .6f; ring < radius * .97f; ring += step * .8f) {
+    for (float ring = step * .6f; ring < radius * kWheelClean; ring += step * .8f) {
         const int around = std::max(static_cast<int>(2 * kPi * ring / (step * 1.05f)), 1);
         const float phase = rng.Unit();
         for (int n = 0; n < around; ++n) {
@@ -1160,7 +1172,7 @@ std::vector<Chunk> WheelChunks(Random& rng, const Heights& h, float radius, int 
             const float room = std::min(rim[c] - ground, .09f), u = r / radius;
             const auto bump = [&](float mid, float width) { return std::exp(-(u - mid) * (u - mid) / (width * width)); };
             // packed against the rim lip and around the hub, in uneven patches
-            const float pack = std::max(bump(.86f, .13f) * 1.08f, .5f * bump(.34f, .12f)) * (.45f + .55f * Clamp(room / .03f, 0, 1)) +
+            const float pack = std::max(bump(.82f, .13f) * 1.08f, .5f * bump(.34f, .12f)) * (.45f + .55f * Clamp(room / .03f, 0, 1)) +
                                .55f * (broad.At({y, z, 0}) * .8f + small.At({y, z, 0}) * .4f);
             float chance[3];
             for (int k = 0; k < 3; ++k) chance[k] = Clamp((pack - kWheelBare[k] - bias) / .16f, 0, 1);
@@ -1169,7 +1181,10 @@ std::vector<Chunk> WheelChunks(Random& rng, const Heights& h, float radius, int 
             float thick = std::max(room * kWheelFill * t.fill * rng.In(.35f, 1.1f), .006f) +
                           kWheelOver * t.over * rng.In(.3f, 1.f) * (.5f + .5f * chance[2]) * Clamp((1 - u) / .15f, .35f, 1);
             thick = std::min(thick, .055f);
-            out.push_back({{y, ground + thick * .3f, z}, {step * rng.In(.6f, 1.4f), thick * .75f, step * rng.In(.6f, 1.4f)}, birth});
+            // Thinner than the grid it would come out as a torn shell. The rest of a thin chunk goes into the wheel.
+            thick = std::max(thick, 1.2f * cell);
+            const float deep = std::max(thick * .75f, 1.6f * cell);
+            out.push_back({{y, ground + thick * 1.05f - deep, z}, {step * rng.In(.6f, 1.4f), deep, step * rng.In(.6f, 1.4f)}, birth});
         }
     }
     const float chance[3] = {kWheelEdge[0] / kWheelEdge[2], kWheelEdge[1] / kWheelEdge[2], 1};
@@ -1177,7 +1192,7 @@ std::vector<Chunk> WheelChunks(Random& rng, const Heights& h, float radius, int 
         const float a = rng.In(0, 2 * kPi), r = .020f * size * rng.In(.6f, 1.4f), roll = rng.Unit();
         const size_t c = h.At((radius - .02f) * std::cos(a), (radius - .02f) * std::sin(a));
         if (!h.Hit(c)) continue;
-        const float d = radius - r * rng.In(.1f, 1.2f);
+        const float d = radius * kWheelClean - r * rng.In(.1f, 1.2f);
         out.push_back({{d * std::cos(a), h.high[c] - r * rng.In(-.1f, .4f), d * std::sin(a)},
                        {r * rng.In(.7f, 1.3f), r * rng.In(.7f, 1.3f), r * rng.In(.7f, 1.3f)}, BirthOf(roll, chance)});
     }
@@ -1194,9 +1209,14 @@ Mesh BuildWheels(const Chassis& chassis, Material material, const Tile& tile, Qu
         Surface surface;
         Heights heights;
         const Wheel* wheel;
-        float sign, area;
+        float sign, area, outer;
         Occluder solid;
     };
+    // Wheels are large, so their grid is too coarse for the finest noise, which would come out as spikes.
+    Trait coarse = trait;
+    coarse.jag *= .6f;
+    coarse.ridge *= .6f;
+    coarse.fine = 0;
     std::vector<Side> sides;
     float total = 0;
     for (const int face : {1, -1}) {
@@ -1205,14 +1225,17 @@ Mesh BuildWheels(const Chassis& chassis, Material material, const Tile& tile, Qu
             const float sign = static_cast<float>(face) * (w.x > 0 ? 1.f : -1.f);
             // wheel space: x and z across the disc, y out of the face
             std::vector<V3> p(chassis.pos.size() / 3, V3{0, 0, 0});
-            for (const uint32_t k : w.triangles)
+            float outer = 0;  // the wheel's face away from the hull
+            for (const uint32_t k : w.triangles) {
                 p[k] = {chassis.pos[k * 3 + 1] - w.y, sign * chassis.pos[k * 3], chassis.pos[k * 3 + 2] - w.z};
+                if (std::fabs(chassis.pos[k * 3]) > std::fabs(outer)) outer = chassis.pos[k * 3];
+            }
             Random rng(static_cast<uint64_t>(seed) * 1000 + i + (face < 0 ? 500 : 0));
-            Side s = {{}, Rasterize(p, w.triangles, .006f), &w, sign, 0, Occluder(p, w.triangles)};
+            Side s = {{}, Rasterize(p, w.triangles, .006f), &w, sign, 0, outer, Occluder(p, w.triangles)};
             if (s.heights.high.size() > 400000) continue;
             const float cell = (quality.own ? .0085f : .013f) * (face > 0 ? 1.f : 1.2f);
-            s.surface = MeshChunks(WheelChunks(rng, s.heights, w.radius, face, trait), rng,
-                                   {s.heights, s.heights.high, s.heights.low, 9.f}, trait, tile, cell);
+            s.surface = MeshChunks(WheelChunks(rng, s.heights, w.radius, cell, face, trait), rng,
+                                   {s.heights, s.heights.high, s.heights.low, 9.f, -9, 9, w.radius * kWheelClean, face > 0 ? std::fabs(outer) + kBeside : 9}, coarse, tile, cell);
             for (size_t t = 0; t < s.surface.tri.size(); t += 3) {
                 const auto at = [&](size_t k) { return s.surface.points[s.surface.tri[t + k]].pos; };
                 s.area += Length(Cross(at(1) - at(0), at(2) - at(0)));
@@ -1228,6 +1251,7 @@ Mesh BuildWheels(const Chassis& chassis, Material material, const Tile& tile, Qu
             s.surface = Simplify(s.surface, static_cast<size_t>(std::max(goal, 12.f)), kCrumb[l]);
             Part part;
             part.bone = s.wheel->bone;
+            (s.wheel->x > 0 ? part.right : part.left) = s.outer;
             part.surface = s.surface;
             DropHidden(part.surface, s.solid);
             for (Point& p : part.surface.points) {
