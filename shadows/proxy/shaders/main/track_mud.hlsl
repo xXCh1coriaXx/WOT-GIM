@@ -10,7 +10,7 @@ cbuffer Globals : register(b0) {
     float4 trackOffset;  // x = sideways position of this track
 };
 cbuffer PerFrame : register(b1) {
-    float4 frame0, frame1, frame2, jitter;  // frame0.z: velocity is wanted
+    float4 unused2[3], jitter;  // zw = one pixel
     float4 prevViewProj[4];
 };
 cbuffer PerView : register(b2) {
@@ -90,8 +90,7 @@ float behindCover(float4 clip, float3 eye, float k) {
 VsOut finish(VsIn i, float3 normal, float3 worldPos, float3 prevPos, float3x3 rotation, float wet, float3 outward, float3 at) {
     VsOut o;
     o.pos = worldPos.x * viewProj[0] + worldPos.y * viewProj[1] + worldPos.z * viewProj[2] + viewProj[3];
-    o.prevClip = frame0.z != 0
-        ? (prevPos.x * prevViewProj[0] + prevPos.y * prevViewProj[1] + prevPos.z * prevViewProj[2] + prevViewProj[3]).xyw : 0;
+    o.prevClip = (prevPos.x * prevViewProj[0] + prevPos.y * prevViewProj[1] + prevPos.z * prevViewProj[2] + prevViewProj[3]).xyw;
     o.eye = worldPos - cameraPosition();
     const float side = i.pos.x > 0 ? 1 : -1;
     float cover = 0;
@@ -114,7 +113,10 @@ VsOut vs_link(VsIn i) {
     const float2 yz = float2(p.y, p.z * len);
     const float3 q = float3(p.x + trackOffset.x, dot(float2(-t.x, -t.y), yz) + i.centre.y, dot(float2(t.y, -t.x), yz) + i.centre.x);
     const float3 w = q.x * world[0].xyz + q.y * world[1].xyz + q.z * world[2].xyz + world[3].xyz;
-    const float3 pw = q.x * prevWorld[0].xyz + q.y * prevWorld[1].xyz + q.z * prevWorld[2].xyz + prevWorld[3].xyz;
+    // The game keeps no earlier place for a link. The track runs as far along the hull as its side of the tank moved forward.
+    const float3 moved = trackOffset.x * (world[0].xyz - prevWorld[0].xyz) + world[3].xyz - prevWorld[3].xyz;
+    const float2 was = q.yz + t.yx * (dot(moved, world[2].xyz) / dot(world[2].xyz, world[2].xyz));
+    const float3 pw = q.x * prevWorld[0].xyz + was.x * prevWorld[1].xyz + was.y * prevWorld[2].xyz + prevWorld[3].xyz;
     const float3x3 link = {1, 0, 0, 0, -t.x, t.y, 0, -t.y, -t.x};
     const float3x3 body = {normalize(world[0].xyz), normalize(world[1].xyz), normalize(world[2].xyz)};
     return finish(i, normal, w, pw, mul(link, body), state.z, body[0], p);
@@ -164,7 +166,9 @@ PsOut output(VsOut i, float3 colour, float3 normal, float ao, float t, float wet
     o.material = float4(misc.x, lerp(lerp(lerp(gloss.x, gloss.y, t), gloss.w, wetPatch), .72, wet * .8), 0, id * .003922);
     o.normal = float4(normal * .5 + .5, 1 - saturate(ao * 1.1));
     o.albedo = float4(colour * (1 - wetPatch * misc.y) * lerp(1, .55, wet), 0);
-    o.velocity = frame0.z != 0 ? float4(i.pos.xy * jitter.zw - i.prevClip.xy / i.prevClip.z, 0, 0) : 0;
+    // The game's own shaders leave this at zero while g_writeGBufferVelocityBranch is off, as it is in battle. Its temporal filter reads it
+    // all the same, and without it mud on a running track smears into fur.
+    o.velocity = float4(i.pos.xy * jitter.zw - i.prevClip.xy / i.prevClip.z, 0, 0);
     o.emission = 0;
     return o;
 }
