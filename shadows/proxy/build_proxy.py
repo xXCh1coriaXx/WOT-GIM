@@ -1494,7 +1494,7 @@ def run_track_blur_test(out_dll: Path, out_test: Path, client: Path) -> None:
             run_cmd([str(tmp / "test_proxy.exe"), "--check-track-mud", str(expected)],
                     env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
             log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
-            if f"TrackBlur={on}, TrackBlurStrength=50" not in log:
+            if f"TrackBlur={on}, TrackBlurStrength=5" not in log:
                 raise RuntimeError("Proxy did not log the TrackBlur settings")
             if ("Track blur: first picture" in log) != bool(on) or "Track blur: off" in log:
                 raise RuntimeError(f"Wrong track blur messages in the proxy log:\n{log}")

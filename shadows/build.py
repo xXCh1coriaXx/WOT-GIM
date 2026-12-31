@@ -519,6 +519,8 @@ def main() -> None:
                 sniper_shadow_focus=installed_ini.sniper_shadow_focus if ini_path.is_file() else True,
                 own_tank_sss=installed_ini.own_tank_sss if ini_path.is_file() else False,
                 track_mud=installed_ini.track_mud if ini_path.is_file() else False,
+                track_blur=installed_ini.track_blur if ini_path.is_file() else False,
+                track_blur_strength=installed_ini.track_blur_strength if ini_path.is_file() else ProxySettings().track_blur_strength,
                 fast_taa=installed_ini.fast_taa if ini_path.is_file() else False,
                 taa_sharpness=installed_ini.taa_sharpness if ini_path.is_file() else ProxySettings().taa_sharpness,
                 ssr_v34=installed_ini.ssr_v34 if ini_path.is_file() else False,

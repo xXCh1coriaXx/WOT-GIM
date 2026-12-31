@@ -98,7 +98,7 @@ ProxyConfig g_config = {
     false,    // losslessGpuOpt
     false,    // trackMud
     false,    // trackBlur
-    50        // trackBlurStrength
+    5         // trackBlurStrength
 };
 
 INIT_ONCE g_initOnce = INIT_ONCE_STATIC_INIT;
@@ -275,8 +275,8 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         g_config.losslessGpuOpt = GetPrivateProfileIntW(L"ShadowProxy", L"LosslessGpuOpt", 1, iniPath) != 0;
         g_config.trackMud = GetPrivateProfileIntW(L"ShadowProxy", L"TrackMud", 0, iniPath) != 0;
         g_config.trackBlur = GetPrivateProfileIntW(L"ShadowProxy", L"TrackBlur", 0, iniPath) != 0;
-        const UINT strength = GetPrivateProfileIntW(L"ShadowProxy", L"TrackBlurStrength", 50, iniPath);
-        g_config.trackBlurStrength = strength < 10 ? 10 : strength > 100 ? 100 : strength;
+        const UINT strength = GetPrivateProfileIntW(L"ShadowProxy", L"TrackBlurStrength", 5, iniPath);
+        g_config.trackBlurStrength = strength < 1 ? 1 : strength > 10 ? 10 : strength;
         wchar_t list[512] = {};
         GetPrivateProfileStringW(L"ShadowProxy", L"FrontCullCasterVS", L"", list, 512, iniPath);
         g_config.frontCullVsCount = ParseHashList(list, g_config.frontCullVs);

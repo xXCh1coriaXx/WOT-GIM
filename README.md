@@ -92,6 +92,7 @@ You need Windows 10 or 11 (64-bit), World of Tanks EU and about 20 GB of free sp
 | <!--opt:sharp_scenery_shadows-->**Extended scenery detail** | Detailed building shadows farther away, about 340 MB more video memory ¹ | Game program, experimental |
 | <!--opt:own_tank_sss-->**Crisp own-tank shadows** | Fine shadows on your own tank ¹ | Game program, experimental |
 | <!--opt:track_mud-->**3D mud and snow on tracks** | Tracks start clean and pick up mud, snow or sand from the ground ¹ | Game program, experimental |
+| <!--opt:track_blur-->**Track motion blur** | Moving tracks and wheels blur like on film, everything else stays sharp ¹ | Game program, experimental |
 | <!--opt:particle_optimization-->**Particle optimization V3** | Cheaper smoke and fire | Mod, experimental |
 | <!--opt:wet_tank_shading-->**Realistic wet tanks** | Darker, glossier wet armor with running water, drops and pools, also over decals | Mod, experimental |
 | <!--opt:fast_taa-->**TAA V8** | Faster anti-aliasing with adjustable sharpening ¹ | Game program, experimental |

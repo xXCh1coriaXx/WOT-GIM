@@ -126,6 +126,7 @@ import { patchDayLine } from "./apply.js";
   export const EXPERIMENTAL_OPTIONS = new Set([
     "own_tank_sss",
     "track_mud",
+    "track_blur",
     "sharp_scenery_shadows",
     "particle_optimization",
     "wet_tank_shading",

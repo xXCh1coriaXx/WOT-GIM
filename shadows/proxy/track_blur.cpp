@@ -519,7 +519,7 @@ struct State {
         c.area[3] = area.Height;
         c.size[0] = static_cast<float>(w);
         c.size[1] = static_cast<float>(h);
-        c.shutter = static_cast<float>(GetProxyConfig().trackBlurStrength) * .01f * kFilmFrame / step;
+        c.shutter = static_cast<float>(GetProxyConfig().trackBlurStrength) * .1f * kFilmFrame / step;
         if (c.shutter > kMostFrames) c.shutter = kMostFrames;
         c.longest = longest;
         ctx->UpdateSubresource(constants, 0, nullptr, &c, 0, 0);
