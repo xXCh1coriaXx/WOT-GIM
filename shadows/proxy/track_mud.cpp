@@ -358,6 +358,9 @@ struct State {
                 }
             }
             std::vector<uint8_t>().swap(shape.vertices);
+            if (!usable) {
+                ProxyLog(2, "Track mud: no clumps for a wheel part of %u triangles with %u wheels", shape.count / 3, static_cast<unsigned>(shape.chassis.wheels.size()));
+            }
             InterlockedExchange(&shape.stage, usable ? Shape::Ready : Shape::Unusable);
             return;
         }
@@ -621,6 +624,7 @@ struct State {
             }
         }
         if (!ok) {
+            ProxyLog(2, "Track mud: no clumps for a %s part of %u triangles, step %ld, %u links", s.kind == Kind::Link ? "track" : "wheel", s.count / 3, static_cast<long>(s.stage), instances);
             SafeRelease(s.staging);
             s.stage = Shape::Unusable;
         }
