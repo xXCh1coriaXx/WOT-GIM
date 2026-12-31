@@ -95,7 +95,8 @@ ProxyConfig g_config = {
     false,    // ssrSurfaces
     false,    // ssrWaterRec
     false,    // waterSurface
-    false     // losslessGpuOpt
+    false,    // losslessGpuOpt
+    false     // trackMud
 };
 
 INIT_ONCE g_initOnce = INIT_ONCE_STATIC_INIT;
@@ -270,6 +271,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         g_config.ssrWaterRec = GetPrivateProfileIntW(L"ShadowProxy", L"SSRWaterRec", 1, iniPath) != 0;
         g_config.waterSurface = GetPrivateProfileIntW(L"ShadowProxy", L"WaterSurfaceShader", 0, iniPath) != 0;
         g_config.losslessGpuOpt = GetPrivateProfileIntW(L"ShadowProxy", L"LosslessGpuOpt", 1, iniPath) != 0;
+        g_config.trackMud = GetPrivateProfileIntW(L"ShadowProxy", L"TrackMud", 0, iniPath) != 0;
         wchar_t list[512] = {};
         GetPrivateProfileStringW(L"ShadowProxy", L"FrontCullCasterVS", L"", list, 512, iniPath);
         g_config.frontCullVsCount = ParseHashList(list, g_config.frontCullVs);
@@ -288,7 +290,9 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         DWORD length = GetPrivateProfileStringW(L"ShadowProxy", L"ShaderDir", L"", shaderDir, MAX_PATH, iniPath);
         if (length == MAX_PATH - 1) shaderDir[0] = L'\0';
     }
-    if ((g_config.logLevel > 0 || shaderDir[0]) && (g_isWotExe || g_config.wrapAllCallers || g_isTestEnv)) {
+    // Track mud always leaves its status, so a missing link shows without diagnostic logs.
+    const bool logStatus = g_config.trackMud && g_config.enabled;
+    if ((g_config.logLevel > 0 || shaderDir[0] || logStatus) && (g_isWotExe || g_config.wrapAllCallers || g_isTestEnv)) {
         wchar_t logPath[MAX_PATH] = {};
         BuildSiblingPath(selfModule, L"eu_shadow_proxy.log", logPath, MAX_PATH);
         if (logPath[0] != L'\0') {
@@ -323,7 +327,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
     if (shaderDir[0]) shader_override::Load(shaderDir);
     ProxyLog(
         1,
-        "Config: Enabled=%d, BinaryPatch=%d, AtlasScale=%u, TreeAtlasScale=%u, SceneryDistanceDetail=%d, UpgradeDepth32=%d, DepthBiasScale=%.2f, SlopeBiasScale=%.2f, CasterBiasScale=%.2f, CasterFixedBiasCancel=%.6f, DynamicShadowDistance=%.1f, TreeShadowDistance=%.1f, OwnTankSSS=%d, FastTAA=%d, TAASharpness=%u, TAAJitter=%d, SSRv34=%d, SSRSurfaces=%d, SSRWaterRec=%d, WaterSurfaceShader=%d, SniperShadowFocus=%d, LosslessGpuOpt=%d, WrapAllCallers=%d, LogLevel=%d",
+        "Config: Enabled=%d, BinaryPatch=%d, AtlasScale=%u, TreeAtlasScale=%u, SceneryDistanceDetail=%d, UpgradeDepth32=%d, DepthBiasScale=%.2f, SlopeBiasScale=%.2f, CasterBiasScale=%.2f, CasterFixedBiasCancel=%.6f, DynamicShadowDistance=%.1f, TreeShadowDistance=%.1f, OwnTankSSS=%d, FastTAA=%d, TAASharpness=%u, TAAJitter=%d, SSRv34=%d, SSRSurfaces=%d, SSRWaterRec=%d, WaterSurfaceShader=%d, SniperShadowFocus=%d, LosslessGpuOpt=%d, TrackMud=%d, WrapAllCallers=%d, LogLevel=%d",
         g_config.enabled ? 1 : 0,
         g_config.binaryPatch ? 1 : 0,
         g_config.atlasScale,
@@ -346,6 +350,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         g_config.waterSurface ? 1 : 0,
         g_config.sniperShadowFocus ? 1 : 0,
         g_config.losslessGpuOpt ? 1 : 0,
+        g_config.trackMud ? 1 : 0,
         g_config.wrapAllCallers ? 1 : 0,
         g_config.logLevel);
     for (uint32_t i = 0; i < g_config.frontCullVsCount; ++i) {
@@ -353,6 +358,10 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
     }
     for (uint32_t i = 0; i < g_config.zoomCullVsCount; ++i) {
         ProxyLog(1, "ZoomFrontCullCasterVS[%u]=%016llx", i, static_cast<unsigned long long>(g_config.zoomCullVs[i]));
+    }
+    if (logStatus) {
+        const bool runs = !g_isSafeMode && (!g_isWotExe || g_isSupportedWotBuild);
+        ProxyLog(0, "Track mud status: %s", runs ? "started" : "inactive");
     }
     if (g_isSafeMode) {
         ProxyLog(1, "Safe Mode (-safe); forwarding D3D11 without TankPort changes");
@@ -371,6 +380,15 @@ void InitProxyConfigAndLog(HMODULE selfModule) {
 
 const ProxyConfig& GetProxyConfig() {
     return g_config;
+}
+
+bool GetSiblingPath(const wchar_t* filename, wchar_t* path, DWORD capacity) {
+    HMODULE self = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(&GetSiblingPath), &self);
+    if (!self) return false;
+    BuildSiblingPath(self, filename, path, capacity);
+    return path[0] != L'\0';
 }
 
 bool IsSupportedWotBuild() {
@@ -402,7 +420,7 @@ bool ShouldWrapCaller(HMODULE /*selfModule*/, void* returnAddress) {
 }
 
 void ProxyLog(int level, const char* fmt, ...) {
-    // Level zero is reserved for explicit developer shader trials.
+    // Level zero is for the track mud status and explicit developer shader trials.
     if (level != 0 && (level > g_config.logLevel || g_logFile == INVALID_HANDLE_VALUE)) {
         return;
     }

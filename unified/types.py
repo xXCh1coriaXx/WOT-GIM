@@ -19,6 +19,7 @@ class ShadowsConfig(TypedDict, total=False):
     sharp_scenery_shadows: bool
     sniper_shadow_focus: bool
     own_tank_sss: bool
+    track_mud: bool
     fast_taa: bool
     taa_sharpness: int
     particle_optimization: bool

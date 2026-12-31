@@ -185,6 +185,7 @@ def apply_native_profile(game_dir: str, config: dict[str, Any], out_dir: str = D
         scenery_distance_detail=bool(shadows.get("sharp_scenery_shadows", False)),
         sniper_shadow_focus=bool(shadows.get("sniper_shadow_focus", shadows.get("universal_atlas", False))),
         own_tank_sss=bool(shadows.get("own_tank_sss", False)),
+        track_mud=bool(shadows.get("track_mud", False)),
         fast_taa=bool(shadows.get("fast_taa", False)),
         taa_sharpness=shadow_int(shadows, "taa_sharpness"),
         ssr_v34=bool(shadows.get("screen_space_reflections", False)),
@@ -514,6 +515,7 @@ def _restore_stock_native_files(spg: Any, client_path: Path, native_logs: list[s
         (ini_path, lambda p: _proxy_ini_is_generated(spg, p)),
         (cpu_dll_path, lambda p: spg.cpu_opt_artifact_status(p)[1]),
         (cpu_ini_path, lambda p: _cpu_opt_ini_is_generated(spg, p)),
+        (client_path / spg.TRACK_MUD_REL_PATH, spg.tiles_valid),
     ):
         try:
             if path.is_file():
@@ -544,6 +546,7 @@ def _stock_leftovers(spg: Any, client_path: Path, notes: list[str], *, updated: 
         (spg.INI_REL_PATH, lambda p: _proxy_ini_is_generated(spg, p)),
         (spg.CPU_OPT_DLL_REL_PATH, lambda p: spg.cpu_opt_artifact_status(p)[1]),
         (spg.CPU_OPT_INI_REL_PATH, lambda p: _cpu_opt_ini_is_generated(spg, p)),
+        (spg.TRACK_MUD_REL_PATH, spg.tiles_valid),
     ):
         if (client_path / path).exists() and is_ours(client_path / path):
             remaining.append(f"{path} remains")

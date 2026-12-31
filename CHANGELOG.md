@@ -10,6 +10,12 @@
 - **Wet hulls last longer:** with **Water trails for every tank** on, a tank that leaves a ford dries over about a minute, exposed plates first and crevices last, instead of being dry after about 20 seconds. A tank standing in water stays wet. No GPU cost.
 - **Realistic wet tanks** (new, experimental, off by default; checked in one replay): armor gets wet only as high as the water reached, with an uneven edge, and turns darker and glossier there. Deep water also soaks turret and gun. Water pours off the lower hull only while the tank climbs out of deep water; after that, only drops and streaks are left. Drops run down from seams, edges and fittings and over the decals: long streaks below deep ledges, short ones below small seams. Still drops stay on the paint, and level plates hold shallow pools. Turret sides and gun dry first, then the hull sides, decks and pools last. Decals also take on the finish of the paint below them, wet or dry, which should stop them from looking like they float. About 0.02 ms of GPU time for a tank deep in water or drying, 0.03 ms while it climbs out, in captured frames (RX 9070 XT), about 50 MB more mod files.
 
+**3D mud, snow and sand on tracks** (new, experimental, off by default; drawn in a replay, movement and pause fixes not tried in the game yet)
+
+- Tracks and wheels start every battle clean and pick up chunks of the ground they drive over: mud, dry soil, snow mixed with dirt, or sand, depending on the map. Soft ground sticks most, hard ground only a little, and driving through water washes it off.
+- Your tank gets the full detail and other tanks a cheaper version that they share by tank type. It cost 0.02 to 0.09 ms of GPU time on four saved frames. Needs **High-resolution shadows**.
+- The switch is on **Graphics > Experimental**. After a game, its status tooltip says whether mud was drawn, or what was missing.
+
 **Performance and fixes** (not tried in the game yet)
 
 - **Faster bushes** is removed. It never skipped a leaf in the game and still cost about 0.02 ms of GPU time per frame. A working version saved nothing and left holes in bushes. The picture does not change, and saved settings drop the option by themselves.

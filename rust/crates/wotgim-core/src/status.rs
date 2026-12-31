@@ -1136,6 +1136,66 @@ fn dll_install_state(installed_path: &Path, dist_path: &Path, ini_name: &str) ->
     if is_our_dll(installed_path, ini_name) { ("outdated", false, true) } else { ("unrecognized", false, false) }
 }
 
+// As in shadows/track_mud_tiles.py.
+const TRACK_MUD_FILE_BYTES: u64 = 7_318_496;
+
+fn track_mud_header() -> [u8; 16] {
+    let mut header = [0; 16];
+    for (to, value) in header.chunks_exact_mut(4).zip([0x5454_4757u32, 1, 5, 1_463_664]) {
+        to.copy_from_slice(&value.to_le_bytes());
+    }
+    header
+}
+
+/// The proxy starts a new log at 512 KB, so this covers all of it in practice.
+const TRACK_MUD_LOG_BYTES: u64 = 1 << 20;
+
+/// Whether the installed ground textures are complete and of this version.
+fn track_mud_tiles_valid(path: &Path) -> bool {
+    let mut header = [0; 16];
+    File::open(path).is_ok_and(|mut file| {
+        file.metadata().is_ok_and(|m| m.len() == TRACK_MUD_FILE_BYTES)
+            && file.read_exact(&mut header).is_ok()
+            && header == track_mud_header()
+    })
+}
+
+/// What the proxy last logged about 3D track mud, in plain words. None if the DLL or the ground textures were written after the log.
+fn track_mud_last_status(win64: &Path) -> Option<&'static str> {
+    let modified = |name: &str| fs::metadata(win64.join(name)).and_then(|m| m.modified()).ok();
+    let log = modified("eu_shadow_proxy.log")?;
+    if ["eu_shadow_track_mud.bin", "d3d11.dll"].iter().any(|name| modified(name).is_none_or(|applied| applied > log)) {
+        return None;
+    }
+    let mut file = File::open(win64.join("eu_shadow_proxy.log")).ok()?;
+    let length = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(length.saturating_sub(TRACK_MUD_LOG_BYTES))).ok()?;
+    let mut bytes = Vec::new();
+    file.take(TRACK_MUD_LOG_BYTES).read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let code = text.lines().rev().find_map(|line| line.split_once("Track mud status: "))?.1.trim();
+    // kStatusNames in shadows/proxy/track_mud.cpp, and the two start lines in config.cpp.
+    Some(match code {
+        "started" => "the game started, but no battle was seen",
+        "inactive" => "off, because of safe mode or an unsupported game version",
+        "no-mod" => "no data from the in-game mod",
+        "wrong-data" => "the in-game mod and the graphics DLL don't match",
+        "waiting" => "ready, but no battle was seen",
+        "stale" => "the in-game mod stopped sending data",
+        "no-shader" => "the game's track shaders weren't recognized",
+        "no-draw" => "no tracks were drawn",
+        "no-tank" => "tracks were drawn, but matched no tank",
+        "wrong-pass" => "tracks were drawn in an unexpected way",
+        "building" => "still preparing the mud",
+        "no-mesh" => "the mud couldn't be prepared",
+        "clean" => "ready, but the tracks near you were clean",
+        "drawing" => "mud was drawn",
+        "no-textures" => "the ground textures could not be loaded, apply again",
+        "failed" => "the graphics card refused the effect",
+        _ => return None,
+    })
+}
+
 fn inspect_native_shadow(
     game_dir: &str,
     shadows: &Map<String, Value>,
@@ -1182,6 +1242,7 @@ fn inspect_native_shadow(
     let want_sharp = shadows.get("sharp_scenery_shadows").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_focus = shadows.get("sniper_shadow_focus").and_then(|v| v.as_bool()).unwrap_or(want_atlas);
     let want_sss = shadows.get("own_tank_sss").and_then(|v| v.as_bool()).unwrap_or(false);
+    let want_track_mud = shadows.get("track_mud").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_fast_taa = shadows.get("fast_taa").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_taa_sharpness = shadow_int(shadows, "taa_sharpness");
     let want_reflections = ["screen_space_reflections", "ssr_surface_reflections", "ssr_water_reflections", "ssr_water_shader"]
@@ -1228,6 +1289,8 @@ fn inspect_native_shadow(
     let ini_scenery_detail = ini_on("SceneryDistanceDetail", 0);
     let ini_sniper_shadow_focus = ini_on("SniperShadowFocus", 1);
     let ini_own_tank_sss = ini_on("OwnTankSSS", 0);
+    // The proxy keeps the stock look without the ground textures that Apply makes.
+    let ini_track_mud = ini_on("TrackMud", 0) && track_mud_tiles_valid(&proxy_ini_path.with_file_name("eu_shadow_track_mud.bin"));
     let ini_fast_taa = ini_on("FastTAA", 0);
     let ini_taa_sharpness = i64::from(ini_int("TAASharpness", 0).min(10));
     // The proxy ignores the parts unless SSRv34 is on.
@@ -1261,6 +1324,7 @@ fn inspect_native_shadow(
             && ini_scenery_detail == want_sharp
             && ini_sniper_shadow_focus == want_focus
             && ini_own_tank_sss == want_sss
+            && ini_track_mud == want_track_mud
             && ini_fast_taa == want_fast_taa
             && ini_taa_sharpness == want_taa_sharpness
             && ini_reflections == want_reflections
@@ -1289,6 +1353,7 @@ fn inspect_native_shadow(
     let sharp_active = atlas_active && ini_scenery_detail;
     let focus_active = atlas_active && ini_sniper_shadow_focus;
     let sss_active = atlas_active && ini_own_tank_sss;
+    let track_mud_active = atlas_active && ini_track_mud;
     let fast_taa_active = atlas_active && ini_fast_taa;
     let [ssr_active, surfaces_active, water_active, water_shader_active] = ini_reflections.map(|on| atlas_active && on);
 
@@ -1326,6 +1391,7 @@ fn inspect_native_shadow(
             "sharp_scenery_shadows" => sharp_active,
             "sniper_shadow_focus" => focus_active,
             "own_tank_sss" => sss_active,
+            "track_mud" => track_mud_active,
             "fast_taa" => fast_taa_active,
             "screen_space_reflections" => ssr_active,
             "ssr_surface_reflections" => surfaces_active,
@@ -1341,6 +1407,7 @@ fn inspect_native_shadow(
             "sharp_scenery_shadows" => proxy_matches && sharp_active == want,
             "sniper_shadow_focus" => proxy_matches && focus_active == want,
             "own_tank_sss" => proxy_matches && sss_active == want,
+            "track_mud" => proxy_matches && track_mud_active == want,
             "fast_taa" => proxy_matches && fast_taa_active == want,
             "screen_space_reflections" | "ssr_surface_reflections" | "ssr_water_reflections" | "ssr_water_shader" => {
                 proxy_matches && active == want
@@ -1367,6 +1434,8 @@ fn inspect_native_shadow(
         } else {
             ("off", "Not turned on")
         };
+        let last = if *key == "track_mud" && st == "applied" { track_mud_last_status(&win64) } else { None };
+        let detail = last.map_or_else(|| detail.to_owned(), |last| format!("{detail}. Last game: {last}."));
         feature_states.insert((*key).to_string(), json!({"state": st, "detail": detail}));
     }
 
@@ -2736,6 +2805,67 @@ mod tests {
         assert_eq!(features["ssr_water_reflections"]["state"], "applied");
         assert_eq!(features["ssr_water_shader"]["state"], "off");
         assert_eq!(features["cpu_opt"]["state"], "applied");
+        assert_eq!(features["track_mud"]["state"], "off");
+
+        // 3D track mud needs both its INI line and the ground textures.
+        let mut mud = shadows.clone();
+        mud.insert("track_mud".into(), json!(true));
+        let state = || {
+            let (ns, features) =
+                inspect_native_shadow(&game_dir.to_string_lossy(), &mud, "2.4.2.1", &manifest, &app_root);
+            (ns["proxy_matches"].clone(), features["track_mud"]["state"].clone())
+        };
+        let ini = fs::read_to_string(win64.join("eu_shadow_proxy.ini")).unwrap();
+        fs::write(win64.join("eu_shadow_proxy.ini"), ini + "TrackMud=1\n").unwrap();
+        assert_eq!(state(), (json!(false), json!("pending")));
+        let tiles = win64.join("eu_shadow_track_mud.bin");
+        fs::write(&tiles, b"damaged").unwrap();
+        assert_eq!(state(), (json!(false), json!("pending")));
+        fs::write(&tiles, track_mud_header()).unwrap();
+        assert_eq!(state(), (json!(false), json!("pending")));
+        fs::OpenOptions::new().write(true).open(&tiles).unwrap().set_len(TRACK_MUD_FILE_BYTES).unwrap();
+        assert_eq!(state(), (json!(true), json!("applied")));
+
+        // What the last game said about it.
+        let detail = || {
+            let (_, features) =
+                inspect_native_shadow(&game_dir.to_string_lossy(), &mud, "2.4.2.1", &manifest, &app_root);
+            features["track_mud"]["detail"].as_str().unwrap().to_owned()
+        };
+        let log = win64.join("eu_shadow_proxy.log");
+        let write_log = |text: &[u8], age: i64| {
+            fs::write(&log, text).unwrap();
+            let base = std::time::SystemTime::now() + Duration::from_secs(1000);
+            let time = if age >= 0 { base - Duration::from_secs(age as u64) } else { base };
+            fs::OpenOptions::new().write(true).open(&log).unwrap().set_modified(time).unwrap();
+        };
+        let line = |code: &str| format!("[02:40:05.777][L0][T18732] Track mud status: {code}\r\n");
+        let plain = "Active in the game";
+        assert_eq!(detail(), plain, "no log");
+        write_log((line("started") + &line("no-mod")).as_bytes(), 0);
+        assert_eq!(detail(), format!("{plain}. Last game: no data from the in-game mod."));
+        let mut bytes = (line("no-mod") + &line("drawing")).into_bytes();
+        bytes.extend_from_slice(b"\xff\xfe cut off");
+        write_log(&bytes, 0);
+        assert_eq!(detail(), format!("{plain}. Last game: mud was drawn."));
+        write_log(&bytes, 5000);
+        assert_eq!(detail(), plain, "a log older than the last Apply");
+        for text in ["", "Track mud status:", "[02:40:05.777][L0][T1] Track mud status: draw", "no status here\n"] {
+            write_log(text.as_bytes(), 0);
+            assert_eq!(detail(), plain, "{text:?}");
+        }
+        // Every status the proxy can write has a text.
+        let source = fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../shadows/proxy/track_mud.cpp"),
+        )
+        .unwrap();
+        let names = source.split_once("kStatusNames[] = {").unwrap().1.split_once("};").unwrap().0;
+        let codes: Vec<&str> = names.split('"').skip(1).step_by(2).filter(|code| !code.is_empty()).collect();
+        assert_eq!(codes.len(), 14);
+        for code in codes.into_iter().chain(["started", "inactive"]) {
+            write_log(line(code).as_bytes(), 0);
+            assert_ne!(detail(), plain, "{code}");
+        }
 
         let setup = setup_assessment(&json!({"game_dir": game_dir.to_string_lossy()}), &app_root, &tmp, false);
         assert!(setup["items"].is_array());

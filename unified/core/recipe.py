@@ -52,6 +52,7 @@ from unified.core.schema import (
 
 GARAGE_MOD_ENTRY = "res/scripts/client/gui/mods/mod_wotgim_garage.pyc"
 OWN_TANK_MOD_ENTRY = "res/scripts/client/gui/mods/mod_wotgim_own_tank.pyc"
+TRACK_MUD_MOD_ENTRY = "res/scripts/client/gui/mods/mod_wotgim_track_mud.pyc"
 
 
 def _shader_members(shadows):
@@ -194,10 +195,11 @@ def build_unified_core_wotmod(
         with open(orig_streaming, "rb") as f:
             entries["res/streaming_config.xml"] = streaming_settings(f.read(), vram)
 
-    # 6. Read-only Hangar Garage Sync exporter & Own-Tank SSS tracker (Python 2.7 .pyc)
+    # 6. Read-only Hangar Garage Sync exporter, Own-Tank SSS tracker & track mud measurements (Python 2.7 .pyc)
     for src_name, entry_name in (
         ("mod_wotgim_garage.py", GARAGE_MOD_ENTRY),
         ("mod_wotgim_own_tank.py", OWN_TANK_MOD_ENTRY),
+        ("mod_wotgim_track_mud.py", TRACK_MUD_MOD_ENTRY),
     ):
         mod_src_path = os.path.join(REPO_ROOT, "unified", "garage_sync", src_name)
         if os.path.isfile(mod_src_path):
@@ -272,7 +274,7 @@ def _core_config_signature(game_dir: str, config: dict[str, Any]) -> str:
     # Include both the builder recipe and current client inputs, not just settings.
     sources = {}
     for relative in ("unified/core_recipe.py", "unified/garage_sync/mod_wotgim_garage.py",
-                     "unified/garage_sync/mod_wotgim_own_tank.py",
+                     "unified/garage_sync/mod_wotgim_own_tank.py", "unified/garage_sync/mod_wotgim_track_mud.py",
                      "unified/garage_sync/py27_pyc.py",
                      "shadows/asm_kernel.py", "shadows/asm_constants.hlsli", "shadows/asm_soft.hlsl", "shadows/build.py", "shadows/effect.py",
                      "shadows/particle_kernel.py", "shadows/shadow_kernel.py", "shadows/shadow_resolve.hlsl",

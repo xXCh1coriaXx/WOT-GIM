@@ -3,6 +3,7 @@
 import contextlib
 import json
 import os
+import struct
 import sys
 import tempfile
 import types
@@ -14,6 +15,7 @@ from unittest import mock
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from shadows import profile_apply as spg
+from shadows import track_mud_tiles
 from tests._rust_host import RustHostServer
 from textures.scripts import app_paths, attachment_textures
 from textures.scripts.wot_common import CORE_META_ID, write_wotmod_stored
@@ -52,6 +54,10 @@ class ClientFixture(unittest.TestCase):
         (self.win64 / "version.dll").write_bytes(OUR_CPU)
         spg.save_ini(self.win64 / "eu_shadow_proxy.ini", spg.ProxySettings())
         (self.win64 / "wot_cpu_opt.ini").write_text("[CpuOpt]\nEnabled=1\n", encoding="utf-8")
+        with (self.game / spg.TRACK_MUD_REL_PATH).open("wb") as tiles:
+            tiles.write(struct.pack("<4I", track_mud_tiles.MAGIC, track_mud_tiles.VERSION,
+                                    len(track_mud_tiles.TILES), track_mud_tiles.TILE_BYTES))
+            tiles.truncate(track_mud_tiles.FILE_BYTES)
 
     def updated_client(self):
         (self.game / "version.xml").write_text(

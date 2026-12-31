@@ -542,6 +542,21 @@
               <button class="btn btn-secondary btn-sm" type="button" id="compareWet" aria-haspopup="dialog">Compare wet tanks</button>
             </div>
           </div>
+          <div class="option" data-option="track_mud">
+            <label class="option-main">
+              <input type="checkbox" role="switch" id="shTrackMud" aria-describedby="shTrackMudDesc" />
+              <span class="option-text">
+                <strong>3D mud and snow on tracks</strong>
+                <span class="option-desc" id="shTrackMudDesc">Tracks and wheels start each battle clean and pick up mud, snow or sand as tanks drive. Soft ground sticks more, and water washes it off.</span>
+            <small class="field-hint warn" id="shTrackMudHint" hidden></small>
+              </span>
+            </label>
+            <details class="option-more"><summary>More</summary><p>Your tank gets the most detail, other tanks a lighter version. Snow is mixed with dirt where the ground is bare. Color and texture come from your own game files. Tanks that are first spotted later start with some mud already on.</p></details>
+            <div class="sh-state" data-sh-state="track_mud"></div>
+            <div class="option-sub">
+              <button class="btn btn-secondary btn-sm" type="button" id="compareMud" aria-haspopup="dialog">Compare track mud</button>
+            </div>
+          </div>
           <div class="option" data-option="fast_taa">
             <label class="option-main">
               <input type="checkbox" role="switch" id="shFastTaa" aria-describedby="shFastTaaDesc" />
@@ -1202,7 +1217,7 @@
                       <input type="checkbox" role="switch" id="shDiagnosticLogs" aria-describedby="shDiagnosticLogsDesc" />
                       <span class="option-text">
                         <strong>Diagnostic logs</strong>
-                        <span class="option-desc" id="shDiagnosticLogsDesc">Lets the shadow proxy and CPU optimizer write short log files in the game folder (about 30 lines a session). Turn off to stop all mod logging in the game; frame captures still log while they run. <span class="option-cost">No measurable FPS effect either way.</span></span>
+                        <span class="option-desc" id="shDiagnosticLogsDesc">Lets the shadow proxy and CPU optimizer write short log files in the game folder (about 30 lines a session). Turn off to stop mod logging in the game, except a few status lines while 3D mud is on and what frame captures log while they run. <span class="option-cost">No measurable FPS effect either way.</span></span>
                       </span>
                     </label>
                   </div>

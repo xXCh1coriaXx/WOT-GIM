@@ -125,6 +125,7 @@ import { patchDayLine } from "./apply.js";
   // Options that are still experimental (single UI source of truth for badges and pending-changes summary).
   export const EXPERIMENTAL_OPTIONS = new Set([
     "own_tank_sss",
+    "track_mud",
     "sharp_scenery_shadows",
     "particle_optimization",
     "wet_tank_shading",
@@ -163,6 +164,11 @@ import { patchDayLine } from "./apply.js";
       gpu: "+0.02 to 0.03 ms GPU (wet tank)",
       scope: "Two saved frames · RX 9070 XT · 1440p",
       detail: "Tank drawing 0.346 ms vs 0.324 ms stock with one tank wet as in deep water, about 0.030 ms more than stock while it climbs out and 0.020 ms while it dries. Several wet tanks close by cost more. Live FPS not measured.",
+    },
+    track_mud: {
+      gpu: "+0.02 to 0.09 ms GPU",
+      scope: "Four saved frames · RX 9070 XT · 1440p",
+      detail: "Fully covered tracks, measured with an offline prototype: 17, 24, 58 and 85 µs, the last with about ten tanks in view. Live FPS and CPU cost not measured.",
     },
     fast_taa: {
       vram: "~70 MB VRAM (1440p)",

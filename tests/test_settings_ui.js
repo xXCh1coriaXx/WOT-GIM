@@ -505,7 +505,7 @@ test("export diagnostics saves one zip and says where, and what was missing", as
 });
 test("Graphics: badges say which options change the game program; presets turn on only what they say; paused shows amber", () => {
   const { ui, page } = load();
-  const keys = ["dynamic_shadows", "water_effects", "screen_space_reflections", "ssr_surface_reflections", "ssr_water_reflections", "ssr_water_shader", "exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "sharp_scenery_shadows", "sniper_shadow_focus", "own_tank_sss", "fast_taa", "cpu_opt"];
+  const keys = ["dynamic_shadows", "water_effects", "screen_space_reflections", "ssr_surface_reflections", "ssr_water_reflections", "ssr_water_shader", "exe_shadow_patch", "extend_shadow_detail", "universal_atlas", "sharp_scenery_shadows", "sniper_shadow_focus", "own_tank_sss", "track_mud", "fast_taa", "cpu_opt"];
   const options = keys.map((key) => {
     const strong = { html: "", insertAdjacentHTML(_where, html) { this.html += html; } };
     const input = { checked: true };
@@ -519,7 +519,7 @@ test("Graphics: badges say which options change the game program; presets turn o
   assert.match(badge("dynamic_shadows"), />Mod package</);
   assert.match(badge("water_effects"), />Mod package</);
   for (const key of ui.GAME_PROGRAM_OPTIONS) assert.match(badge(key), />Game program</);
-  const experimental = ["own_tank_sss", "sharp_scenery_shadows", "fast_taa", "ssr_water_shader"];
+  const experimental = ["own_tank_sss", "track_mud", "sharp_scenery_shadows", "fast_taa", "ssr_water_shader"];
   const on = () => options.filter((o) => o.input.checked).map((o) => o.key);
   ui.applyPreset("mods");
   assert.deepEqual(on(), ["dynamic_shadows", "water_effects"], "Mods only: .wotmod options and nothing else");
@@ -531,6 +531,15 @@ test("Graphics: badges say which options change the game program; presets turn o
   ui.state.status = { shadow_features: { water_effects: { state: "paused", detail: "Paused until WOT G.I.M supports this game version" } } };
   ui.renderShadowFeatureChips();
   assert.match(chips.find((c) => c.dataset.shState === "water_effects").innerHTML, /pill-amber"[^>]*>Paused</);
+});
+test("Graphics: 3D track mud is offered once, on the Experimental tab, with its Compare button", () => {
+  const html = fs.readFileSync(path.join(import.meta.dirname, "../unified/gui_static/index.html"), "utf8");
+  const panels = html.split(/(?=<section\b[^>]*\brole="tabpanel")/);
+  const holding = (text) => panels.filter((panel) => panel.includes(text)).map((panel) => panel.match(/ id="([\w-]+)"/)[1]);
+  for (const text of ['data-option="track_mud"', 'id="shTrackMud"', 'id="compareMud"', 'data-sh-state="track_mud"']) {
+    assert.equal(html.split(text).length, 2, text);
+    assert.deepEqual(holding(text), ["gpanelExperimental"], text);
+  }
 });
 test("moving storage asks first, says it deletes the old copies, and changes nothing when declined", async () => {
   const { ui, context, page } = load();
