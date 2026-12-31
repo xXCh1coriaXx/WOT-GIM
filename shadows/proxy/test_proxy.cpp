@@ -4340,7 +4340,8 @@ int CheckTrackBlur(MudRig& rig, PFN_D3DCompile pD3DCompile, bool on) {
             change(onParts, elsewhere, anywhere);
             CHECK(anywhere <= 1, "The blur does not run along the motion");
 
-            // 6.4 pixels per frame at the nearest side, for 1.25 frames of 1/60 s (50% of 1/24 s): 4 pixels to each side.
+            // 6.4 pixels per frame at the nearest side, for 1.25 frames of 1/60 s (50% of 1/24 s): 4 pixels to each side,
+            // squeezed a little because that is over half of the limit in this small picture.
             for (const float slow : {1.f, .25f}) {  // and the same in a replay at a quarter of its speed
                 rig.step = (wheels ? .05f : .025f) * slow;
                 pace = slow / 60;
@@ -4363,7 +4364,7 @@ int CheckTrackBlur(MudRig& rig, PFN_D3DCompile pD3DCompile, bool on) {
                     }
                 }
                 std::printf("track blur, %s, speed %.2f: trail of %d pixels, %.2f in all\n", kind, slow, furthest, spill);
-                CHECK(furthest >= 4 && furthest <= 5 && spill > .8f && spill < 1.3f, "The trail is not as long as the shutter says");
+                CHECK(furthest >= 4 && furthest <= 5 && spill > .7f && spill < 1.3f, "The trail is not as long as the shutter says");
             }
             rig.step = wheels ? .05f : .025f;
             pace = 1.f / 60;

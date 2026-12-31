@@ -130,7 +130,8 @@ bool moving(int2 at, out float2 trail) {
     if (abs(metres(sceneAt[at]) - m) > .0005 + m * .0001) return false;
     trail = movedAt[at] * size * (shutter * .5);
     const float len = length(trail);
-    if (len > longest) trail *= longest / len;
+    // Close-ups: long trails are squeezed towards the limit, not cut off at it, so the faster part keeps the longer trail.
+    if (len > longest * .5) trail *= longest * (1 - longest / (4 * len)) / len;
     return true;
 }
 
@@ -163,40 +164,54 @@ float2 ps_around(float4 pos : SV_Position) : SV_Target {
 float reach(float2 trail, float2 dir, float far) { return saturate(abs(dot(trail, dir)) - far + .5); }
 
 float4 ps_blur(float4 pos : SV_Position) : SV_Target {
-    const float2 around = tiles[int2(pos.xy / longest)];
+    const float2 cell = floor(pos.xy);
+    const float3 noise = frac(52.9829189 * frac(float3(dot(cell, float2(.06711056, .00583715)), dot(cell + 47, float2(.00583715, .06711056)),
+                                                       dot(cell, float2(.04711056, -.03583715)))));
+    // The tiles' borders are frayed, or they would show as straight lines in the blur.
+    const float2 around = tiles[int2(clamp(pos.xy + (noise.yz - .5) * (longest * .5), 0, size - 1) / longest)];
     const float4 own = picture[int2(pos.xy)];
+    if (dot(around, around) < .16) return own;
     float2 trail;
     const int2 here = texel(pos.xy);
     const bool mine = moving(here, trail);
     const float depth = metres(sceneAt[here]);
-    const float2 second = mine && dot(trail, trail) > .25 ? trail : around;
-    const float noise = frac(52.9829189 * frac(dot(floor(pos.xy), float2(.06711056, .00583715))));
+    const float len = length(trail), most = length(around);
+    const float2 second = len > .5 ? trail : around;
+    // A moving part mostly follows its own trail. Only what is slow next to something fast has to look out for that.
+    const bool follow = len > .5 && noise.y * most < len * 2;
 
-    // Each sample stands for one moment. Where no moving part covers this pixel at that moment, the pixel keeps its own colour.
-    // So nothing but tracks and wheels ever spreads, and never over something in front of them.
-    const int count = clamp(int(length(around)), 6, 20);  // a sample for every two pixels of the trail
+    // Each sample stands for one moment: which colour was at this pixel then?
+    const int count = clamp(int(most * .75), 6, 32);
     const float3 base = own.rgb * own.rgb;  // about linear light
     float3 sum = 0;
+    float whole = 0;
     [loop] for (int i = 0; i < count; ++i) {
-        const float2 along = i & 1 ? second : around;
-        const float2 step = along * ((i + noise) * (2.0 / count) - 1);
+        const float2 along = follow || (i & 1) ? second : around;
+        const float2 step = along * ((i + noise.x) * (2.0 / count) - 1);
         const float2 at = pos.xy + step;
         if (any(at < 0) || any(at >= size)) continue;
         const int2 there = texel(at);
         float2 other;
-        if (!moving(there, other)) continue;
+        const bool moves = moving(there, other);
+        if (!mine && !moves) continue;
         const float far = length(step);
         const float2 dir = normalize(along);
-        const float ahead = depth - metres(depthAt[there]);  // metres that the other part is in front
+        const float ahead = depth - metres(sceneAt[there]);  // metres that the other pixel is in front
         float share;
-        if (mine) {
+        if (!mine) {
+            share = reach(other, dir, far) * saturate((ahead - .02) * 20);
+        } else if (moves) {
             share = lerp(reach(trail, dir, far), reach(other, dir, far), saturate(.5 + ahead * 5));
         } else {
-            share = reach(other, dir, far) * saturate((ahead - .02) * 20);
+            share = reach(trail, dir, far) * saturate((-ahead - .02) * 20);  // moved away: what lies behind shows
         }
         const float3 c = picture[int2(at)].rgb;
-        sum += (c * c - base) * share;
+        sum += c * c * share;
+        whole += share;
     }
-    return float4(sqrt(max(base + sum / count, 0)), own.a);
+    // Beside a moving part the pixel keeps its own colour for the moments when nothing covers it. So nothing but tracks and wheels
+    // ever spreads, and never over something in front of them. On the part itself, samples that hit something in front say nothing.
+    const float3 mixed = mine ? (sum + base * .5) / (whole + .5) : base + (sum - base * whole) / count;
+    return float4(sqrt(max(mixed, 0)), own.a);
 }
 #endif

@@ -162,7 +162,7 @@ struct State {
     DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
     float longest = 0;
 
-    Wheels wheels[64];
+    Wheels wheels[128];
     SavedTargets saved;
 
     // Seconds per frame, in the game's time where it can be read: a slowed down replay keeps its blur.
@@ -185,7 +185,7 @@ struct State {
     }
 
     bool EnsurePipeline() {
-        if (broken || made) return made;
+        if (broken || made) return !broken;
         made = true;
         const D3D11_INPUT_ELEMENT_DESC link[] = {
             {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
@@ -346,6 +346,7 @@ struct State {
             if (!each.vb ? oldest->vb != nullptr : oldest->vb && frame - each.usedFrame > frame - oldest->usedFrame) oldest = &each;
         }
         if (!w) {
+            if (oldest->vb && frame - oldest->usedFrame < 2) return nullptr;  // all in use: throwing one out each time would leave none ready
             w = oldest;
             w->Release();
             vb->AddRef();
