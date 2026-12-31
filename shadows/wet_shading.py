@@ -4,7 +4,7 @@ Every shader of ``PBS_tank*.10.dx11.fxo`` and ``PBS_wheel_skinned.10.dx11.fxo`` 
 
 * its wet level, which follows how deep the tank is, and three constants for darker and glossier wet paint;
 * ``wet_shading.hlsl``, compiled and inserted after the engine has blended the stickers in;
-* painted tanks also get streaks and drops from it, placed by the tank's own occlusion map.
+* painted tanks also get running and still drops from it, placed by the tank's own occlusion map.
 
 Nothing depends on fixed instruction positions: registers are found from the constants around the block.
 The ``.11`` effects have no wet shaders. ``PBS_tank_gdr`` has a second waterline and stays stock, and so do the ``preview`` effects.
