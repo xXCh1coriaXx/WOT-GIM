@@ -30,6 +30,7 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateVertexShader(
         return hr;
     }
     const ProxyConfig& cfg = GetProxyConfig();
+    if (cfg.enabled && cfg.trackMud) m_trackMud.RegisterVertexShader(pShaderBytecode, BytecodeLength, *ppVertexShader);
     if ((cfg.frontCullVsCount == 0 && cfg.zoomCullVsCount == 0 && !cfg.losslessGpuOpt) || !cfg.enabled) {
         return hr;
     }
@@ -218,8 +219,10 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
         m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation);
         ApplyScaledRS();
     }
+    if (m_trackMud) m_trackMud->Flush(m_real);
     auto* original = m_gradingBound ? m_device->BeforeGrading(m_real) : nullptr;
     DrawUnlessEmpty([&] { m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation); });
+    if (m_trackMud) m_trackMud->AfterDraw(m_real, IndexCount, 1, StartIndexLocation, BaseVertexLocation, 0);
     if (original) {
         m_device->AfterGrading(m_real, original);
     }

@@ -229,6 +229,12 @@ SHADERS = {
         ("kBlurH", "cinematic_camera.hlsl", "ps_halation_blur_h", "ps_5_0", ()),
         ("kBlurV", "cinematic_camera.hlsl", "ps_halation_blur_v", "ps_5_0", ()),
     ),
+    "track_mud": (
+        ("kTrackMudLinkVs", "track_mud.hlsl", "vs_link", "vs_5_0", ("LINK",)),
+        ("kTrackMudWheelVs", "track_mud.hlsl", "vs_wheel", "vs_5_0", ()),
+        ("kTrackMudNearPs", "track_mud.hlsl", "ps_near", "ps_5_0", ()),
+        ("kTrackMudFarPs", "track_mud.hlsl", "ps_far", "ps_5_0", ()),
+    ),
     "tank_probe": (
         ("kTankProbeVs", "tank_probe.hlsl", "vs_main", "vs_5_0", ()),
         ("kTankProbeSumPs", "tank_probe.hlsl", "sum_main", "ps_5_0", ()),
@@ -593,6 +599,8 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         PROXY_DIR / "used_tiles.cpp",
         PROXY_DIR / "unread_copy.cpp",
         PROXY_DIR / "scenery_shadow.cpp",
+        PROXY_DIR / "track_mud.cpp",
+        PROXY_DIR / "track_mud_mesh.cpp",
         PROXY_DIR / "pass_checks.cpp",
         PROXY_DIR / "empty_pass.cpp",
         PROXY_DIR / "grading_copy.cpp",

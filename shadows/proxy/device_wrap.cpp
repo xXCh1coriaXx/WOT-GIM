@@ -191,6 +191,7 @@ ProxyDevice::~ProxyDevice() {
     m_shadingUpscale.Release();
     m_unreadCopy.Release();
     m_sceneryShadow.Release();
+    m_trackMud.Release();
     m_repeatedUploads.Clear();
     m_fastTaa.Release();
     for (LONG i = 0; i < m_taaPsCount; ++i) {

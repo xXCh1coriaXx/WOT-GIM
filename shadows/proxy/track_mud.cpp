@@ -1,0 +1,1015 @@
+#include "track_mud.h"
+
+#include "config.h"
+#include "shader_override.h"
+#include "track_mud_dxbc.h"
+#include "track_mud_mesh.h"
+
+#include <algorithm>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include <wchar.h>
+
+namespace track_mud {
+namespace {
+
+// The game's constant buffers. Checked against each shader's reflection data before it is used.
+constexpr UINT kLinkGlobals = 1888, kWheelGlobals = 672, kBonesSize = 12288;
+constexpr UINT kLinkWorldPosition = 64, kLinkDissolve = 1580, kLinkDirt = 1712, kLinkOffset = 1872;
+constexpr UINT kWheelDissolve = 428, kWheelDirt = 560;
+constexpr UINT kInstanceSlot = 9, kInstanceStride = 36, kLinkStride = 32, kWheelStride = 40;
+
+constexpr float kMatchDistance = 4.0f;       // metres between a draw and its vehicle's published position
+constexpr float kLodPixels[kLods] = {110, 45, 18};  // pixels per metre above which each level is used
+constexpr uint32_t kFadeInMs = 1500;         // a mesh that arrives late grows in
+constexpr uint32_t kBandsWaitMs = 3000;      // links wait this long for their wheels, which decide where clumps get rolled flat
+constexpr uint32_t kStaleMs = 2000, kReleaseMs = 15000, kOpenRetryMs = 1000;
+constexpr uint32_t kMaxCapture = 8u << 20;
+
+constexpr uint32_t kTileMagic = 0x54544757u;  // "WGTT", written by shadows/track_mud_tiles.py
+constexpr uint32_t kTileVersion = 1u, kTiles = 5u, kSoilTile = 4u;
+constexpr uint32_t kTileSize = 1024, kTileMips = 11, kTileHeights = 256 * 256, kTileBytes = 1398128;
+
+struct TileHeader {
+    float scale, bias;  // alpha to height
+    float mean[3];
+    float pad[3];
+};
+
+struct Look {
+    float colA[4], colB[4], gloss[4], noise[4], edge[4], misc[4];
+};
+// Order of Material. Fields as in track_mud.hlsl; colA.w comes from the vehicle.
+constexpr Look kLooks[] = {
+    {{.235f, .200f, .160f, 0}, {.405f, .350f, .280f, .8f}, {.14f, .08f, .60f, .62f}, {330, 1.1f, 11, 4.2f}, {.75f, .60f, .38f, .010f}, {0, .25f, 0, .003f}},
+    {{.270f, .220f, .165f, 0}, {.460f, .385f, .295f, .9f}, {.08f, .05f, .12f, .25f}, {380, 1.2f, 11, 5.0f}, {.75f, .45f, .40f, .009f}, {0, .10f, 0, .003f}},
+    {{.620f, .670f, .740f, 0}, {.900f, .920f, .940f, .6f}, {.22f, .16f, .25f, .42f}, {420, .55f, 13, 4.5f}, {.40f, .22f, .55f, .005f}, {0, .04f, 0, .003f}},
+    {{.270f, .215f, .155f, 0}, {.560f, .465f, .360f, .8f}, {.07f, .04f, .04f, .14f}, {700, 1.0f, 15, 4.5f}, {.70f, .50f, .28f, .006f}, {0, .04f, 0, .003f}},
+};
+static_assert(sizeof(kLooks) / sizeof(kLooks[0]) == static_cast<size_t>(Material::Count), "one look per material");
+
+struct Constants {
+    Look look;
+    float tileMean[4], tileHeight[4], state[4];
+};
+static_assert(sizeof(Constants) == 144, "cbuffer Mud");
+
+uint64_t UnixMs() {
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    return (((static_cast<uint64_t>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime) - 116444736000000000ull) / 10000ull;
+}
+
+float Clamp01(float v) { return v > 0 ? (v < 1 ? v : 1) : 0; }  // NaN becomes 0
+
+// Constant buffer layout from a shader's RDEF chunk.
+class Reflection {
+public:
+    Reflection(const void* code, SIZE_T size) {
+        const uint8_t* p = static_cast<const uint8_t*>(code);
+        if (size < 32 || memcmp(p, "DXBC", 4)) return;
+        uint32_t chunks = 0;
+        memcpy(&chunks, p + 28, 4);
+        for (uint32_t i = 0; i < chunks && 36ull + 4ull * i <= size; ++i) {
+            uint32_t at = 0, length = 0;
+            memcpy(&at, p + 32 + 4 * i, 4);
+            if (at > size || size - at < 8) return;
+            memcpy(&length, p + at + 4, 4);
+            if (memcmp(p + at, "RDEF", 4)) continue;
+            if (length <= size - at - 8) {
+                m_data = p + at + 8;
+                m_size = length;
+            }
+            return;
+        }
+    }
+    // Buffer `name` is `bytes` long and bound to `slot`.
+    bool Buffer(const char* name, uint32_t bytes, uint32_t slot) const {
+        const uint32_t cb = Find(name);
+        if (!cb || U32(cb + 12) != bytes) return false;
+        const uint32_t count = U32(8), at = U32(12);
+        for (uint32_t i = 0; i < count && i < 256; ++i) {
+            if (Is(U32(at + 32 * i), name) && U32(at + 32 * i + 4) == 0) return U32(at + 32 * i + 20) == slot;
+        }
+        return false;
+    }
+    bool Variable(const char* buffer, const char* name, uint32_t offset) const {
+        const uint32_t cb = Find(buffer);
+        if (!cb) return false;
+        const uint32_t count = U32(cb + 4), at = U32(cb + 8), stride = Is(28, "RD11", 4) ? 40 : 24;
+        for (uint32_t i = 0; i < count && i < 1024; ++i) {
+            if (Is(U32(at + stride * i), name)) return U32(at + stride * i + 4) == offset;
+        }
+        return false;
+    }
+
+private:
+    uint32_t U32(uint32_t at) const {
+        uint32_t v = 0;
+        if (m_size >= 4 && at <= m_size - 4) memcpy(&v, m_data + at, 4);
+        return v;
+    }
+    bool Is(uint32_t at, const char* name) const { return Is(at, name, strlen(name) + 1); }
+    bool Is(uint32_t at, const char* name, size_t n) const { return at < m_size && m_size - at >= n && !memcmp(m_data + at, name, n); }
+    uint32_t Find(const char* name) const {
+        const uint32_t count = U32(0), at = U32(4);
+        for (uint32_t i = 0; i < count && i < 64; ++i) {
+            if (Is(U32(at + 24 * i), name)) return at + 24 * i;
+        }
+        return 0;
+    }
+    const uint8_t* m_data = nullptr;
+    uint32_t m_size = 0;
+};
+
+Kind Identify(const void* code, SIZE_T size) {
+    const Reflection r(code, size);
+    // PerFrame marks the colour pass; shadow and depth-only versions do without it.
+    if (!r.Buffer("PerFrame", 1136, 1) || !r.Buffer("PerView", 1184, 2) || !r.Variable("PerView", "g_jitteredViewProjMat", 384) ||
+        !r.Variable("PerFrame", "g_TAAParams", 48) || !r.Variable("PerFrame", "g_reprojectionMat", 64)) {
+        return Kind::None;
+    }
+    if (r.Buffer("$Globals", kLinkGlobals, 0) && r.Variable("$Globals", "g_world", 16) && r.Variable("$Globals", "g_prevWorld", 80) &&
+        r.Variable("$Globals", "g_enableDissolve", kLinkDissolve) && r.Variable("$Globals", "g_dirtWetParams", kLinkDirt) &&
+        r.Variable("$Globals", "g_physicalTracksPlaneOffset", kLinkOffset)) {
+        return Kind::Link;
+    }
+    if (r.Buffer("$Globals", kWheelGlobals, 0) && r.Buffer("Bones", kBonesSize, 3) && r.Variable("$Globals", "g_prevWorldOffset", 16) &&
+        r.Variable("$Globals", "g_enableDissolve", kWheelDissolve) && r.Variable("$Globals", "g_dirtWetParams", kWheelDirt)) {
+        return Kind::Wheel;
+    }
+    return Kind::None;
+}
+
+const D3D11_INPUT_ELEMENT_DESC kLinkLayout[] = {
+    {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
+    {"NORMAL", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
+    {"ANCHOR", 0, DXGI_FORMAT_R8G8B8A8_SNORM, 0, 16, D3D11_INPUT_PER_VERTEX_DATA, 0},
+    {"SEED", 0, DXGI_FORMAT_R8G8B8A8_UINT, 0, 20, D3D11_INPUT_PER_VERTEX_DATA, 0},
+    {"TEXCOORD", 7, DXGI_FORMAT_R32G32B32_FLOAT, kInstanceSlot, 0, D3D11_INPUT_PER_INSTANCE_DATA, 1},
+    {"TEXCOORD", 8, DXGI_FORMAT_R32G32B32_FLOAT, kInstanceSlot, 12, D3D11_INPUT_PER_INSTANCE_DATA, 1},
+};
+constexpr UINT kWheelElements = 4;
+
+struct Built {
+    volatile LONG state = 0;  // 0 not asked for, 1 queued, 2 mesh waits for upload, 3 usable, 4 failed
+    Mesh mesh;
+    ID3D11Buffer* vb = nullptr;
+    ID3D11Buffer* ib = nullptr;
+    uint32_t firstUseMs = 0;
+};
+
+// A link or wheel mesh of the game, and what was built from it. Holds references, so a buffer's address stays unique.
+struct Shape {
+    Kind kind = Kind::None;
+    ID3D11Buffer* vb = nullptr;
+    ID3D11Buffer* ib = nullptr;
+    UINT vbOffset = 0, ibOffset = 0, start = 0, count = 0;
+    INT base = 0;
+    float pitch = 0;
+    uint32_t seenMs = 0;
+    uint32_t vehicles[8] = {};  // some that use it
+    uint32_t vehicleCount = 0;
+    enum Stage { New, CopyIndices, CopyVertices, CopyInstances, Reading, Ready, Unusable };
+    volatile LONG stage = New;
+    ID3D11Buffer* staging = nullptr;
+    std::vector<uint16_t> indices;
+    std::vector<uint8_t> vertices;
+    UINT firstVertex = 0;
+    Chassis chassis;
+    int corner[4] = {};  // wheels nearest the four corners
+    Bands bands;
+    Built built[2];  // others', own
+    bool orphan = false;
+
+    ~Shape() {
+        SafeRelease(vb);
+        SafeRelease(ib);
+        SafeRelease(staging);
+        for (Built& b : built) {
+            SafeRelease(b.vb);
+            SafeRelease(b.ib);
+        }
+    }
+};
+
+struct Job {
+    enum Type { ReadWheels, Build, LoadTiles } type;
+    Shape* shape;
+    int own;
+    uint32_t material;
+};
+
+}  // namespace
+
+struct State {
+    ID3D11Device* device = nullptr;
+    bool uploadHere = false;  // the device was made for one thread
+
+    // Shared memory
+    HANDLE mapping = nullptr;
+    const volatile uint8_t* view = nullptr;
+    uint32_t nextOpenMs = 0, nextReadMs = 0, freshMs = 0;
+    Shm shm = {};
+    bool fresh = false;
+    Vehicle vehicles[kMaxVehicles] = {};  // positions brought forward to now
+    uint32_t vehicleCount = 0;
+    uint32_t session = 0;
+    uint32_t material = 0;
+
+    std::vector<Shape*> shapes;
+    uint32_t nextCaptureMs = 0;
+
+    // Worker
+    SRWLOCK lock = SRWLOCK_INIT;
+    HANDLE wake = nullptr;
+    HANDLE thread = nullptr;
+    volatile LONG stop = 0;
+    std::vector<Job> jobs;
+    Shape* busy = nullptr;
+
+    // Terrain tiles
+    volatile LONG tileState = 0;  // 0 not asked for, 1 loading, 2 loaded, 3 missing
+    uint32_t tileMaterial = 0;
+    Tile tile;
+    TileHeader tileHeaders[kTiles] = {};
+    std::vector<uint8_t> tileData[2];
+    ID3D11ShaderResourceView* tiles[2] = {};
+
+    // Pipeline
+    bool pipelineTried = false, pipelineReady = false;
+    ID3D11VertexShader* vs[2] = {};
+    ID3D11PixelShader* ps[2] = {};
+    ID3D11InputLayout* layout[2] = {};
+    ID3D11Buffer* constants = nullptr;
+    ID3D11SamplerState* sampler = nullptr;
+    struct Raster {
+        ID3D11RasterizerState* game;
+        ID3D11RasterizerState* culled;
+    } raster[4] = {};
+    uint32_t nextRaster = 0;
+
+    ~State() {
+        ClearShapes();
+        for (int i = 0; i < 2; ++i) {
+            SafeRelease(tiles[i]);
+            SafeRelease(vs[i]);
+            SafeRelease(ps[i]);
+            SafeRelease(layout[i]);
+        }
+        for (Raster& r : raster) {
+            SafeRelease(r.game);
+            SafeRelease(r.culled);
+        }
+        SafeRelease(constants);
+        SafeRelease(sampler);
+        if (view) UnmapViewOfFile(const_cast<uint8_t*>(view));
+        if (mapping) CloseHandle(mapping);
+        if (wake) CloseHandle(wake);
+        if (thread) CloseHandle(thread);
+    }
+
+    // ---- worker ----
+    void Queue(const Job& job, bool first = false) {
+        AcquireSRWLockExclusive(&lock);
+        jobs.insert(first ? jobs.begin() : jobs.end(), job);
+        ReleaseSRWLockExclusive(&lock);
+        SetEvent(wake);
+    }
+
+    void ClearShapes() {
+        AcquireSRWLockExclusive(&lock);
+        size_t kept = 0;
+        for (const Job& job : jobs) {
+            if (job.type == Job::LoadTiles) jobs[kept++] = job;
+        }
+        jobs.resize(kept);
+        for (Shape* s : shapes) {
+            if (s == busy) {
+                s->orphan = true;  // the worker deletes it
+            } else {
+                delete s;
+            }
+        }
+        shapes.clear();
+        ReleaseSRWLockExclusive(&lock);
+    }
+
+    bool EnsureWorker() {
+        if (thread) return true;
+        if (!wake) wake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (!wake) return false;
+        thread = CreateThread(nullptr, 0, WorkerMain, this, CREATE_SUSPENDED, nullptr);
+        if (!thread) return false;
+        SetThreadPriority(thread, THREAD_PRIORITY_LOWEST);
+        ResumeThread(thread);
+        return true;
+    }
+
+    static DWORD WINAPI WorkerMain(void* param) {
+        State& s = *static_cast<State*>(param);
+        while (WaitForSingleObject(s.wake, INFINITE) == WAIT_OBJECT_0 && !s.stop) {
+            for (;;) {
+                AcquireSRWLockExclusive(&s.lock);
+                const bool any = !s.jobs.empty() && !s.stop;
+                Job job = {};
+                if (any) {
+                    job = s.jobs.front();
+                    s.jobs.erase(s.jobs.begin());
+                    s.busy = job.shape;
+                }
+                ReleaseSRWLockExclusive(&s.lock);
+                if (!any) break;
+                s.Run(job);
+                AcquireSRWLockExclusive(&s.lock);
+                if (job.shape && job.shape->orphan) delete job.shape;
+                s.busy = nullptr;
+                ReleaseSRWLockExclusive(&s.lock);
+            }
+        }
+        return 0;
+    }
+
+    void Run(const Job& job) {
+        if (job.type == Job::LoadTiles) {
+            const bool ok = LoadTiles(job.material);
+            if (!ok) ProxyLog(0, "Track mud: ground textures missing or unreadable, run Apply again");
+            InterlockedExchange(&tileState, ok ? 2 : 3);
+            return;
+        }
+        Shape& shape = *job.shape;
+        const size_t stride = shape.kind == Kind::Link ? kLinkStride : kWheelStride;
+        if (job.type == Job::ReadWheels) {
+            shape.chassis = ReadChassis(shape.vertices.data(), shape.vertices.size() / stride, shape.indices.data(), shape.indices.size());
+            const bool usable = shape.chassis.wheels.size() >= 2;
+            if (usable) {
+                shape.bands = WheelBands(shape.chassis);
+                for (int c = 0; c < 4; ++c) {
+                    float best = -1e9f;
+                    for (size_t i = 0; i < shape.chassis.wheels.size(); ++i) {
+                        const Wheel& w = shape.chassis.wheels[i];
+                        const float score = (c & 1 ? w.x : -w.x) * 10 + (c & 2 ? w.z : -w.z);  // the side first
+                        if (score > best) {
+                            best = score;
+                            shape.corner[c] = static_cast<int>(i);
+                        }
+                    }
+                }
+            }
+            std::vector<uint8_t>().swap(shape.vertices);
+            InterlockedExchange(&shape.stage, usable ? Shape::Ready : Shape::Unusable);
+            return;
+        }
+        Built& built = shape.built[job.own];
+        const Material m = static_cast<Material>(job.material);
+        const Quality quality = {job.own != 0};
+        const uint32_t seed = shape.count * 31u + static_cast<uint32_t>(shape.vertices.size() / stride);
+        built.mesh = shape.kind == Kind::Link
+            ? BuildLink(shape.vertices.data(), shape.vertices.size() / stride, shape.indices.data(), shape.indices.size(), shape.pitch, shape.bands, m, tile, quality, seed)
+            : BuildWheels(shape.chassis, m, tile, quality, seed);
+        LONG next = 4;
+        if (!built.mesh.vertices.empty() && !built.mesh.indices.empty()) next = uploadHere ? 2 : (Upload(built) ? 3 : 4);
+        InterlockedExchange(&built.state, next);
+    }
+
+    bool Upload(Built& built) {
+        D3D11_BUFFER_DESC desc = {};
+        desc.Usage = D3D11_USAGE_IMMUTABLE;
+        desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+        desc.ByteWidth = static_cast<UINT>(built.mesh.vertices.size() * sizeof(Vertex));
+        D3D11_SUBRESOURCE_DATA data = {built.mesh.vertices.data(), 0, 0};
+        bool ok = SUCCEEDED(device->CreateBuffer(&desc, &data, &built.vb));
+        desc.BindFlags = D3D11_BIND_INDEX_BUFFER;
+        desc.ByteWidth = static_cast<UINT>(built.mesh.indices.size() * sizeof(uint16_t));
+        data.pSysMem = built.mesh.indices.data();
+        ok = ok && SUCCEEDED(device->CreateBuffer(&desc, &data, &built.ib));
+        std::vector<Vertex>().swap(built.mesh.vertices);
+        std::vector<uint16_t>().swap(built.mesh.indices);
+        return ok;
+    }
+
+    bool LoadTiles(uint32_t mat) {
+        wchar_t path[MAX_PATH] = {};
+        const DWORD n = GetEnvironmentVariableW(L"WOTGIM_TRACK_MUD_TILES", path, MAX_PATH);
+        if ((!n || n >= MAX_PATH) && !GetSiblingPath(L"eu_shadow_track_mud.bin", path, MAX_PATH)) return false;
+        HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file == INVALID_HANDLE_VALUE) return false;
+        auto read = [&](uint64_t at, void* to, uint32_t bytes) {
+            LARGE_INTEGER pos;
+            pos.QuadPart = static_cast<LONGLONG>(at);
+            DWORD got = 0;
+            return SetFilePointerEx(file, pos, nullptr, FILE_BEGIN) && ReadFile(file, to, bytes, &got, nullptr) && got == bytes;
+        };
+        uint32_t head[4] = {};
+        bool ok = read(0, head, sizeof(head)) && head[0] == kTileMagic && head[1] == kTileVersion && head[2] == kTiles &&
+                  head[3] == kTileHeights + kTileBytes && read(16, tileHeaders, sizeof(tileHeaders));
+        const uint64_t base = 16 + sizeof(tileHeaders);
+        std::vector<int8_t> heights(kTileHeights);
+        ok = ok && read(base + static_cast<uint64_t>(mat) * head[3], heights.data(), kTileHeights);
+        if (ok) {
+            tile.height.resize(kTileHeights);
+            for (uint32_t i = 0; i < kTileHeights; ++i) tile.height[i] = heights[i] / 32.0f;
+        }
+        const uint32_t which[2] = {mat, kSoilTile};
+        for (int i = 0; i < 2 && ok; ++i) {
+            tileData[i].resize(kTileBytes);
+            ok = read(base + static_cast<uint64_t>(which[i]) * head[3] + kTileHeights, tileData[i].data(), kTileBytes);
+        }
+        CloseHandle(file);
+        return ok && (uploadHere || UploadTiles());
+    }
+
+    bool UploadTiles() {
+        D3D11_TEXTURE2D_DESC desc = {kTileSize, kTileSize, kTileMips, 1, DXGI_FORMAT_BC3_UNORM, {1, 0}, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0};
+        for (int i = 0; i < 2; ++i) {
+            if (tileData[i].size() != kTileBytes) return false;
+            D3D11_SUBRESOURCE_DATA mips[kTileMips] = {};
+            uint32_t at = 0;
+            for (uint32_t m = 0; m < kTileMips; ++m) {
+                const uint32_t blocks = (kTileSize >> m) > 4 ? (kTileSize >> m) / 4 : 1;
+                mips[m] = {tileData[i].data() + at, blocks * 16, 0};
+                at += blocks * blocks * 16;
+            }
+            ID3D11Texture2D* texture = nullptr;
+            bool ok = at == kTileBytes && SUCCEEDED(device->CreateTexture2D(&desc, mips, &texture)) &&
+                      SUCCEEDED(device->CreateShaderResourceView(texture, nullptr, &tiles[i]));
+            SafeRelease(texture);
+            std::vector<uint8_t>().swap(tileData[i]);
+            if (!ok) return false;
+        }
+        return true;
+    }
+
+    // ---- shared memory ----
+    // Refreshes the vehicle table, at most every few milliseconds. False: leave the game's picture alone.
+    bool Read(uint32_t now) {
+        if (static_cast<int32_t>(now - nextReadMs) < 0) return fresh;
+        nextReadMs = now + 4;
+        if (!view) {
+            if (static_cast<int32_t>(now - nextOpenMs) < 0) return fresh = false;
+            nextOpenMs = now + kOpenRetryMs;
+            wchar_t name[128] = {};
+            const DWORD n = GetEnvironmentVariableW(L"WOTGIM_TRACK_MUD_SHM", name, 128);
+            if (!n || n >= 128) swprintf(name, 128, L"Local\\WotGimTrackMud_%lu", static_cast<unsigned long>(GetCurrentProcessId()));
+            mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, name);
+            if (mapping) view = static_cast<const volatile uint8_t*>(MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(Shm)));
+            if (!view) {
+                if (mapping) CloseHandle(mapping);
+                mapping = nullptr;
+                return fresh = false;
+            }
+            ProxyLog(1, "Track mud: mapped shared memory (%ls)", name);
+        }
+        // Through words and memcpy because of strict aliasing, as in own_tank_sss.cpp.
+        constexpr size_t kWords = sizeof(Shm) / 4;
+        static_assert(kWords < 1024, "stack");
+        uint32_t words[kWords];
+        const volatile uint32_t* source = reinterpret_cast<const volatile uint32_t*>(view);
+        for (int attempt = 0; attempt < 4; ++attempt) {
+            const uint32_t before = source[3];
+            if (before == shm.seq && shm.magic) break;  // nothing new
+            if (before & 1u) {
+                YieldProcessor();
+                continue;
+            }
+            asm volatile("" ::: "memory");
+            for (size_t i = 0; i < kWords; ++i) words[i] = source[i];
+            asm volatile("" ::: "memory");
+            if (source[3] == before) {
+                memcpy(&shm, words, sizeof(shm));
+                break;
+            }
+        }
+        const uint64_t unixNow = UnixMs();
+        const int64_t age = static_cast<int64_t>(unixNow - shm.timestampMs);
+        fresh = shm.magic == kShmMagic && shm.version == kShmVersion && shm.pid == GetCurrentProcessId() && (shm.flags & kFlagActive) && tileState != 3 &&
+                shm.material < static_cast<uint32_t>(Material::Count) && age > -100 && age < static_cast<int64_t>(kStaleMs);
+        if (!fresh) {
+            // Paused or left the battle: keep the meshes for a while.
+            if (!shapes.empty() && now - freshMs > kReleaseMs) ClearShapes();
+            return false;
+        }
+        freshMs = now;
+        if (shm.session != session || shm.material != material) {
+            ClearShapes();
+            session = shm.session;
+            material = shm.material;
+        }
+        const float ahead = (age < 0 ? 0 : age > 400 ? 400 : age) * .001f;
+        vehicleCount = shm.vehicleCount < kMaxVehicles ? shm.vehicleCount : kMaxVehicles;
+        for (uint32_t i = 0; i < vehicleCount; ++i) {
+            vehicles[i] = shm.vehicles[i];
+            for (int k = 0; k < 3; ++k) vehicles[i].position[k] += vehicles[i].velocity[k] * ahead;
+        }
+        return true;
+    }
+
+    const Vehicle* Nearest(const float at[3]) const {
+        const Vehicle* best = nullptr;
+        float bestSq = kMatchDistance * kMatchDistance;
+        for (uint32_t i = 0; i < vehicleCount; ++i) {
+            float sq = 0;
+            for (int k = 0; k < 3; ++k) sq += (vehicles[i].position[k] - at[k]) * (vehicles[i].position[k] - at[k]);
+            if (sq < bestSq) {
+                bestSq = sq;
+                best = &vehicles[i];
+            }
+        }
+        return best;
+    }
+
+    // ---- capture ----
+    Shape* Find(Kind kind, ID3D11Buffer* vb, UINT vbOffset, ID3D11Buffer* ib, UINT ibOffset, UINT start, UINT count, INT base) {
+        for (Shape* s : shapes) {
+            if (s->vb == vb && s->ib == ib && s->start == start && s->count == count && s->base == base && s->vbOffset == vbOffset &&
+                s->ibOffset == ibOffset && s->kind == kind) {
+                return s;
+            }
+        }
+        if (shapes.size() >= 512) return nullptr;
+        Shape* s = new Shape;
+        s->kind = kind;
+        s->vb = vb;
+        s->ib = ib;
+        vb->AddRef();
+        ib->AddRef();
+        s->vbOffset = vbOffset;
+        s->ibOffset = ibOffset;
+        s->start = start;
+        s->count = count;
+        s->base = base;
+        s->seenMs = GetTickCount();
+        shapes.push_back(s);
+        return s;
+    }
+
+    bool CopyRange(ID3D11DeviceContext* ctx, Shape& s, ID3D11Buffer* from, uint64_t offset, uint64_t bytes) {
+        D3D11_BUFFER_DESC desc = {};
+        from->GetDesc(&desc);
+        if (!bytes || bytes > kMaxCapture || offset + bytes > desc.ByteWidth) return false;
+        D3D11_BUFFER_DESC staging = {};
+        staging.ByteWidth = static_cast<UINT>(bytes);
+        staging.Usage = D3D11_USAGE_STAGING;
+        staging.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        SafeRelease(s.staging);
+        if (FAILED(device->CreateBuffer(&staging, nullptr, &s.staging))) return false;
+        const D3D11_BOX box = {static_cast<UINT>(offset), 0, 0, static_cast<UINT>(offset + bytes), 1, 1};
+        ctx->CopySubresourceRegion(s.staging, 0, 0, 0, 0, from, 0, &box);
+        return true;
+    }
+
+    // One small step at a time, so a battle's first frames do not pay for every tank at once.
+    // `instances` is where this draw keeps its links' places, for the distance between two links.
+    void Capture(ID3D11DeviceContext* ctx, Shape& s, uint32_t now, ID3D11Buffer* instanceVb, UINT instanceOffset, UINT instances) {
+        if (s.stage >= Shape::Reading || static_cast<int32_t>(now - nextCaptureMs) < 0) return;
+        bool ok = true;
+        const UINT stride = s.kind == Kind::Link ? kLinkStride : kWheelStride;
+        if (s.stage == Shape::New) {
+            nextCaptureMs = now + 4;
+            ok = CopyRange(ctx, s, s.ib, s.ibOffset + 2ull * s.start, 2ull * s.count);
+            if (ok) s.stage = Shape::CopyIndices;
+        } else {
+            D3D11_MAPPED_SUBRESOURCE mapped = {};
+            const HRESULT hr = ctx->Map(s.staging, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
+            if (hr == DXGI_ERROR_WAS_STILL_DRAWING) return;
+            nextCaptureMs = now + 4;
+            ok = SUCCEEDED(hr) && mapped.pData;
+            if (ok && s.stage == Shape::CopyIndices) {
+                const uint16_t* data = static_cast<const uint16_t*>(mapped.pData);
+                s.indices.assign(data, data + s.count);
+                ctx->Unmap(s.staging, 0);
+                uint16_t low = 0xffff, high = 0;
+                for (uint16_t i : s.indices) {
+                    low = i < low ? i : low;
+                    high = i > high ? i : high;
+                }
+                for (uint16_t& i : s.indices) i = static_cast<uint16_t>(i - low);
+                const int64_t first = static_cast<int64_t>(s.base) + low;
+                ok = first >= 0 && CopyRange(ctx, s, s.vb, s.vbOffset + static_cast<uint64_t>(first) * stride, (high - low + 1ull) * stride);
+                if (ok) s.stage = Shape::CopyVertices;
+            } else if (ok && s.stage == Shape::CopyVertices) {
+                const uint8_t* data = static_cast<const uint8_t*>(mapped.pData);
+                D3D11_BUFFER_DESC desc = {};
+                s.staging->GetDesc(&desc);
+                s.vertices.assign(data, data + desc.ByteWidth);
+                ctx->Unmap(s.staging, 0);
+                SafeRelease(s.staging);
+                if (s.kind == Kind::Wheel) {
+                    s.stage = Shape::Reading;
+                    Queue({Job::ReadWheels, &s, 0, 0}, true);
+                } else {
+                    ok = instances >= 8 && CopyRange(ctx, s, instanceVb, instanceOffset, static_cast<uint64_t>(instances) * kInstanceStride);
+                    if (ok) s.stage = Shape::CopyInstances;
+                }
+            } else if (ok) {
+                const uint8_t* data = static_cast<const uint8_t*>(mapped.pData);
+                D3D11_BUFFER_DESC desc = {};
+                s.staging->GetDesc(&desc);
+                std::vector<float> gaps;
+                for (UINT at = kInstanceStride; at + kInstanceStride <= desc.ByteWidth; at += kInstanceStride) {
+                    float a[2], b[2];
+                    memcpy(a, data + at - kInstanceStride + 12, sizeof(a));
+                    memcpy(b, data + at + 12, sizeof(b));
+                    gaps.push_back(hypotf(b[0] - a[0], b[1] - a[1]));
+                }
+                ctx->Unmap(s.staging, 0);
+                SafeRelease(s.staging);
+                std::nth_element(gaps.begin(), gaps.begin() + gaps.size() / 2, gaps.end());
+                s.pitch = gaps[gaps.size() / 2];
+                s.stage = Shape::Ready;
+            }
+        }
+        if (!ok) {
+            SafeRelease(s.staging);
+            s.stage = Shape::Unusable;
+        }
+    }
+
+    // Queues what the draw needs. Links first collect the wheels that roll over them.
+    void Request(Shape& s, int own, uint32_t now) {
+        Built& built = s.built[own];
+        if (s.stage != Shape::Ready || built.state != 0) return;
+        if (tileState == 0) {
+            tileMaterial = material;
+            tileState = 1;
+            Queue({Job::LoadTiles, nullptr, 0, material});
+        }
+        if (tileState != 2 || tileMaterial != material) return;
+        if (s.kind == Kind::Link && !s.built[1 - own].state) {
+            if (now - s.seenMs < kBandsWaitMs) return;
+            s.bands.clear();
+            for (const Shape* w : shapes) {
+                if (w->kind != Kind::Wheel || w->stage != Shape::Ready) continue;
+                bool shared = false;
+                for (uint32_t a = 0; a < s.vehicleCount; ++a) {
+                    for (uint32_t b = 0; b < w->vehicleCount; ++b) shared |= s.vehicles[a] == w->vehicles[b];
+                }
+                if (shared) s.bands.insert(s.bands.end(), w->bands.begin(), w->bands.end());
+            }
+        }
+        built.state = 1;
+        Queue({Job::Build, &s, own, material}, own != 0);
+    }
+
+    // A new map can need another tile.
+    void CheckTiles() {
+        if (tileState < 2 || tileMaterial == material) return;
+        AcquireSRWLockExclusive(&lock);
+        const bool idle = !busy && jobs.empty();
+        ReleaseSRWLockExclusive(&lock);
+        if (!idle) return;
+        SafeRelease(tiles[0]);
+        SafeRelease(tiles[1]);
+        tileState = 0;
+    }
+
+    // ---- drawing ----
+    bool EnsurePipeline() {
+        if (pipelineTried) return pipelineReady;
+        pipelineTried = true;
+        D3D11_BUFFER_DESC cb = {sizeof(Constants), D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0};
+        D3D11_SAMPLER_DESC sd = {};
+        sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+        sd.ComparisonFunc = D3D11_COMPARISON_NEVER;
+        sd.MaxLOD = D3D11_FLOAT32_MAX;
+        pipelineReady = SUCCEEDED(CREATE_PROXY_SHADER(device, CreateVertexShader, kTrackMudLinkVs, &vs[0])) &&
+                        SUCCEEDED(CREATE_PROXY_SHADER(device, CreateVertexShader, kTrackMudWheelVs, &vs[1])) &&
+                        SUCCEEDED(CREATE_PROXY_SHADER(device, CreatePixelShader, kTrackMudNearPs, &ps[0])) &&
+                        SUCCEEDED(CREATE_PROXY_SHADER(device, CreatePixelShader, kTrackMudFarPs, &ps[1])) &&
+                        SUCCEEDED(device->CreateInputLayout(kLinkLayout, ARRAYSIZE(kLinkLayout), kTrackMudLinkVs, sizeof(kTrackMudLinkVs), &layout[0])) &&
+                        SUCCEEDED(device->CreateInputLayout(kLinkLayout, kWheelElements, kTrackMudWheelVs, sizeof(kTrackMudWheelVs), &layout[1])) &&
+                        SUCCEEDED(device->CreateBuffer(&cb, nullptr, &constants)) && SUCCEEDED(device->CreateSamplerState(&sd, &sampler));
+        ProxyLog(pipelineReady ? 1 : 0, "Track mud: pipeline %s", pipelineReady ? "ready" : "failed, effect off");
+        return pipelineReady;
+    }
+
+    // The game's state with back faces removed: it draws tracks from both sides, the clumps are closed.
+    ID3D11RasterizerState* Culled(ID3D11RasterizerState* game) {
+        if (!game) return nullptr;
+        for (const Raster& r : raster) {
+            if (r.game == game) return r.culled;
+        }
+        D3D11_RASTERIZER_DESC desc = {};
+        game->GetDesc(&desc);
+        desc.CullMode = D3D11_CULL_BACK;
+        ID3D11RasterizerState* culled = nullptr;
+        if (FAILED(device->CreateRasterizerState(&desc, &culled))) return nullptr;
+        Raster& r = raster[nextRaster++ % ARRAYSIZE(raster)];
+        SafeRelease(r.game);
+        SafeRelease(r.culled);
+        game->AddRef();
+        r = {game, culled};
+        return culled;
+    }
+};
+
+void Pass::RegisterVertexShader(const void* code, SIZE_T size, ID3D11VertexShader* shader) {
+    const Kind kind = Identify(code, size);
+    if (kind == Kind::None) return;
+    AcquireSRWLockExclusive(&m_lock);
+    const LONG n = m_shaderCount;
+    bool known = n >= kMaxShaders;
+    for (LONG i = 0; i < n; ++i) known |= m_shaders[i].shader == shader;
+    if (!known) {
+        shader->AddRef();
+        m_shaders[n] = {shader, kind};
+        InterlockedExchange(&m_shaderCount, n + 1);
+    }
+    ReleaseSRWLockExclusive(&m_lock);
+    ProxyLog(1, "Track mud: %s vertex shader found (%ld)", kind == Kind::Link ? "track" : "wheel", static_cast<long>(n + 1));
+}
+
+void Pass::Release() {
+    if (m_state) {
+        InterlockedExchange(&m_state->stop, 1);
+        if (m_state->wake) SetEvent(m_state->wake);
+        // A mesh takes about a second at most. If the worker is stuck, its memory is left to it.
+        if (!m_state->thread || WaitForSingleObject(m_state->thread, 5000) == WAIT_OBJECT_0) {
+            m_state->lock = SRWLOCK_INIT;  // at process exit the thread may have ended while holding it
+            m_state->busy = nullptr;
+            delete m_state;
+        }
+        m_state = nullptr;
+    }
+    for (LONG i = 0; i < m_shaderCount; ++i) m_shaders[i].shader->Release();
+    m_shaderCount = 0;
+    m_kind = Kind::None;
+    m_vehicle = nullptr;
+    m_mapped = m_held = nullptr;
+}
+
+void Pass::BindShader(ID3D11Device* device, ID3D11DeviceContext* ctx, ID3D11VertexShader* shader) {
+    Flush(ctx);
+    m_kind = Kind::None;
+    m_vehicle = nullptr;
+    m_mapped = nullptr;
+    m_dissolving = false;
+    m_newWheels = false;
+    const LONG n = __atomic_load_n(&m_shaderCount, __ATOMIC_ACQUIRE);
+    Kind kind = Kind::None;
+    for (LONG i = 0; i < n; ++i) {
+        if (m_shaders[i].shader == shader) kind = m_shaders[i].kind;
+    }
+    if (kind == Kind::None) return;
+    if (!m_state) {
+        m_state = new State;
+        m_state->device = device;
+        m_state->uploadHere = (device->GetCreationFlags() & D3D11_CREATE_DEVICE_SINGLETHREADED) != 0;
+    }
+    if (!m_state->Read(GetTickCount())) return;
+    m_kind = kind;
+}
+
+void Pass::MappedSlow(ID3D11Resource* resource, void* data) {
+    D3D11_RESOURCE_DIMENSION dimension;
+    resource->GetType(&dimension);
+    if (dimension != D3D11_RESOURCE_DIMENSION_BUFFER) return;
+    D3D11_BUFFER_DESC desc = {};
+    static_cast<ID3D11Buffer*>(resource)->GetDesc(&desc);
+    if (!(desc.BindFlags & D3D11_BIND_CONSTANT_BUFFER)) return;
+    m_bones = m_kind == Kind::Wheel && desc.ByteWidth == kBonesSize;
+    if (!m_bones && desc.ByteWidth != (m_kind == Kind::Link ? kLinkGlobals : kWheelGlobals)) return;
+    m_mapped = resource;
+    m_data = static_cast<uint8_t*>(data);
+    m_vehicle = nullptr;
+    m_newWheels = false;
+}
+
+namespace {
+
+void ScaleDirt(uint8_t* at, float amount) {
+    float v[2];
+    memcpy(v, at, sizeof(v));
+    v[0] *= amount;
+    v[1] *= amount;
+    memcpy(at, v, sizeof(v));
+}
+
+float ReadFloat(const uint8_t* at) {
+    float v;
+    memcpy(&v, at, sizeof(v));
+    return v;
+}
+
+}  // namespace
+
+bool Pass::UnmappingSlow(ID3D11DeviceContext* ctx) {
+    ID3D11Resource* const resource = m_mapped;
+    uint8_t* const data = m_data;
+    m_mapped = nullptr;
+    if (m_kind == Kind::Link) {
+        float at[3];
+        memcpy(at, data + kLinkWorldPosition, sizeof(at));
+        m_vehicle = m_state->Nearest(at);
+        if (!m_vehicle) return false;
+        m_side = ReadFloat(data + kLinkOffset) < 0 ? 0 : 1;
+        ScaleDirt(data + kLinkDirt, Clamp01(m_vehicle->links[m_side]));
+        if (ReadFloat(data + kLinkDissolve) != 0) m_vehicle = nullptr;
+        return false;
+    }
+    if (!m_bones) {
+        m_held = resource;
+        m_held->AddRef();
+        m_heldData = data;
+        return true;
+    }
+
+    // Wheels: the bones hold no vehicle position, so take the middle of the four corner wheels.
+    ID3D11Buffer *vb = nullptr, *ib = nullptr;
+    UINT stride = 0, offset = 0;
+    DXGI_FORMAT format;
+    ctx->IAGetVertexBuffers(0, 1, &vb, &stride, &offset);
+    ctx->IAGetIndexBuffer(&ib, &format, &offset);
+    m_newWheels = !m_dissolving;
+    for (const Shape* s : m_state->shapes) {
+        if (s->kind != Kind::Wheel || s->vb != vb || s->ib != ib || s->stage != Shape::Ready) continue;
+        m_newWheels = false;
+        float middle[3] = {};
+        for (int c : s->corner) {
+            const Wheel& w = s->chassis.wheels[static_cast<size_t>(c)];
+            if (w.bone + 2 >= static_cast<int>(kBonesSize / 16)) continue;
+            float m[12];
+            memcpy(m, data + w.bone * 16, sizeof(m));
+            for (int k = 0; k < 3; ++k) middle[k] += .25f * (m[k * 4] * w.x + m[k * 4 + 1] * w.y + m[k * 4 + 2] * w.z + m[k * 4 + 3]);
+        }
+        m_vehicle = m_state->Nearest(middle);
+        if (m_vehicle) break;
+    }
+    SafeRelease(vb);
+    SafeRelease(ib);
+    if (m_held && m_vehicle) {
+        ScaleDirt(m_heldData + kWheelDirt, Clamp01(.5f * (m_vehicle->wheels[0] + m_vehicle->wheels[1])));
+        m_dissolving = ReadFloat(m_heldData + kWheelDissolve) != 0;
+    }
+    if (m_dissolving) m_vehicle = nullptr;
+    FlushSlow(ctx);
+    return false;
+}
+
+void Pass::FlushSlow(ID3D11DeviceContext* ctx) {
+    if (!m_held) return;
+    ctx->Unmap(m_held, 0);
+    m_held->Release();
+    m_held = nullptr;
+}
+
+void Pass::AfterDrawSlow(ID3D11DeviceContext* ctx, UINT indexCount, UINT instances, UINT start, INT base, UINT startInstance) {
+    State& state = *m_state;
+    const Vehicle none = {};
+    const Vehicle& vehicle = m_vehicle ? *m_vehicle : none;
+    const bool link = m_kind == Kind::Link;
+    const UINT stride = link ? kLinkStride : kWheelStride;
+    if (!indexCount || indexCount % 3 || !instances || (!link && instances != 1)) return;
+
+    ID3D11RenderTargetView* targets[4] = {};
+    ctx->OMGetRenderTargets(4, targets, nullptr);
+    const bool gbuffer = targets[3] != nullptr;
+    for (ID3D11RenderTargetView*& t : targets) SafeRelease(t);
+    if (!gbuffer || !state.EnsurePipeline() || !state.EnsureWorker()) return;
+
+    ID3D11Buffer *vb = nullptr, *ib = nullptr, *instanceVb = nullptr;
+    UINT vbStride = 0, vbOffset = 0, ibOffset = 0, instanceStride = 0, instanceOffset = 0;
+    DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
+    ctx->IAGetVertexBuffers(0, 1, &vb, &vbStride, &vbOffset);
+    ctx->IAGetIndexBuffer(&ib, &format, &ibOffset);
+    if (link) ctx->IAGetVertexBuffers(kInstanceSlot, 1, &instanceVb, &instanceStride, &instanceOffset);
+
+    const uint32_t now = GetTickCount();
+    const int own = m_vehicle && m_vehicle->flags & kVehicleOwn ? 1 : 0;
+    Built* built = nullptr;
+    if (vb && ib && vbStride == stride && format == DXGI_FORMAT_R16_UINT && (!link || (instanceVb && instanceStride == kInstanceStride))) {
+        state.CheckTiles();
+        if (Shape* shape = state.Find(m_kind, vb, vbOffset, ib, ibOffset, start, indexCount, base)) {
+            state.Capture(ctx, *shape, now, instanceVb, instanceOffset + startInstance * kInstanceStride, instances);
+            if (m_vehicle) {
+                bool listed = false;
+                for (uint32_t i = 0; i < shape->vehicleCount; ++i) listed |= shape->vehicles[i] == m_vehicle->id;
+                if (!listed && shape->vehicleCount < ARRAYSIZE(shape->vehicles)) shape->vehicles[shape->vehicleCount++] = m_vehicle->id;
+                state.Request(*shape, own, now);
+                built = &shape->built[own];
+            }
+        }
+    }
+    if (built && built->state == 2) built->state = state.Upload(*built) ? 3 : 4;
+    if (state.uploadHere && state.tileState == 2 && !state.tiles[0] && !state.UploadTiles()) state.tileState = 3;
+
+    float amounts[2];
+    for (int i = 0; i < 2; ++i) amounts[i] = Clamp01(link ? vehicle.links[m_side] : vehicle.wheels[i]);
+    float most = amounts[0] > amounts[1] ? amounts[0] : amounts[1];
+    int level = -1;
+    if (built && built->state == 3 && state.tileState == 2 && state.tileMaterial == state.material && most > .002f) {
+        D3D11_VIEWPORT viewport = {};
+        UINT one = 1;
+        ctx->RSGetViewports(&one, &viewport);
+        float sq = 0;
+        for (int k = 0; k < 3; ++k) sq += (vehicle.position[k] - state.shm.camera[k]) * (vehicle.position[k] - state.shm.camera[k]);
+        const float pixels = viewport.Height * .5f * state.shm.focal / sqrtf(sq > 1 ? sq : 1);
+        for (int l = 0; l < kLods && level < 0; ++l) {
+            if (pixels > kLodPixels[l]) level = l;
+        }
+        if (level == 0 && !own) level = 1;
+    }
+    if (level >= 0) {
+        if (!built->firstUseMs) built->firstUseMs = now ? now : 1;
+        const uint32_t since = now - built->firstUseMs;
+        const float fade = since < kFadeInMs ? static_cast<float>(since) / kFadeInMs : 1;
+        most *= fade;
+        int bucket = 0;
+        while (bucket + 1 < kBuckets && most > kBucketStart[bucket + 1]) ++bucket;
+
+        Constants c = {};
+        c.look = kLooks[state.material];
+        for (int k = 0; k < 3; ++k) {
+            c.look.colA[k] *= state.shm.tint[k];
+            c.look.colB[k] *= state.shm.tint[k];
+            c.tileMean[k] = state.tileHeaders[state.material].mean[k];
+        }
+        c.look.colA[3] = Clamp01(vehicle.soil);
+        c.tileHeight[0] = state.tileHeaders[state.material].scale;
+        c.tileHeight[1] = state.tileHeaders[state.material].bias;
+        c.tileHeight[2] = state.tileHeaders[kSoilTile].scale;
+        c.tileHeight[3] = state.tileHeaders[kSoilTile].bias;
+        for (int i = 0; i < 2; ++i) {
+            c.state[i] = amounts[i] * fade;
+            c.state[2 + i] = Clamp01(vehicle.wet[link ? m_side : i]);
+        }
+
+        ID3D11RasterizerState* gameRaster = nullptr;
+        ctx->RSGetState(&gameRaster);
+        ID3D11RasterizerState* culled = state.Culled(gameRaster);
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        if (culled && SUCCEEDED(ctx->Map(state.constants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+            memcpy(mapped.pData, &c, sizeof(c));
+            ctx->Unmap(state.constants, 0);
+
+            ID3D11VertexShader* gameVs = nullptr;
+            ID3D11PixelShader* gamePs = nullptr;
+            ID3D11InputLayout* gameLayout = nullptr;
+            ID3D11Buffer *gameVsCb = nullptr, *gamePsCb = nullptr;
+            ID3D11ShaderResourceView* gameTiles[2] = {};
+            ID3D11SamplerState* gameSampler = nullptr;
+            ctx->VSGetShader(&gameVs, nullptr, nullptr);
+            ctx->PSGetShader(&gamePs, nullptr, nullptr);
+            ctx->IAGetInputLayout(&gameLayout);
+            ctx->VSGetConstantBuffers(13, 1, &gameVsCb);
+            ctx->PSGetConstantBuffers(13, 1, &gamePsCb);
+            ctx->PSGetShaderResources(20, 2, gameTiles);
+            ctx->PSGetSamplers(10, 1, &gameSampler);
+
+            const int part = link ? 0 : 1;
+            const UINT ownStride = sizeof(Vertex), zero = 0;
+            ctx->IASetInputLayout(state.layout[part]);
+            ctx->IASetVertexBuffers(0, 1, &built->vb, &ownStride, &zero);
+            ctx->IASetIndexBuffer(built->ib, DXGI_FORMAT_R16_UINT, 0);
+            ctx->VSSetShader(state.vs[part], nullptr, 0);
+            ctx->PSSetShader(state.ps[level ? 1 : 0], nullptr, 0);
+            ctx->VSSetConstantBuffers(13, 1, &state.constants);
+            ctx->PSSetConstantBuffers(13, 1, &state.constants);
+            ctx->PSSetShaderResources(20, 2, state.tiles);
+            ctx->PSSetSamplers(10, 1, &state.sampler);
+            ctx->RSSetState(culled);
+            if (link) {
+                // Every nth link shares a deposit: one draw per deposit that steps over n instances at a time.
+                const UINT batch = own ? kVariants : kVariants / 2;
+                for (UINT k = 0; k < batch && k < instances; ++k) {
+                    const Range& r = built->mesh.ranges[level][(k * (kVariants / batch) + static_cast<UINT>(m_side) * (kVariants / 2)) % kVariants];
+                    if (!r.upTo[bucket]) continue;
+                    const UINT step = kInstanceStride * batch, at = instanceOffset + kInstanceStride * (startInstance + k);
+                    ctx->IASetVertexBuffers(kInstanceSlot, 1, &instanceVb, &step, &at);
+                    ctx->DrawIndexedInstanced(r.upTo[bucket], (instances + batch - 1 - k) / batch, r.first, 0, 0);
+                }
+                ctx->IASetVertexBuffers(kInstanceSlot, 1, &instanceVb, &instanceStride, &instanceOffset);
+            } else {
+                const Range& r = built->mesh.ranges[level][0];
+                if (r.upTo[bucket]) ctx->DrawIndexed(r.upTo[bucket], r.first, 0);
+            }
+
+            ctx->RSSetState(gameRaster);
+            ctx->PSSetSamplers(10, 1, &gameSampler);
+            ctx->PSSetShaderResources(20, 2, gameTiles);
+            ctx->PSSetConstantBuffers(13, 1, &gamePsCb);
+            ctx->VSSetConstantBuffers(13, 1, &gameVsCb);
+            ctx->PSSetShader(gamePs, nullptr, 0);
+            ctx->VSSetShader(gameVs, nullptr, 0);
+            ctx->IASetIndexBuffer(ib, format, ibOffset);
+            ctx->IASetVertexBuffers(0, 1, &vb, &vbStride, &vbOffset);
+            ctx->IASetInputLayout(gameLayout);
+            SafeRelease(gameVs);
+            SafeRelease(gamePs);
+            SafeRelease(gameLayout);
+            SafeRelease(gameVsCb);
+            SafeRelease(gamePsCb);
+            SafeRelease(gameTiles[0]);
+            SafeRelease(gameTiles[1]);
+            SafeRelease(gameSampler);
+        }
+        SafeRelease(gameRaster);
+    }
+    SafeRelease(vb);
+    SafeRelease(ib);
+    SafeRelease(instanceVb);
+}
+
+}  // namespace track_mud

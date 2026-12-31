@@ -51,6 +51,8 @@ struct ProxyConfig {
     bool waterSurface;
     // Same picture for less GPU work (empty_pass.cpp, fast_surfaces.cpp).
     bool losslessGpuOpt;
+    // 3D mud, snow and sand on tracks and road wheels (track_mud.cpp).
+    bool trackMud;
 };
 
 constexpr unsigned int FWD_EXPORT_COUNT = 49;
@@ -60,6 +62,8 @@ extern "C" void* g_fwd_ptrs[FWD_EXPORT_COUNT];
 
 void InitProxyConfigAndLog(HMODULE selfModule);
 const ProxyConfig& GetProxyConfig();
+// Path of a file next to this DLL.
+bool GetSiblingPath(const wchar_t* filename, wchar_t* path, DWORD capacity);
 bool IsSupportedWotBuild();
 bool IsGameCaller(void* returnAddress);  // the game itself, on a supported build
 bool ShouldWrapCaller(HMODULE selfModule, void* returnAddress);

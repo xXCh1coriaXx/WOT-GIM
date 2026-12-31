@@ -32,6 +32,7 @@ ProxyContext::ProxyContext(ProxyDevice* device, ID3D11DeviceContext* realContext
       m_taaStage(fast_taa::Stage::None),
       m_ssrStage(ssr_v34::Stage::None),
       m_notLitTarget(false),
+      m_trackMud(isImmediate && device && GetProxyConfig().enabled && GetProxyConfig().trackMud ? &device->TrackMud() : nullptr),
       m_ownTankSSS(isImmediate && GetProxyConfig().ownTankSSS),
       m_dynAtlasBound(0),
       m_sssState(0),
@@ -280,6 +281,7 @@ HRESULT STDMETHODCALLTYPE ProxyContext::SetPrivateDataInterface(REFGUID guid, co
 
 void STDMETHODCALLTYPE ProxyContext::VSSetConstantBuffers(
     UINT StartSlot, UINT NumBuffers, ID3D11Buffer* const* ppConstantBuffers) {
+    if (m_trackMud) m_trackMud->Flush(m_real);
     m_real->VSSetConstantBuffers(StartSlot, NumBuffers, ppConstantBuffers);
 }
 
@@ -311,6 +313,7 @@ void STDMETHODCALLTYPE ProxyContext::VSSetShader(
     ID3D11VertexShader* pVertexShader, ID3D11ClassInstance* const* ppClassInstances, UINT NumClassInstances) {
     m_real->VSSetShader(pVertexShader, ppClassInstances, NumClassInstances);
     m_lastVS = pVertexShader;
+    if (m_trackMud) m_trackMud->BindShader(m_device->Real(), m_real, pVertexShader);
     if (m_inShadowPass) {
         const bool before = m_frontCull;
         UpdateCasterCull(pVertexShader);
@@ -360,6 +363,7 @@ HRESULT STDMETHODCALLTYPE ProxyContext::Map(
         return result;
     }
     if (MapType != D3D11_MAP_READ) m_upload.invalidate(pResource);
+    if (m_trackMud) m_trackMud->BeforeMap(m_real, pResource);
     HRESULT hr = m_real->Map(pResource, Subresource, MapType, MapFlags, pMappedResource);
     if (m_isImmediate && SUCCEEDED(hr) && (MapType == D3D11_MAP_WRITE || MapType == D3D11_MAP_READ_WRITE) &&
         GetProxyConfig().losslessGpuOpt) {
@@ -376,6 +380,9 @@ HRESULT STDMETHODCALLTYPE ProxyContext::Map(
             m_mappedPerViewData = pMappedResource->pData;
         }
     }
+    if (m_trackMud && MapType == D3D11_MAP_WRITE_DISCARD && SUCCEEDED(hr) && pMappedResource) {
+        m_trackMud->Mapped(pResource, pMappedResource->pData);
+    }
     return hr;
 }
 
@@ -389,11 +396,13 @@ void STDMETHODCALLTYPE ProxyContext::Unmap(ID3D11Resource* pResource, UINT Subre
         m_mappedPerViewData = nullptr;
     }
     if (m_isImmediate) m_device->Uploads().Unmapping(pResource, Subresource);
+    if (m_trackMud && m_trackMud->Unmapping(m_real, pResource)) return;
     m_real->Unmap(pResource, Subresource);
 }
 
 void STDMETHODCALLTYPE ProxyContext::PSSetConstantBuffers(
     UINT StartSlot, UINT NumBuffers, ID3D11Buffer* const* ppConstantBuffers) {
+    if (m_trackMud) m_trackMud->Flush(m_real);
     m_real->PSSetConstantBuffers(StartSlot, NumBuffers, ppConstantBuffers);
 }
 
@@ -424,10 +433,14 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexedInstanced(
             IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
         ApplyScaledRS();
     }
+    if (m_trackMud) m_trackMud->Flush(m_real);
     DrawUnlessEmpty([&] {
         m_real->DrawIndexedInstanced(
             IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
     });
+    if (m_trackMud) {
+        m_trackMud->AfterDraw(m_real, IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
+    }
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawInstanced(
@@ -1134,6 +1147,7 @@ void STDMETHODCALLTYPE ProxyContext::CSGetConstantBuffers(
 
 void STDMETHODCALLTYPE ProxyContext::ClearState() {
     if (m_isImmediate) m_device->FlushPasses(m_real);
+    if (m_trackMud) m_trackMud->BindShader(m_device->Real(), m_real, nullptr);
     FlushOwnTankSSS();
     ResetTrackedState();
     if (m_isImmediate && m_device) {
