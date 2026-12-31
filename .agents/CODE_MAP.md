@@ -7,7 +7,7 @@ core/errors.py: ErrorCode:8,GimError:24,+7
 core/migrations.py: normalize_shadows:29,migrate_config_dict:119,+2
 core/planner.py: particle_override_conflicts:81,core_archive_matches:142,+13
 core/publish.py: Package:43,meta_owner:49,+12
-core/recipe.py: core_shader_members:61,client_matches_manifest:67,+2
+core/recipe.py: core_shader_members:62,client_matches_manifest:68,+2
 core/schema.py: shadow_int:50,repair_shadows:63,+1
 core/storage.py: migrate_storage_folders:71,finalize_storage_migration_cleanup:243
 core_recipe.py: texture_rules:33,engine_settings:72,+1
@@ -16,6 +16,7 @@ game_data_cache.py: installed_override:17,is_stale:57,+3
 garage_sync/attachments.py: clear_attachment_discovery_cache:389,resolve_attachment_assets:402
 garage_sync/mod_wotgim_garage.py: init:312,fini:325
 garage_sync/mod_wotgim_own_tank.py: shm_mapping_name:78,merge_bounds:106,+6
+garage_sync/mod_wotgim_track_mud.py: shm_mapping_name:88,map_material:97,+7
 garage_sync/py27_pyc.py: check_py27_source_syntax:18,build_py27_exec_pyc:85
 garage_sync/reader.py: parse_account_identity:37,load_garage_snapshot_status:108,+4
 inspector/capture_api.py: capture_folder:21,picture:64,+2
@@ -38,10 +39,10 @@ replay_lab/studio/tank.py: clear_cache:43,oscillating:123,+11
 replay_lab/studio_art.py: dds:30,swatch:39,+2
 running_instances.py: running_process_names:85,is_process_running:104,+4
 setup_assistant.py: directml_version:55,webview2_version:77,+5
-types.py: ShadowsConfig:6,Config:30,+2
+types.py: ShadowsConfig:6,Config:31,+2
 unified_core.py: main:110
 uninstall_restore.py: read_applied_clients:11,drop_undo_files:22,+1
-verify_unified.py: get_git_info:93,get_unified_status:629,+2
+verify_unified.py: get_git_info:93,get_unified_status:643,+2
 worker.py: build_parser:1104,main:1181
 
 ## textures/scripts/
@@ -77,14 +78,15 @@ foam_textures.py: sharpen_foam:38,make_foam_textures:67
 particle_kernel.py: particle_specs:27,patch_dxbc:73
 patch_water_effects.py: count_water_delta_selectors:105,patch_trackslip_bytes:145,+5
 patch_xml_optimizations.py: has_4k_texture_mods:154,inspect_engine_config:233,+8
-profile_apply.py: shader_resources:77,shader_variant:83,+11
+profile_apply.py: shader_resources:79,shader_variant:85,+11
 profile_transaction.py: profile_lock:18,read_file:34,+1
-proxy_config.py: ProxySettings:50,load_ini:82,+1
+proxy_config.py: ProxySettings:50,load_ini:83,+1
 resource_probe.py: compile_resource_probe:43
 shadow_kernel.py: FilterRegisters:41,StockLayout:62,+3
 trace_analyze.py: fnv1a64:7,dxbc_blobs:14
+track_mud_tiles.py: make_tiles:87,file_header:94,+1
 validate_shader.py: check_bindings:31,shader_validator:37
-wet_shading.py: is_wet:261,patch_wet_dxbc:266
+wet_shading.py: is_wet:306,patch_wet_dxbc:321
 wet_tanks.py: soak_preset:31,make_wet_tank_presets:61
 
 ## frame_inspector/
@@ -107,7 +109,7 @@ js/dashboard.js: -
 js/developer.js: taskArea:41,parseTaskTitle:55,+15
 js/draft.js: -
 js/events.js: -
-js/graphics_schema.js: getGraphicsSchema:356,programOptionKeys:360,+2
+js/graphics_schema.js: getGraphicsSchema:373,programOptionKeys:377,+2
 js/inspector.js: -
 js/modules.js: registerModule:8,onOff:13,+1
 js/replay_list.js: replayDate:13,pad2:23,+18
@@ -119,7 +121,7 @@ js/shell.js: historyPayload:24,replaceHistoryState:34,+37
 js/state.js: escapeHtml:77,formatBytes:85,+2
 js/tanks.js: romanTier:18,nationLabel:23,+11
 js/vehicles.js: -
-js/workspaces.js: showFeature:27,bindFeatures:67,+2
+js/workspaces.js: showFeature:28,bindFeatures:68,+2
 
 ## rust/crates/
 wotgim-core/src/accounts.rs: unix_now:36,accounts_state_path:43,+30

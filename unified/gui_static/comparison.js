@@ -191,6 +191,16 @@ const GALLERIES = {
     scenes: [{ file: "Lake", name: "Tank at a lake shore, hull still wet", note: "Captured frame, wet level set by hand, enlarged 2×" }],
     note: "Offline preview · Colors differ slightly from the game",
   },
+  mud: {
+    button: "compareMud",
+    labels: ["Stock", "3D mud and snow"],
+    files: ["Stock", "New"],
+    scenes: [
+      { file: "Field", name: "Plowed field · Mud", note: "Captured frame, amount set by hand to a long drive on soft ground, enlarged" },
+      { file: "Ice", name: "Frozen coast · Snow mixed with dirt", note: "Captured frame, amount set by hand to a long drive on soft ground, enlarged" },
+    ],
+    note: "Offline preview · Colors differ slightly from the game",
+  },
 };
 
 function setComparisonLabels(left, right, showMip) {

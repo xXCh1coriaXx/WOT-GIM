@@ -277,6 +277,23 @@ export const DEFAULT_GRAPHICS_SCHEMA = {
       "label": "Crisp own-tank shadows"
     },
     {
+      "key": "track_mud",
+      "type": "bool",
+      "default": false,
+      "tier": "program",
+      "group": "native_shadow",
+      "client_specific": true,
+      "affects_core_sig": false,
+      "requires": [
+        "universal_atlas"
+      ],
+      "shader_members": [],
+      "dom_id": "shTrackMud",
+      "hint_id": "shTrackMudHint",
+      "dependency_hint": "Turn on High-resolution shadows first.",
+      "label": "3D mud and snow on tracks"
+    },
+    {
       "key": "fast_taa",
       "type": "bool",
       "default": false,

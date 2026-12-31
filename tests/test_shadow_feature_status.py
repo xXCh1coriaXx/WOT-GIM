@@ -1,4 +1,5 @@
 import itertools
+import os
 import tempfile
 import unittest
 import zipfile
@@ -11,6 +12,7 @@ from unified import unified_core as core  # noqa: E402
 from unified import verify_unified as vu  # noqa: E402
 from shadows import build as shadows_build  # noqa: E402
 from shadows import profile_apply as spg  # noqa: E402
+from shadows import track_mud_tiles  # noqa: E402
 from textures.scripts.wot_common import VRAM_PROFILES  # noqa: E402
 
 
@@ -102,7 +104,7 @@ class VfsFeatureTests(NativeFixture):
             "water_effects", "terrain_visuals", "particle_optimization", "wet_tank_shading",
             "screen_space_reflections", "ssr_surface_reflections", "ssr_water_reflections", "ssr_water_shader",
             "exe_shadow_patch", "extend_shadow_detail", "universal_atlas",
-            "sharp_scenery_shadows", "sniper_shadow_focus", "own_tank_sss", "fast_taa", "cpu_opt"])
+            "sharp_scenery_shadows", "sniper_shadow_focus", "own_tank_sss", "track_mud", "fast_taa", "cpu_opt"])
 
     def test_particle_optimization_states_and_duplicate_standalone_mods(self):
         off, _ = self.features(cfg())
@@ -204,6 +206,24 @@ class NativeFeatureTests(NativeFixture):
                 matches = installed == wanted
                 self.assertEqual(feats["universal_atlas"]["state"], "applied" if matches else "pending")
                 self.assertEqual(native["needs_apply"], not matches)
+
+    def test_track_mud_needs_the_proxy_setting_and_the_ground_textures(self):
+        caster = exe(state="CASTER_ONLY", caster_bias_scale=0.2, caster_fixed_cancel=0.0001)
+        tiles = self.game / "win64/eu_shadow_track_mud.bin"
+        for wanted, installed, content in itertools.product((False, True), (False, True), (None, b"damaged", "good")):
+            with self.subTest(wanted=wanted, installed=installed, content=content):
+                textures = content == "good"
+                tiles.unlink(missing_ok=True)
+                if content is not None:
+                    tiles.write_bytes(track_mud_tiles.file_header() if textures else content)
+                if textures:
+                    os.truncate(tiles, track_mud_tiles.FILE_BYTES)
+                shadows = cfg(universal_atlas=True, track_mud=wanted, cpu_opt=False)
+                feats, native = self.features(shadows, exe_info=caster, proxy=(True, True),
+                                              ini_cfg=ini(enabled=True, track_mud=installed))
+                matches = (installed and textures) == wanted
+                self.assertEqual(native["needs_apply"], not matches)
+                self.assertEqual(feats["track_mud"]["state"], "applied" if wanted and matches else "off" if matches else "pending")
 
     def test_ssr_v34_needs_the_matching_proxy_setting(self):
         caster = exe(state="CASTER_ONLY", caster_bias_scale=0.2, caster_fixed_cancel=0.0001)

@@ -53,7 +53,8 @@ PROXY_DIST = ROOT / "shadows/dist/proxy"
 BACKUP = ".replay_bench_backup"
 RUN_FILES = ("wot_cpu_opt_frames.csv", "wot_cpu_opt.log", "eu_shadow_proxy.log", "wot_cpu_opt_profile.json",
              "wot_cpu_opt_py.log", "wot_cpu_opt_profile.jsonl")
-WIN64_FILES = ("WorldOfTanks.exe", "version.dll", "wot_cpu_opt.ini", "d3d11.dll", "eu_shadow_proxy.ini") + RUN_FILES
+WIN64_FILES = ("WorldOfTanks.exe", "version.dll", "wot_cpu_opt.ini", "d3d11.dll", "eu_shadow_proxy.ini",
+               "eu_shadow_track_mud.bin") + RUN_FILES
 SWITCHES = ("TimerRes05ms", "DisableEcoQoS", "ProcessPriority", "ThreadPriority", "Mmcss", "PinMainRender",
             "PinTbbWorkers", "TbbOptimize", "PythonGcOpt", "PythonEnterOpt", "MarkerIdleOpt", "MarkerHealthOpt",
             "UiPaceOpt", "UiHiddenOpt")

@@ -55,6 +55,7 @@ class ProxySettings:
     scenery_distance_detail: bool = False
     sniper_shadow_focus: bool = True
     own_tank_sss: bool = False
+    track_mud: bool = False
     fast_taa: bool = False
     taa_sharpness: int = 3
     ssr_v34: bool = False
@@ -119,6 +120,7 @@ def load_ini(ini_path: Path) -> ProxySettings:
     s.scenery_distance_detail = _bool("SceneryDistanceDetail", s.scenery_distance_detail)
     s.sniper_shadow_focus = _bool("SniperShadowFocus", s.sniper_shadow_focus)
     s.own_tank_sss = _bool("OwnTankSSS", s.own_tank_sss)
+    s.track_mud = _bool("TrackMud", s.track_mud)
     s.fast_taa = _bool("FastTAA", s.fast_taa)
     s.taa_sharpness = _int("TAASharpness", 0, 0, 10)  # 0 is the DLL fallback
     s.ssr_v34 = _bool("SSRv34", s.ssr_v34)
@@ -147,6 +149,7 @@ def save_ini(ini_path: Path, s: ProxySettings) -> None:
         "SceneryDistanceDetail": "1" if s.scenery_distance_detail else "0",
         "SniperShadowFocus": "1" if s.sniper_shadow_focus else "0",
         "OwnTankSSS": "1" if s.own_tank_sss else "0",
+        "TrackMud": "1" if s.track_mud else "0",
         "FastTAA": "1" if s.fast_taa else "0",
         "TAASharpness": str(_clamp_int(s.taa_sharpness, 0, 10)),
         "SSRv34": "1" if s.ssr_v34 else "0",

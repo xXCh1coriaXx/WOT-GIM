@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from shadows import profile_apply as spg
+from shadows import track_mud_tiles
 from shadows.proxy_config import ProxySettings, load_ini, save_ini
 from tests._rust_host import RustHostServer, write_version_xml
 from unified import verify_unified as vu
@@ -52,6 +53,9 @@ class NativeSettingsTests(unittest.TestCase):
         (game / "win64/d3d11.dll").write_bytes(dll.read_bytes() if dll.is_file() else b"dll")
         dll = spg.DIST_CPU_OPT_DLL
         (game / "win64/version.dll").write_bytes(dll.read_bytes() if dll.is_file() else b"dll")
+        with (game / spg.TRACK_MUD_REL_PATH).open("wb") as tiles:  # status reads only the header and the size
+            tiles.write(track_mud_tiles.file_header())
+            tiles.truncate(track_mud_tiles.FILE_BYTES)
         write_version_xml(game, version)
         return game
 
