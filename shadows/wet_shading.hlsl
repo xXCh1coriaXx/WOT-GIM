@@ -17,7 +17,7 @@
 #define SHEET_TILT 0.16         // slope of the water that pours off while the tank climbs out
 #define SHEET_LENS 0.45
 #define SHEET_HEIGHT 1.2        // metres above the lake where it stops
-#define SHEET_LEVEL 0.36        // no sheet below this wet level: after deep water it is gone in 14 s, also when the tank stops in a ford
+#define SHEET_LEVEL 0.50        // no sheet below this wet level: half the tank's height was under water a few seconds ago
 #define POOL_DARKENS 0.18
 #define POOL_GLOSS 0.95
 #define DAMP_DARKENS 0.25       // half-dry paint has lost its shine but not its colour
@@ -130,7 +130,7 @@ void addWater(Input i, inout Output o) {
             // Fewer drops run as the paint dries. All limits are ramps: a drop never vanishes on its way.
             float supply = lerp(.25, 1.7, own.z) * run * 1.4, need = .6 * frac(k * 13 + r * 29);
             float share = busy * saturate((.35 + .65 * run - way) * 6);
-            [branch] if (share * saturate(supply - need) * longest > .02 && abs(beside) < 1.3 * radius * widest + .5 * footprint) {
+            [branch] if (share * saturate((supply - need) * 3) * longest > .02 && abs(beside) < 1.3 * radius * widest + .5 * footprint) {
                 // Running water needs a source: a sharp drop in occlusion 8 to 45 cm uphill, or water draining at the waterline.
                 // A deep ledge collects more water than a seam, so its streaks are longer.
                 float2 size;
@@ -169,10 +169,11 @@ void addWater(Input i, inout Output o) {
 
         // While the tank climbs out of deep water, a sheet of water pours off the paint just above the lake, in uneven
         // ropes. The game keeps no time since then, but its two levels tell: the depth falls below the wet level and
-        // reaches 0. After that only drops and streaks are left. Standing in water the wet level sinks to .15.
-        float pour = saturate((dirtWet.w - dirtWet.z - .04) * 8) * saturate((dirtWet.w - SHEET_LEVEL) * 14) * saturate(dirtWet.z * 8);
+        // reaches 0. After that only drops and streaks are left. The game adds up to .07 to the depth of a moving tank,
+        // so the sheet ends above that instead of stopping at once. A ford right after deep water looks the same to us.
+        float pour = saturate((dirtWet.w - dirtWet.z - .04) * 8) * saturate((dirtWet.w - SHEET_LEVEL) * 14) * saturate((dirtWet.z - .1) * 8);
+        pour *= saturate(1.5 - 1.5 * lake / SHEET_HEIGHT) * run * saturate(2 - footprint * 60) * (1 - water);
         [branch] if (pour > 0) {
-            pour *= saturate(1.5 - 1.5 * lake / SHEET_HEIGHT) * run * saturate(2 - footprint * 60) * (1 - water);
             float time = frameTime.x;
             float3 gap = sin(c.x * float3(5.3, 11.9, 14.7) + float3(1, 0, 0));
             float2 rope = float2(c.x * 47 + 2.4 * gap.z + 1.1 * sin(c.y * 5 + time * 4), (c.y + time * .9) * 19 + 4 * gap.y + 2.5 * gap.x);

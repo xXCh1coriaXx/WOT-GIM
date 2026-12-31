@@ -162,7 +162,7 @@ import { patchDayLine } from "./apply.js";
     wet_tank_shading: {
       gpu: "+0.02 to 0.03 ms GPU (wet tank)",
       scope: "Two saved frames · RX 9070 XT · 1440p",
-      detail: "Tank drawing 0.346 ms vs 0.324 ms stock with one tank wet as in deep water, about 0.029 ms more than stock while it climbs out and 0.020 ms while it dries. Several wet tanks close by cost more. Live FPS not measured.",
+      detail: "Tank drawing 0.346 ms vs 0.324 ms stock with one tank wet as in deep water, about 0.030 ms more than stock while it climbs out and 0.020 ms while it dries. Several wet tanks close by cost more. Live FPS not measured.",
     },
     fast_taa: {
       vram: "~70 MB VRAM (1440p)",

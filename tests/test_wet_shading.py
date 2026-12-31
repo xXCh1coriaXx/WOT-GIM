@@ -241,19 +241,31 @@ class WetShadingTests(unittest.TestCase):
     def test_water_pours_off_only_while_the_tank_leaves_deep_water(self):
         source = wet.SOURCE.read_text(encoding="utf-8")
         level, = re.findall(r"#define SHEET_LEVEL ([\d.]+)", source)
-        formula, = re.findall(r"float pour = (.+);", source)
-        self.assertEqual(source.count("[branch] if (pour > 0)"), 1)
-        code = compile(formula.replace("SHEET_LEVEL", level), "wet_shading.hlsl", "eval")
+        height, = re.findall(r"#define SHEET_HEIGHT ([\d.]+)", source)
+        # Every line that sets it, and nothing between them and the branch
+        self.assertEqual(len(re.findall(r"\bpour\s*(?:[-+*/]?=(?!=)|\+\+|--)", source)), 2)
+        found = re.findall(r"float pour = (.+);\n +pour \*= (.+);\n +\[branch\] if \(pour > 0\) \{", source)
+        self.assertEqual(len(found), 1)
+        code = compile("({}) * ({})".format(*found[0]), "wet_shading.hlsl", "eval")
 
-        def pour(depth, lingering):
-            return eval(code, {"saturate": lambda x: min(max(x, 0.0), 1.0), "dirtWet": SimpleNamespace(z=depth, w=lingering)})
+        def pour(depth, lingering, lake=.3, run=1, footprint=.004, water=0):
+            return eval(code, {"saturate": lambda x: min(max(x, 0.0), 1.0), "dirtWet": SimpleNamespace(z=depth, w=lingering),
+                               "SHEET_LEVEL": float(level), "SHEET_HEIGHT": float(height),
+                               "lake": lake, "run": run, "footprint": footprint, "water": water})
 
-        self.assertGreater(pour(.3, .44), .5)   # climbing out
-        self.assertGreater(pour(.1, .44), .5)
-        self.assertEqual(pour(0, .44), 0)       # out
+        self.assertGreater(pour(.3, .7), .9)    # climbing out
+        self.assertGreater(pour(.2, .7), .7)
+        self.assertEqual(pour(0, .7), 0)        # out
+        for speed_bonus in (.026, .043, .069):  # 3, 5 and 8 m/s: ended before the depth jumps to 0
+            self.assertEqual(pour(speed_bonus, .7), 0)
         for depth in (.1, .2, .47, 1):
             self.assertEqual(pour(depth, depth), 0)  # standing in water
-            self.assertEqual(pour(depth, .35), 0)    # 16 s later, stopped in a ford
+            self.assertEqual(pour(depth, .49), 0)    # dried a while, then into a ford
+        self.assertGreater(pour(.3, .7, lake=.3), pour(.3, .7, lake=.9))  # only just above the lake
+        self.assertEqual(pour(.3, .7, lake=1.3), 0)
+        self.assertEqual(pour(.3, .7, run=0), 0)           # not on level, rough or dry paint
+        self.assertEqual(pour(.3, .7, footprint=.04), 0)   # nor from afar
+        self.assertEqual(pour(.3, .7, water=1), 0)         # nor below a streak
 
     def test_the_shader_only_reads_the_two_levels_of_the_wetness(self):
         """The game and the track mud option change x and y of ``g_dirtWetParams``."""
