@@ -5,6 +5,7 @@ import unittest
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
+from struct import pack, unpack
 from zipfile import ZipFile
 
 from shadows import build, wet_shading as wet
@@ -17,6 +18,8 @@ UNMOVED = (0, 1, 2)
 STICKER_PAINT = ("g_decalsBuffer2", "g_decalsBuffer0")
 CONSTANTS = {-.3: wet.DARKEN, .8: wet.GLOSS, 10: wet.SOAK}
 WET_LEVEL = [ADD, wet.MOV, wet.MAD, ADD, wet.MAD]
+TANK_LINE = [wet.MAD, wet.MUL, wet.MAX, wet.MAD, wet.MAD, wet.MUL, wet.MAD, ADD, ADD, wet.MAD, wet.MAD, wet.MAD, wet.MUL]
+FLAT, STEEP = 1.0, 0.0  # vertical part of the surface normal
 
 
 def effect(name: str) -> str:
@@ -64,6 +67,28 @@ def writes(t):
         register, channels = wet._target(t)
         return {(register, c) for c in channels}
     return set()
+
+
+def wetness(line, depth: float, level: float, up: float, height: float, dirt: float = 0.0) -> float:
+    """Run the instructions of the wet line for one pixel; anything they should not read raises a KeyError."""
+    spare = wet._target(line[0])[0]
+    known = {(wet.TEMP, spare, 0): dirt, (wet.INPUT, wet.NORMAL_INPUT, 1): up, (wet.INPUT, wet.NORMAL_INPUT + 3, 3): height}
+
+    def value(t, operand, channel):
+        start, kind, positions, end = operand
+        if kind == wet.LITERAL:
+            return unpack("<f", pack("<I", t[start + 1 if end - start == 2 else start + 1 + channel]))[0]
+        component = wet._component(t[start], channel)
+        found = {2: depth, 3: level}[component] if kind == wet.CBUFFER else known[kind, t[positions[0]], component]
+        return -found if t[start] >> 31 and t[start + 1] == wet.NEGATE else found
+
+    for t in line:
+        target, *sources = wet._direct(t)
+        register, (channel,) = wet._target(t)
+        a, b, *c = (value(t, source, channel) for source in sources)
+        result = {wet.MAD: lambda: a * b + c[0], wet.MUL: lambda: a * b, ADD: lambda: a + b, wet.MAX: lambda: max(a, b)}[wet._opcode(t)]()
+        known[target[1], register, channel] = min(max(result, 0.0), 1.0) if t[0] & wet.SATURATE else result
+    return result if not line[-1][0] & wet.SATURATE else min(max(result, 0.0), 1.0)
 
 
 @unittest.skipUnless(PACKAGE.is_file(), f"World of Tanks not found at {PACKAGE}")
@@ -147,6 +172,30 @@ class WetShadingTests(unittest.TestCase):
                         depth += {IF: 1, wet.ENDIF: -1}.get(wet._opcode(t), 0)
                         if not depth:
                             lost -= writes(t)
+
+    def test_the_wet_line_of_every_tank_shader(self):
+        """Fords stay below the decks, deep water reaches the gun, and level faces dry last."""
+        for member, fxo in self.stock.items():
+            if "wheel" in member:
+                continue
+            for blob in wet_stages(fxo):
+                with self.subTest(effect=member, shader=sha256(blob).hexdigest()[:8]):
+                    code = body(blob)
+                    start = wet_level(code) + 1  # the dirt texture's alpha is copied before it
+                    slots = _reflection(_chunks(blob)[b"RDEF"])[0]
+                    wet._wet_line(code, slots[INPUT_TEXTURE, "g_globalDirtNormalSml"], 99)
+                    line = code[start:start + len(TANK_LINE)]
+                    self.assertEqual([wet._opcode(t) for t in line], TANK_LINE)
+                    for up in (STEEP, FLAT):
+                        self.assertEqual(wetness(line, 0, 0, up, .05), 0)       # dry tank
+                        self.assertEqual(wetness(line, .15, .15, up, .5), 0)    # ford: decks, turret and gun stay dry
+                        self.assertGreater(wetness(line, .47, .47, up, .8), .5)  # deep: turret and gun are wet
+                    self.assertGreater(wetness(line, .15, .15, STEEP, .05), .5)  # ford: the running gear is wet
+                    for level in (.45, .35, .3, .25):  # drying: never drier on a deck than on a side of the same height
+                        self.assertGreaterEqual(wetness(line, 0, level, FLAT, .5), wetness(line, 0, level, STEEP, .5))
+                    self.assertGreater(wetness(line, 0, .26, FLAT, .5), wetness(line, 0, .26, STEEP, .5))
+                    falling = [wetness(line, 0, level / 100, STEEP, .3) for level in range(47, -1, -1)]
+                    self.assertEqual(falling, sorted(falling, reverse=True))
 
     def test_only_painted_hulls_get_water(self):
         for name, water in (("tank_tracks", False), ("tank_colourised", True)):
