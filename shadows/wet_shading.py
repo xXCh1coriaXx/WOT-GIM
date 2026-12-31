@@ -1,6 +1,6 @@
 """Wet hulls: darker and glossier paint, running water, and stickers that belong to the paint below them.
 
-Every hull shader of ``PBS_tank*.10.dx11.fxo`` that has the game's wet block gets three edits:
+Every shader of ``PBS_tank*.10.dx11.fxo`` and ``PBS_wheel_skinned.10.dx11.fxo`` that has the game's wet block gets three edits:
 
 * four constants of that block, for darker and glossier wet paint;
 * ``wet_shading.hlsl``, compiled and inserted after the engine has blended the stickers in;
@@ -21,9 +21,10 @@ VARIANTS = (
     "", "_colourised", "_crash", "_crash_colourised", "_fade", "_precise_edge", "_skin_scroll", "_skin_scroll_colourised",
     "_skinned", "_skinned_ao", "_skinned_colourised", "_skinned_crash", "_tracks", "_uvtransform_skinned", "_uvtransform_skinned_ao",
 )
-MEMBERS = tuple(f"shaders/std_effects/PBS_tank{variant}.10.dx11.fxo" for variant in VARIANTS)
+MEMBERS = (*(f"shaders/std_effects/PBS_tank{variant}.10.dx11.fxo" for variant in VARIANTS),
+           "shaders/std_effects/PBS_wheel_skinned.10.dx11.fxo")
 
-ENDIF, IF, INE, MOV, RET, CUSTOM_DATA = 21, 31, 39, 54, 62, 53
+ENDIF, IF, INE, MAD, MOV, MUL, RET, CUSTOM_DATA = 21, 31, 39, 50, 54, 56, 62, 53
 SAMPLES = frozenset((69, 74))  # sample, sample_b
 DCL_CBUFFER, DCL_INPUT_PS, DCL_TEMPS = 89, 98, 104
 DECLARATIONS = frozenset((*range(88, 107), CUSTOM_DATA, *range(143, 163)))
@@ -149,20 +150,33 @@ def _soak(program: bytes) -> bytes:
     return bytes(result)
 
 
-def _paint_registers(body):
-    """Where the wet block leaves its results: end of the block, wetness, normal, albedo, gloss and metal."""
+def _wet_paint(body):
+    """Where the wet block ends and which register holds how wet the pixel is."""
     darken, minimum, finish = _bits(-.45), _bits(-.6), _bits(.1689)
     at = _only([i for i, t in enumerate(body) if {darken, minimum} <= set(_literals(t))], "the wet paint maths")
     operands = _direct(body[at])
-    literal = next(start for start, kind, _, _ in operands if kind == LITERAL and darken in body[at][start + 1:start + 5])
+    literal = _only([start for start, kind, _, _ in operands if kind == LITERAL and darken in body[at][start + 1:start + 5]], "the wet darkening")
     channel = body[at][literal + 1:literal + 5].index(darken)
     source = operands[1]
-    wet = body[at][source[2][0]], _component(body[at][source[0]], channel)
-    gloss = next(i for i in range(at, at + 12) if finish in _literals(body[i]))
-    paint = [_target(body[i]) for i in (at - 1, at + 1, gloss - 1, gloss + 1)]
-    if [len(channels) for _, channels in paint] != [3, 3, 1, 1]:
-        raise ValueError("The wet block writes other registers than expected")
-    return gloss + 2, wet, *paint
+    gloss = _only([i for i, t in enumerate(body[at:at + 12], at) if finish in _literals(t)][:1], "the wet gloss maths")
+    return gloss + 2, (body[at][source[2][0]], _component(body[at][source[0]], channel))
+
+
+def _blended(block):
+    """What the stickers are blended into: normal, albedo, gloss and metal.
+
+    Some shaders move the paint after the wet block, so only the blending itself tells where it is.
+    """
+    in_place = {2: [], 3: []}
+    for t in block:
+        if _opcode(t) == MAD:
+            register, channels = _target(t)
+            start, kind, positions, _ = _direct(t)[1]
+            if kind == TEMP and t[positions[0]] == register and all(_component(t[start], c) == c for c in channels):
+                in_place[len(channels)].append((register, channels))
+    normal = _only([_target(t) for t in block if _opcode(t) == MUL and len(_target(t)[1]) == 3], "the normal below stickers")
+    register, (gloss, metal) = _only(in_place[2], "the finish below stickers")
+    return normal, _only(in_place[3], "the paint below stickers"), (register, (gloss,)), (register, (metal,))
 
 
 def _sticker_block(body, first: int, slot: int, offset: int):
@@ -253,7 +267,7 @@ def patch_wet_dxbc(stock: bytes) -> bytes:
     chunks = _chunks(stock)
     kind = b"SHEX" if b"SHEX" in chunks else b"SHDR"
     program = _soak(chunks[kind])
-    if pack("<f", -.6) not in program:  # the shortened wet block of some far-away models: only the paint
+    if pack("<f", -.6) not in program:  # the shortened wet block of wheels and some _ao shaders: only the paint
         return _write_chunks(chunks | {kind: program})
     instructions = _parse(program)
     split = next(i for i, t in enumerate(instructions) if _opcode(t) not in DECLARATIONS)
@@ -261,9 +275,10 @@ def patch_wet_dxbc(stock: bytes) -> bytes:
     registers, constants = _reflection(chunks[b"RDEF"])
     water, snippet = _snippet(registers, constants)
 
-    wet_end, (wet, wet_channel), normal, albedo, gloss, metal = _paint_registers(body)
+    wet_end, (wet, wet_channel) = _wet_paint(body)
     first, last, (opacity, opacity_channel) = _sticker_block(
         body, wet_end, registers[INPUT_CBUFFER, "PerFrame"], constants["PerFrame"][1]["g_decalsBufferEnable"])
+    normal, albedo, gloss, metal = _blended(body[first:last + 1])
 
     old_temps = next(t[1] for t in declarations if _opcode(t) == DCL_TEMPS)
     inputs, outputs = old_temps, old_temps + 6
@@ -282,8 +297,8 @@ def patch_wet_dxbc(stock: bytes) -> bytes:
     before = body[:wet_end]
     if water:  # keep all four channels of the game's last read of the dirt texture
         slot = registers[INPUT_TEXTURE, "g_globalDirtNormalSml"]
-        at = [i for i, t in enumerate(before) if _opcode(t) in SAMPLES
-              and any(kind == TEXTURE and t[positions[0]] == slot for _, kind, positions, _ in _direct(t))][-1]
+        at = _only([i for i, t in enumerate(before) if _opcode(t) in SAMPLES
+                    and any(kind == TEXTURE and t[positions[0]] == slot for _, kind, positions, _ in _direct(t))][-1:], "the dirt texture")
         sample, (register, channels) = before[at], _target(before[at])
         target, texture = _direct(sample)[0], next(o for o in _direct(sample) if o[1] == TEXTURE)
         components = [_component(sample[texture[0]], c) for c in channels]
