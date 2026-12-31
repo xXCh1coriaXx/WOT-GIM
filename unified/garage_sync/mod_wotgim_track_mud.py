@@ -181,6 +181,12 @@ class VehicleState(object):
             if self.pose_time - now < _CLOCK_JITTER:
                 return  # the server clock was corrected, not a replay seek
             self.rewind(now)
+        if max(grounds) < 0:  # the game has not looked at the ground yet, so nothing is added
+            if self.pose is None:
+                self.pose_time = now  # still loading: its position is the map's origin
+            elif now - self.pose_time <= 2.0:
+                self.pose, self.pose_time = pose, now
+            return
         last, elapsed = self.pose, now - self.pose_time
         self.pose = pose
         self.pose_time = now
@@ -200,14 +206,11 @@ class VehicleState(object):
                 turn = (yaw - last[3] + math.pi) % (2.0 * math.pi) - math.pi
                 turn *= _TRACK_HALF_WIDTH
                 moved = (abs(forward + turn), abs(forward - turn))
-        ready = max(grounds) >= 0  # the game has looked at the ground below the vehicle
-        unseen = self.pending if ready else 0.0
-        if ready:
-            self.pending = 0.0
+        unseen, self.pending = self.pending, 0.0
         soil = soil_metres = 0.0
         for index in (0, 1):
             metres = (moved[index] if contact[index] else 0.0) + unseen
-            if metres < 0.002 or not ready:
+            if metres < 0.002:
                 continue
             ground = ground_class(grounds[index], kinds[index])
             self.sides[index].roll(metres, ground, water)
