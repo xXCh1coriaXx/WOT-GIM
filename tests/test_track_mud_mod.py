@@ -127,6 +127,29 @@ class BuildupTests(unittest.TestCase):
         state.advance(now + 0.3, (400.0, 0.0, z, 0.0), **LAND)
         self.assertEqual(state.sides[0].link, before)
 
+    def test_loading_at_the_map_origin_adds_nothing(self):
+        # Measured in a replay: position 0, 0, 0 at clock 0 with unknown ground, then the spawn point at the real clock.
+        loading = dict(LAND, grounds=[-1, -1], kinds=[-1, -1])
+        for placed in (LAND, loading):
+            state = tm.VehicleState()
+            for _ in range(9):
+                state.advance(0.0, (0.0, 0.0, 0.0, 0.0), **loading)
+            state.advance(51884.1, (-228.9, 4.6, -294.6, 0.9), **placed)
+            for i in range(20):
+                state.advance(51884.4 + i * 0.3, (-228.9, 4.6, -294.6, 0.9), **LAND)
+            self.assertEqual(state.sides[0].values(), (0.0, 0.0, 0.0, 0.0))
+
+    def test_coming_back_into_view_counts_only_the_way_between_the_two_places(self):
+        state = tm.VehicleState()
+        now, z = drive(state, 30.0, z=300.0, grounds=[2, 2])
+        direct = tm.VehicleState()
+        drive(direct, 30.0, z=300.0, grounds=[2, 2])
+        state.advance(now + 20.0, (0.0, 0.0, 0.0, 0.0), **dict(LAND, grounds=[-1, -1]))
+        for vehicle in (state, direct):
+            vehicle.advance(now + 20.3, (0.0, 0.0, z + 10.0, 0.0), **dict(LAND, grounds=[2, 2]))
+        self.assertGreater(direct.sides[0].link, 0.0)
+        self.assertEqual(state.sides[0].values(), direct.sides[0].values())
+
     def test_replay_seek_back_restores_that_moment(self):
         state = tm.VehicleState()
         now, z = drive(state, 30.0)
