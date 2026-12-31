@@ -22,6 +22,7 @@ Generated from `schema/graphics_settings.json` by `python scripts/dev/graphics_s
 | Extended scenery detail | `sharp_scenery_shadows` | Game program | Off | On or off | High-resolution shadows |
 | Adaptive sniper shadows | `sniper_shadow_focus` | Game program | Off | On or off | High-resolution shadows |
 | Crisp own-tank shadows | `own_tank_sss` | Game program | Off | On or off | High-resolution shadows |
+| 3D mud and snow on tracks | `track_mud` | Game program | Off | On or off | High-resolution shadows |
 | TAA V8 | `fast_taa` | Game program | Off | On or off | High-resolution shadows |
 | TAA V8 sharpness | `taa_sharpness` | Game program | 3 | 0 to 10 | High-resolution shadows, TAA V8 |
 | CPU & frame-time optimizer | `cpu_opt` | Game program | On | On or off | - |

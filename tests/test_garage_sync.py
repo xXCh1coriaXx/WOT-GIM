@@ -444,7 +444,8 @@ class TestGarageSync(unittest.TestCase):
 
             core_res = unified_core.build_unified_core_wotmod(str(root), cfg, out_dir=str(out_dir))
             with zipfile.ZipFile(core_res["path"]) as zf:
-                for mod_entry in (unified_core.GARAGE_MOD_ENTRY, core_recipe.OWN_TANK_MOD_ENTRY):
+                for mod_entry in (unified_core.GARAGE_MOD_ENTRY, core_recipe.OWN_TANK_MOD_ENTRY,
+                                  core_recipe.TRACK_MUD_MOD_ENTRY):
                     info = zf.getinfo(mod_entry)
                     self.assertEqual(info.compress_type, zipfile.ZIP_STORED)
                     self.assertEqual(zf.read(mod_entry)[:4], PY27_MAGIC)

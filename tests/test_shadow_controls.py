@@ -330,6 +330,11 @@ class CoreBuildToggleTests(unittest.TestCase):
             "soft_scenery_shadows": False, "own_tank_sss": value}}) for value in (False, True)}
         self.assertEqual(len(signatures), 1)
 
+    def test_track_mud_is_off_by_default_and_not_part_of_the_core(self):
+        self.assertFalse(core.normalize_shadows({})["track_mud"])
+        signatures = {core._core_config_signature(str(self.game), {"shadows": {"track_mud": value}}) for value in (False, True)}
+        self.assertEqual(len(signatures), 1)
+
     def test_removed_settings_are_dropped(self):
         for key in ("contact_shadows", "ground_relief"):
             self.assertNotIn(key, core.normalize_shadows({key: True}))
@@ -369,6 +374,8 @@ class ApplyNativeProfileTests(unittest.TestCase):
         self.assertFalse(s.own_tank_sss)
         self.assertTrue(self._apply({"universal_atlas": True, "sharp_scenery_shadows": True}).scenery_distance_detail)
         self.assertTrue(self._apply({"universal_atlas": True, "own_tank_sss": True}).own_tank_sss)
+        self.assertFalse(s.track_mud)
+        self.assertTrue(self._apply({"universal_atlas": True, "track_mud": True}).track_mud)
         self.assertNotIn("max_frame_latency", core.normalize_shadows({"max_frame_latency": 7}))
 
 
@@ -401,6 +408,11 @@ class ProxyIniTests(unittest.TestCase):
             spg.save_ini(ini, spg.ProxySettings(own_tank_sss=own_tank))
             self.assertIn(f"OwnTankSSS={1 if own_tank else 0}", ini.read_text(encoding="utf-8"))
             self.assertEqual(spg.load_ini(ini).own_tank_sss, own_tank)
+        for mud in (False, True):
+            ini = self.root / f"mud_{int(mud)}.ini"
+            spg.save_ini(ini, spg.ProxySettings(track_mud=mud))
+            self.assertIn(f"TrackMud={int(mud)}", ini.read_text(encoding="utf-8"))
+            self.assertEqual(spg.load_ini(ini).track_mud, mud)
 
     def test_saving_over_an_older_ini_drops_removed_keys(self):
         ini = self.root / "old.ini"
@@ -429,6 +441,22 @@ class ProxyIniTests(unittest.TestCase):
         self.assertNotIn(b"shaderdir", files[spg.INI_REL_PATH].lower())
         self.assertIn(b"MyOwnKey=1", files[spg.INI_REL_PATH])
         self.assertNotIn("shaderdir", (spg.PROJECT_DIR / "proxy/eu_shadow_proxy.ini").read_text().lower())
+
+    @unittest.skipUnless((spg.PROJECT_DIR / "dist/proxy/eu_shadow_proxy.ini").is_file(), "needs a built proxy")
+    def test_ground_textures_are_installed_only_with_track_mud(self):
+        for on in (False, True):
+            settings = spg.ProxySettings(universal_atlas=True, universal_shadow_patch=False, track_mud=on)
+            with (self.subTest(on),
+                  mock.patch.object(spg, "inspect_exe_binary", return_value=types.SimpleNamespace(state="STOCK")),
+                  mock.patch.object(spg, "inspect_engine_config", return_value={"state": "STOCK"}),
+                  mock.patch.object(spg, "inspect_streaming_config", return_value={"state": "STOCK"}),
+                  mock.patch.object(spg, "_matches_verified_exe", return_value=True),
+                  mock.patch.object(spg, "make_tiles", return_value=b"tiles") as make):
+                files = spg.stage_client_files(self.root, self.root / f"stage{on}", settings,
+                                               profile="universal", streaming_mode="stock")
+            self.assertEqual(make.called, on)
+            self.assertEqual(files[spg.TRACK_MUD_REL_PATH], b"tiles" if on else None)
+            self.assertIn(b"TrackMud=%d" % on, files[spg.INI_REL_PATH])
 
     def test_generated_ini_is_recognised_and_foreign_content_is_not(self):
         ini = self.root / "eu_shadow_proxy.ini"

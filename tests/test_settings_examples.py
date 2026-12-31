@@ -52,6 +52,7 @@ class NativeSettingsTests(unittest.TestCase):
         (game / "win64/d3d11.dll").write_bytes(dll.read_bytes() if dll.is_file() else b"dll")
         dll = spg.DIST_CPU_OPT_DLL
         (game / "win64/version.dll").write_bytes(dll.read_bytes() if dll.is_file() else b"dll")
+        (game / spg.TRACK_MUD_REL_PATH).write_bytes(b"tiles")  # status asks only whether it is there
         write_version_xml(game, version)
         return game
 

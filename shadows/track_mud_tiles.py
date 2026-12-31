@@ -48,7 +48,7 @@ def _read_tiles(client: Path) -> dict[str, bytes]:
         if found.keys() == wanted:
             break
     if missing := wanted - found.keys():
-        raise ValueError(f"This game version lacks ground textures for 3D track mud: {', '.join(sorted(missing))}")
+        raise ValueError(f"This game version lacks ground textures for 3D mud and snow on tracks, turn that option off: {', '.join(sorted(missing))}")
     return found
 
 
