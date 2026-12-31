@@ -8,6 +8,7 @@
 - **Moving tanks in water reflections** no longer leave holes in front of them and a ghost behind them.
 - **Reflection brightness:** the blurriest reflections were about 5% too dark and slightly yellow; they now keep the scene's brightness.
 - **Wet hulls last longer:** with **Water trails for every tank** on, a tank leaves a ford with a wetter lower hull that dries over two and a half minutes, exposed plates first and crevices last, instead of being dry after about 20 seconds. A tank standing in water stays wet. No GPU cost.
+- **Realistic wet tanks** (new, experimental, off by default; not tried in the game yet): wet armor turns darker and glossier, and painted hulls get streaks and drops of water that start at seams, edges and fittings and run down over the decals. Decals also take on the finish of the paint below them, wet or dry, which should stop them from looking like they float. About 0.02 ms of GPU time for a wet tank in one captured frame (RX 9070 XT), about 50 MB more mod files.
 
 **Performance and fixes** (not tried in the game yet)
 

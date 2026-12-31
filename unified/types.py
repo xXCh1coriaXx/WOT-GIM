@@ -22,6 +22,7 @@ class ShadowsConfig(TypedDict, total=False):
     fast_taa: bool
     taa_sharpness: int
     particle_optimization: bool
+    wet_tank_shading: bool
     cpu_opt: bool
     diagnostic_logs: bool
 

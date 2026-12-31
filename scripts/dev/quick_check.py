@@ -39,7 +39,7 @@ from shadows.wet_tanks import WET_PRESETS  # noqa: E402
 # Gigabyte packages the build reads a few members of: the fixture holds only those members.
 _SLIM_PACKAGES = {f"res/packages/{name}": members for name, members in WET_PRESETS.items()}
 _FIXTURE_FILES = (*_REQUIRED_GAME_FILES, *_SLIM_PACKAGES)
-_FIXTURE_DEPENDENT_TESTS = {"test_asm_kernel.py", "test_particle_kernel.py", "test_unified.py"}
+_FIXTURE_DEPENDENT_TESTS = {"test_asm_kernel.py", "test_particle_kernel.py", "test_unified.py", "test_wet_shading.py"}
 _SLOW_TEST_PRIORITY = (
     "test_unified.py",
     "test_particle_kernel.py",

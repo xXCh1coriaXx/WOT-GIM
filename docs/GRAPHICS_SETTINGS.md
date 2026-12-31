@@ -14,6 +14,7 @@ Generated from `schema/graphics_settings.json` by `python scripts/dev/graphics_s
 | Water trails for every tank | `water_effects` | Mod package | On | On or off | - |
 | Smoother ground blending | `terrain_visuals` | Mod package | On | On or off | - |
 | Particle optimization V3 | `particle_optimization` | Mod package | Off | On or off | - |
+| Realistic wet tanks | `wet_tank_shading` | Mod package | Off | On or off | - |
 | Longer shadow distance | `exe_shadow_patch` | Game program | Off | On or off | - |
 | Sharper distant shadows | `extend_shadow_detail` | Game program | Off | On or off | Longer shadow distance |
 | High-resolution shadows | `universal_atlas` | Game program | Off | On or off | - |

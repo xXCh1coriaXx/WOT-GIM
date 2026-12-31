@@ -14,6 +14,7 @@ const previews = {
   ssr_water_reflections: ["ssr/SereneCoast-Stock", "ssr/SereneCoast-New", "Better reflections", "compareSsr"],
   ssr_water_shader: ["ssr/CliffWater-Stock", "ssr/CliffWater-New", "Better reflections", "compareSsr"],
   fast_taa: ["taa/Cliff-Stock", "taa/Cliff-V8", "TAA V8", "compareTaa"],
+  wet_tank_shading: ["wet/Lake-Stock", "wet/Lake-New", "Realistic wet tanks", "compareWet"],
 };
 const scenes = { water_effects: "06", terrain_visuals: "02", particle_optimization: "08",
   soft_scenery_shadows: "10", sharp_scenery_shadows: "10" };

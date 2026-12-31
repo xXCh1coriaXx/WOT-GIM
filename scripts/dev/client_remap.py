@@ -23,6 +23,10 @@ from hashlib import sha256
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO_ROOT))
+
+from shadows.wet_shading import MEMBERS as WET_MEMBERS  # noqa: E402
+
 WINDOW = 48  # bytes of context on each side of a site
 ANCHOR = 12  # length of the exact-match slices used to find candidates
 MAX_HITS = 64  # an anchor that occurs more often than this tells nothing
@@ -50,6 +54,7 @@ FXO_MEMBERS = {
         "shaders/shadow/volumetric_shadows.10.dx11.fxo", "shaders/shadow/volumetric_shadows.11.dx11.fxo",
     ],
     "particle_sha256": ["shaders/wg_particles/default_particles.10.dx11.fxo", "shaders/gpu_particles/six_way_r.10.dx11.fxo"],
+    "wet_tank_sha256": list(WET_MEMBERS),
 }
 
 

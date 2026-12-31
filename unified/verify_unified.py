@@ -54,14 +54,13 @@ from textures.scripts.verify_mod import (  # noqa: E402
     check_texture_wotmods,
     sha256_file,
 )
-from unified.core.recipe import CLIENT_SPECIFIC_KEYS, client_matches_manifest, effective_core_shadows  # noqa: E402
+from unified.core.recipe import CLIENT_SPECIFIC_KEYS, client_matches_manifest, core_shader_members, effective_core_shadows  # noqa: E402
 from shadows.foam_textures import FOAM_MEMBERS  # noqa: E402
 from shadows.wet_tanks import WET_PRESETS  # noqa: E402
 from unified.core.schema import VFS_FEATURE_KEYS as _VFS_FEATURE_KEYS, shadow_int  # noqa: E402
 from unified.unified_core import (  # noqa: E402
     ATTACHMENT_WOTMOD,
     CORE_WOTMOD,
-    SCENERY_SHADOW_MEMBERS,
     NATIVE_FEATURE_KEYS,
     REPLAY_CAM_MOD_ENTRY,
     REPLAY_STUDIO_WOTMOD,
@@ -70,7 +69,6 @@ from unified.unified_core import (  # noqa: E402
     SUPERSEDED_WOTMODS,
     SyncArchiveFacts,
     _any_native_enabled,
-    _shader_members,
     archive_badges_current,
     archive_has_mip_badges,
     attachment_package_status,
@@ -866,8 +864,7 @@ def _check_unified_core(
             elif foam & names:
                 return False, f"{CORE_WOTMOD} still holds foam textures that are switched off. Apply to rebuild it."
             # Shaders must match the switches exactly, on or off; anything else is left from an older build.
-            shaders = [*_shader_members(shadows), *(SCENERY_SHADOW_MEMBERS if shadows["soft_scenery_shadows"] else ())]
-            expected_shaders = {f"res/{member}" for member in shaders}
+            expected_shaders = {f"res/{member}" for member in core_shader_members(shadows)}
             required |= expected_shaders
 
             missing = sorted(required - names)

@@ -308,6 +308,16 @@ class CoreBuildToggleTests(unittest.TestCase):
                       for value in (False, True)}
         self.assertEqual(len(signatures), 2)
 
+    def test_wet_tank_shading_is_off_by_default_and_changes_the_signature(self):
+        self.assertFalse(core.normalize_shadows({})["wet_tank_shading"])
+        members = {f"res/{member}": b"fxo" for member in core_recipe.WET_SHADER_MEMBERS}
+        self.fake_build.make_wet_tank_shading = lambda client: members
+        self.assertFalse(set(members) & self._build()[0])
+        self.assertLessEqual(set(members), self._build(wet_tank_shading=True)[0])
+        signatures = {core._core_config_signature(str(self.game), {"shadows": {"wet_tank_shading": value}})
+                      for value in (False, True)}
+        self.assertEqual(len(signatures), 2)
+
     def test_the_sharper_scenery_atlas_is_off_by_default_and_not_part_of_the_core(self):
         self.assertFalse(core.normalize_shadows({})["sharp_scenery_shadows"])
         signatures = {core._core_config_signature(str(self.game), {"shadows": {

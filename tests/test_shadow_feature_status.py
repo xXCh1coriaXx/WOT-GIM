@@ -99,7 +99,7 @@ class VfsFeatureTests(NativeFixture):
         feats, _ = self.features(cfg())
         self.assertEqual(list(feats), [
             "dynamic_shadows", "soft_scenery_shadows",
-            "water_effects", "terrain_visuals", "particle_optimization",
+            "water_effects", "terrain_visuals", "particle_optimization", "wet_tank_shading",
             "screen_space_reflections", "ssr_surface_reflections", "ssr_water_reflections", "ssr_water_shader",
             "exe_shadow_patch", "extend_shadow_detail", "universal_atlas",
             "sharp_scenery_shadows", "sniper_shadow_focus", "own_tank_sss", "fast_taa", "cpu_opt"])
