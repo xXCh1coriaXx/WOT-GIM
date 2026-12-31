@@ -92,6 +92,7 @@ _MIX_METRES = 15.0
 _OWN_MIX = {MUD: _SOIL, DRY: _SOIL, SNOW: _SNOW, SAND: _SAND}
 
 _SOAK_METRES = 0.8
+_DAMP_METRES = 5.0
 _DRY_METRES = 60.0
 _SHALLOW = 0.25  # share of the wheel height: less water than this only makes mud
 _WASH_AFTER_METRES = 4.0  # the first metres in deeper water only wet the deposit
@@ -146,8 +147,9 @@ class Side(object):
             self.wet = _toward(self.wet, 1.0, metres, _SOAK_METRES)
         if water > _SHALLOW:
             # Every link passes through the water. A wheel is rinsed only as far in as the water reaches.
-            self.waded += metres
-            keep = math.exp(-min(max(self.waded - _WASH_AFTER_METRES, 0.0), metres) / _RINSE_METRES)
+            waded = self.waded + metres
+            keep = math.exp(-max(waded - _WASH_AFTER_METRES, 0.0) / _RINSE_METRES)
+            self.waded = min(waded, _WASH_AFTER_METRES)  # so a long wade is forgotten as fast as a short one
             reach = min(water * 2.0, 1.0)
             self.link *= keep
             self.washed = max(self.washed, reach + (self.washed - reach) * keep)
@@ -155,7 +157,8 @@ class Side(object):
         self.waded *= math.exp(-metres / _FORGET_METRES)
         ground, mix = _KINDS.get(kind, (None, None))
         if water <= 0.0:
-            self.wet = _toward(self.wet, _DAMP if kind in _DAMP_KINDS else 0.0, metres, _DRY_METRES)
+            damp = _DAMP if kind in _DAMP_KINDS else 0.0
+            self.wet = _toward(self.wet, damp, metres, _DAMP_METRES if damp > self.wet else _DRY_METRES)
         elif ground == MEDIUM:
             ground = SOFT
         if ground is None:

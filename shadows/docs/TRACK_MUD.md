@@ -38,9 +38,9 @@ The game's ground kind (`terrainMatKind`) decides everything. Its hardness (`ter
 | Soft | 110 snow | 1.0 | snow |
 | Soft, always damp | 114 dirt, 115 oil, 116 black sand | 1.0 | soil, 116 sand |
 
-- **Mix** (`Side.mix`): shares of soil, grass, sand, stones and snow. It moves to the new ground over 15 m, also on hard ground where hardly anything sticks. On snow maps `_SNOW_MAP` mixes snow into every ground.
-- **Amount:** soft ground fills in about 12 m, medium in 30 m, and hard ground sheds in 20 m.
-- **Water:** wetness rises within the first metre (`_SOAK_METRES`), while washing starts only after 4 m of wading and takes about 6 m more. Out of the water the mud dries over 60 m and picks up more while wet. Shallow water makes any ground but stone soft. The game reports `isInWater` with depths that are far off for distant tanks, so `_water_share` ignores depths outside -1 to 20 m.
+- **Mix** (`Side.mix`): shares of soil, grass, sand, stones and snow. It moves toward the new ground by 63 % every 15 m (about 90 % after 35 m), also on hard ground where hardly anything sticks. On snow maps `_SNOW_MAP` mixes snow into every ground.
+- **Amount:** moves toward the steady amount by 63 % every 12 m on soft ground, 30 m on medium, and 20 m where it sheds. Damp ground wets the mud within about 10 m.
+- **Water:** wetness rises within the first metre (`_SOAK_METRES`), while washing starts only after 4 m of wading and then takes 63 % every 6 m (about 10 % is left after 18 m of water). Wheels in shallow water keep the mud above the water line. Out of the water the wetness drops by 63 % every 60 m, and about 20 m of land restores the full 4 m before washing. Shallow water makes any ground but stone soft. The game reports `isInWater` with depths that are far off for distant tanks, so `_water_share` ignores depths outside -1 to 20 m.
 - **Drawing:** the shader cuts one noise field into patches by the shares (`pick`), each with its own `kLooks` entry and tile. Patches end along the soil's own height. The map's dirt tint applies only to the map's own material.
 - Shared memory layout: `Vehicle` in `track_mud.h`, mirrored by `_VEHICLE` and `_MIX` in the mod. Change both and `SHM_VERSION`/`kShmVersion` together. The tile file has its own version.
 - Kinds 110, 114, 115 and 116 were not seen in nine replays on nine maps, so they are tested but not seen in a game.

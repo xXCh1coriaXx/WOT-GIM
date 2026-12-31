@@ -173,6 +173,22 @@ class BuildupTests(unittest.TestCase):
         drive(state, 3.0, now, z, water=0.9)
         self.assertGreater(state.sides[0].link, full * 0.95)
 
+    def test_a_dip_soon_after_a_long_wade_only_wets(self):
+        state = tm.VehicleState()
+        now, z = drive(state, 200.0, water=0.9)
+        now, z = drive(state, 25.0, now, z)
+        full = state.sides[0].link
+        drive(state, 3.0, now, z, water=0.9)
+        self.assertGreater(state.sides[0].link, full * 0.95)
+
+    def test_mud_ground_is_wet_within_a_short_patch(self):
+        state = tm.VehicleState()
+        drive(state, 12.0, kinds=[114, GRASS])
+        left, right = state.sides
+        self.assertGreater(left.wet, 0.5)
+        self.assertGreater(left.link, 0.6)
+        self.assertEqual(right.wet, 0.0)
+
     def test_shallow_water_makes_mud_but_not_on_stone(self):
         state = tm.VehicleState()
         drive(state, 40.0, water=0.1, kinds=[GRASS, STONE])

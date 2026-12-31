@@ -3703,6 +3703,13 @@ struct MudPicture {
         }
         return shared;
     }
+    // Average red minus green of the track: tells the grounds apart by hue.
+    float Redness() const {
+        double sum = 0, pixels = 0;
+        for (size_t i = 0; i < albedo.size(); i += 4)
+            if (albedo[i + 3]) sum += albedo[i] - albedo[i + 1], ++pixels;
+        return static_cast<float>(sum / std::max(pixels, 1.));
+    }
 };
 
 struct MudVertices {
@@ -4420,6 +4427,37 @@ int CheckTrackMud(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompil
     std::printf("Track mud: snow instead of soil on the left changes %d link and %d wheel pixels, on the right %d and %d\n",
                 changed[0][0], changed[0][1], changed[1][0], changed[1][1]);
     CHECK((changed[0][0] > 1000) != (changed[1][0] > 1000) && changed[1][1] > 1000 && changed[0][1] * 5 < changed[1][1], "Clumps do not show the ground of their own side");
+    MudPicture grounds[5];
+    for (int ground = 0; ground < 5; ++ground) {
+        for (auto& mix : rig.mix) std::fill_n(mix, 5, 0.f), mix[ground] = 1;
+        MudPublish(rig, .4f, 1);
+        Sleep(40);
+        if (draw()) return 1;
+        grounds[ground] = now[0];
+        for (int other = 0; other < ground; ++other) {
+            int different = 0;
+            now[0].Shared(grounds[other], different);
+            std::printf("Track mud: ground %d looks different from ground %d in %d of %d link pixels\n", ground, other, different, now[0].clumps);
+            CHECK(different * 4 > now[0].clumps, "Two grounds look the same");
+        }
+    }
+    // Swapped grounds would still all differ, so check which is which: sand is the reddest, then soil, grass, stones and snow.
+    const float redness[5] = {grounds[2].Redness(), grounds[0].Redness(), grounds[1].Redness(), grounds[3].Redness(), grounds[4].Redness()};
+    std::printf("Track mud: red minus green of sand %.2f, soil %.2f, grass %.2f, stones %.2f, snow %.2f\n", redness[0], redness[1], redness[2], redness[3], redness[4]);
+    for (int i = 1; i < 5; ++i) CHECK(redness[i - 1] > redness[i] + .3f, "The grounds are mixed up");
+    int fewer = 0;
+    for (float stones : {.25f, .5f, .75f, 1.f}) {
+        for (auto& mix : rig.mix) std::fill_n(mix, 5, 0.f), mix[2] = 1 - stones, mix[3] = stones;
+        MudPublish(rig, .4f, 1);
+        Sleep(40);
+        if (draw()) return 1;
+        int different = 0;
+        now[0].Shared(grounds[2], different);
+        std::printf("Track mud: %.0f %% stones in sand change %d of %d link pixels\n", stones * 100, different, now[0].clumps);
+        CHECK(different - fewer > now[0].clumps / 20, "More stones in the sand do not show");
+        fewer = different;
+    }
+    for (auto& mix : rig.mix) std::fill_n(mix, 5, 0.f), mix[0] = 1;
 
     // The tank drives over its track: links on the ground keep their place in the world, and so must their mud.
     // The camera follows the tank and then looks from `eye` links ahead of the start.
