@@ -12,10 +12,11 @@ from shadows.asm_kernel import INPUT_TEXTURE, _chunks, _reflection
 from shadows.effect import extract_stages
 
 PACKAGE = Path(os.environ.get("WOT_GAME_DIR", r"C:\Games\World_of_Tanks_EU_(2)")) / "res/packages/shaders.pkg"
-ADD, ELSE, LD = 0, 18, 45
+ADD, ELSE, IF, LD = 0, 18, wet.IF, 45
 UNMOVED = (0, 1, 2)
 STICKER_PAINT = ("g_decalsBuffer2", "g_decalsBuffer0")
-CONSTANTS = {-.3: -.45, .8: .88, 5: 2.5, 10: 30}
+CONSTANTS = {-.3: wet.DARKEN, .8: wet.GLOSS, 10: wet.SOAK}
+WET_LEVEL = [ADD, wet.MOV, wet.MAD, ADD, wet.MAD]
 
 
 def effect(name: str) -> str:
@@ -42,6 +43,29 @@ def moves(instructions):
             yield (register, channels), (t[positions[0]], tuple(wet._component(t[start], c) for c in channels))
 
 
+def wet_level(instructions) -> int:
+    """Where the game's five instructions for the wet level start."""
+    two = {wet._bits(2), wet._bits(-1)}
+    at, = (i for i, t in enumerate(instructions) if wet._opcode(t) == wet.MAD and two <= set(wet._literals(t))
+           and any(o[1] == wet.CBUFFER for o in wet._direct(t)))
+    return at - 2
+
+
+def temp_reads(t):
+    """(register, component) of everything the instruction may read from temporary registers."""
+    for start, kind, positions, _ in wet._operands(t):
+        if kind == wet.TEMP and (start != wet._direct(t)[0][0] or wet._opcode(t) in (IF, wet.INE)):
+            yield from ((t[positions[0]], wet._component(t[start], c)) for c in range(4))
+
+
+def writes(t):
+    operands = wet._direct(t)
+    if operands and operands[0][1] == wet.TEMP and wet._opcode(t) != IF:
+        register, channels = wet._target(t)
+        return {(register, c) for c in channels}
+    return set()
+
+
 @unittest.skipUnless(PACKAGE.is_file(), f"World of Tanks not found at {PACKAGE}")
 class WetShadingTests(unittest.TestCase):
     @classmethod
@@ -64,7 +88,7 @@ class WetShadingTests(unittest.TestCase):
         """Tell the registers from the textures of the stickers by name and compare them with the inserted moves."""
         chunks = _chunks(blob)
         names = {slot: key[1] for key, slot in _reflection(chunks[b"RDEF"])[0].items() if key[0] == INPUT_TEXTURE}
-        loaded, blended, dirt, normal, wetness, opacity, alpha, darkened = {}, {}, [], None, None, None, None, False
+        loaded, blended, dirt, normal, wetness, opacity, alpha, darkened = {}, {}, None, None, None, None, None, False
         previous = []
         for t in body(blob):
             operands, opcode = wet._direct(t), wet._opcode(t)
@@ -77,7 +101,7 @@ class WetShadingTests(unittest.TestCase):
                     if name == "g_decalsBuffer2":
                         alpha = register, (channels[components.index(3)],)
                 elif name == "g_globalDirtNormalSml":
-                    dirt.append(((register, channels), components))
+                    dirt = register, (channels[components.index(3)],)
             elif opcode == ELSE and alpha and opacity is None:
                 opacity = next((to for to, source in moves([previous]) if source == alpha), alpha)
             elif opcode == wet.MAD and operands[3][1] == wet.TEMP and loaded.get(t[operands[3][2][0]]) in STICKER_PAINT:
@@ -106,9 +130,23 @@ class WetShadingTests(unittest.TestCase):
             self.assertEqual([source for to, source in changed if to in into], expected)
         self.assertEqual([source for to, source in changed if to == (inputs, (3,))], [wetness])
         self.assertEqual([source for to, source in changed if to == (inputs + 4, (3,))], [opacity])
-        restored = [(to, components) for to, (source, components) in changed if source == inputs + 3 and to[0] < inputs]
-        water = "tintMap" in names.values() and "excludeMaskAndAOMap" in names.values()
-        self.assertEqual(restored, dirt[-1:] if water else [])
+        self.assertEqual([source for to, source in changed if to == (inputs + 3, (0,))], [dirt])
+
+    def test_the_wet_line_replaces_nothing_that_is_read_later(self):
+        for member, fxo in self.stock.items():
+            for blob in wet_stages(fxo):
+                with self.subTest(effect=member, shader=sha256(blob).hexdigest()[:8]):
+                    code = body(blob)
+                    start = wet_level(code)
+                    end = start + len(WET_LEVEL)
+                    self.assertEqual([wet._opcode(t) for t in code[start:end]], WET_LEVEL)
+                    lost = set().union(*map(writes, code[start:end - 1])) - writes(code[end - 1])
+                    depth = 0
+                    for t in code[end:]:
+                        self.assertFalse(lost & set(temp_reads(t)))
+                        depth += {IF: 1, wet.ENDIF: -1}.get(wet._opcode(t), 0)
+                        if not depth:
+                            lost -= writes(t)
 
     def test_only_painted_hulls_get_water(self):
         for name, water in (("tank_tracks", False), ("tank_colourised", True)):
@@ -117,11 +155,16 @@ class WetShadingTests(unittest.TestCase):
             self.assertEqual(b"excludeMaskAndAOMap" in before[b"RDEF"] and b"tintMap" in before[b"RDEF"], water)
             self.assertGreater(len(after[b"SHEX"]) - len(before.get(b"SHEX", before.get(b"SHDR"))), 5000 if water else 0)
 
-    def test_wheels_only_get_other_constants(self):
+    def test_wheels_only_get_the_wet_line_and_other_constants(self):
         for blob in wet_stages(self.stock[effect("wheel_skinned")]):
-            patched = wet.patch_wet_dxbc(blob)
-            self.assertEqual(len(patched), len(blob))
-            changes = {a: b for old, new in zip(body(blob), body(patched), strict=True) for a, b in zip(old, new, strict=True) if a != b}
+            before, after = body(blob), body(wet.patch_wet_dxbc(blob))
+            start = wet_level(before)
+            copy = next(i for i, (old, new) in enumerate(zip(before, after)) if old != new)
+            self.assertLess(copy, start)
+            self.assertEqual(wet._opcode(after.pop(copy)), wet.MOV)
+            self.assertEqual([wet._opcode(t) for t in after[start:start + 4]], [wet.MAX, wet.MAD, wet.MAD, wet.MUL])
+            del before[start:start + 5], after[start:start + 4]
+            changes = {a: b for old, new in zip(before, after, strict=True) for a, b in zip(old, new, strict=True) if a != b}
             self.assertEqual(changes, {wet._bits(a): wet._bits(b) for a, b in CONSTANTS.items()})
 
     def test_an_effect_builds_and_validates(self):
