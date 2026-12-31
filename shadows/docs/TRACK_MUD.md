@@ -20,7 +20,7 @@
 - Gun barrels and mantlets use the wheels' vertex shader too. A part without round wheels gets no clumps and keeps its stock dirt.
 - **Skirts and fenders, on every tank without a list:** each vertex carries how far it stands out past the bare track to the side and above (`Vertex.beside`, `above`, in mm). The vertex shader moves only its depth back to just behind that plane, so whatever covers the track covers the mud too, while an open track shows it in full. The shift stops at 25 cm for very shallow views. Side clumps stay under about 3 cm on links and wheels, and wheel rims are worn clean.
 - Of 996 tracked tanks, 362 have something beside at least half of the upper track, with a median gap of 41 mm. On about 15 the skirt touches the track (gap under 3 mm); a sliver of mud can still show there.
-- **Velocity is always written.** The game's own shaders write 0 when `g_writeGBufferVelocityBranch` is off, as in battle, but its temporal filter still reads the target. Mud with 0 smeared along a running track and looked like fur. The previous place of a link comes from how far its side of the tank moved.
+- **Velocity is always written.** The game's own shaders write 0 when `g_writeGBufferVelocityBranch` is off, as in battle, but its temporal filter still reads the target. Mud with 0 smeared along a running track and looked like fur. The previous place of a link comes from how far its side of the tank moved. On a locked, sliding or spinning track that is wrong, so mud there can blur a little.
 - Clumps cast no shadows of their own. Wet tracks are left to wet hulls ([WATER.md](WATER.md)).
 
 ## Which link is broken
