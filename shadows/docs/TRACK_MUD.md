@@ -18,6 +18,9 @@
 - Level of detail uses the camera from the game's own view constants, as the mod's stands still in a pause.
 - The game's painted dirt (`g_dirtWetParams.xy`) is scaled by the same amount. Wheel constants stay mapped until the bones give the wheel's position.
 - Gun barrels and mantlets use the wheels' vertex shader too. A part without round wheels gets no clumps and keeps its stock dirt.
+- **Skirts and fenders, on every tank without a list:** each vertex carries how far it stands out past the bare track to the side and above (`Vertex.beside`, `above`, in mm). The vertex shader moves only its depth back to just behind that plane, so whatever covers the track covers the mud too, while an open track shows it in full. The shift stops at 25 cm for very shallow views. Side clumps stay under about 3 cm on links and wheels, and wheel rims are worn clean.
+- Of 996 tracked tanks, 362 have something beside at least half of the upper track, with a median gap of 41 mm. On about 15 the skirt touches the track (gap under 3 mm); a sliver of mud can still show there.
+- **Velocity is always written.** The game's own shaders write 0 when `g_writeGBufferVelocityBranch` is off, as in battle, but its temporal filter still reads the target. Mud with 0 smeared along a running track and looked like fur. The previous place of a link comes from how far its side of the tank moved.
 - Clumps cast no shadows of their own. Wet tracks are left to wet hulls ([WATER.md](WATER.md)).
 
 ## Which link is broken
@@ -39,4 +42,4 @@ A code is logged when it gets further down the chain than the last one, checked 
 
 ## Open
 
-Live look in motion, CPU cost in the game and seeking in replays.
+CPU cost in the game and seeking in replays.
