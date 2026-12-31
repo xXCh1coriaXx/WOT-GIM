@@ -4,18 +4,28 @@
 // WATER needs the occlusion map of painted tanks. The other hull shaders only get the sticker part.
 
 #define METRES 2.42             // per repeat of the detail texture, twice
-#define COLUMN 0.075            // metres; one drop runs down each at a time
-#define DROP 0.0085             // metres, smallest radius of a running drop
-#define RUN_TILT 1.1
-#define LENS 0.75               // a drop is a lens: bright below, dark above, on average as bright as the paint
-#define TRAIL 0.80              // of that behind a running drop
+#define COLUMN 0.12             // metres; at most one run of water in each
+#define RUN_MIN 0.0022          // metres, half the width of a run
+#define RUN_MAX 0.0050
+#define RUN_TILT 0.30           // almost flat; only the bead at its lower end stands out
+#define HEAD_TILT 0.8
+#define RUN_DARKENS 0.20
+#define TRACK 0.025             // metres, half the width of the wet band around a run
+#define TRACK_GLOSS 0.90
+#define TRACK_DARKENS 0.16      // on wet paint, and once the paint around it is dry:
+#define TRACK_DARKENS_DRY 0.42
+#define TRACK_STAYS 0.08        // share of the tank's height above the wet line where tracks are still wet
+#define LENS 0.55               // a drop is a lens: bright below, dark above
 #define GLINT 0.10              // the sky in the upper part of a drop
 #define BEAD 0.014              // metres between still drops, up close
 #define BEAD_MAX 0.056          // and from afar, where they merge
 #define BEAD_PIXELS 4.0         // about this many pixels between them: 3 to 8
 #define BEAD_TILT 0.6
+#define BEAD_TILT_SLOPED 0.22   // plates that face the sky are bright: a steep or mirror-like drop looks like a hole in them
+#define BEAD_GLOSS_SLOPED 0.80
+#define BEAD_SHADE 0.35         // most a drop darkens the paint, before LENS
 #define SHEET_TILT 0.16         // slope of the water that pours off while the tank climbs out
-#define SHEET_LENS 0.45
+#define SHEET_FOAM 0.26         // added to the paint, so it also shows on black
 #define SHEET_HEIGHT 1.2        // metres above the lake where it stops
 #define SHEET_LEVEL 0.50        // no sheet below this wet level: half the tank's height was under water a few seconds ago
 #define POOL_DARKENS 0.18
@@ -82,7 +92,10 @@ void addWater(Input i, inout Output o) {
     // Paint below the surface of the lake carries neither drops nor streaks.
     float lake = i.world.y - waterLevel.x;
     float film = saturate(i.below.w * 12) * saturate(lake * 20), still = film * saturate(2 - .045 * curve) * under;
-    [branch] if (still <= 0) {
+    // Runs leave tracks that dry last, but only after deep water: shallow fords leave the paint above them alone.
+    float track = saturate((i.below.w + TRACK_STAYS * saturate(dirtWet.w * 6 - 1.2)) * 12) * saturate(lake * 20)
+        * smooth * steep * saturate(3.5 - footprint * 100);
+    [branch] if (max(still, track) <= 0) {
         o.normal.xyz = normalize(normal);
         return;
     }
@@ -107,63 +120,75 @@ void addWater(Input i, inout Output o) {
     g = steep > 0 ? sign(g) * (abs(g) > .414 * abs(g.yx)) : float2(0, 1);
     g *= g.x * g.y != 0 ? .7071 : 1;
     float2 c = float2(dot(place, float2(g.y, -g.x)), dot(place, g)), tilt = 0;  // x across the streaks, y uphill
-    float lens = 0, glint = 0, water = 0;
+    float lens = 0, glint = 0, water = 0, shine = .97, foam = 0;
 
-    // Water runs while the paint is well below the wet line, so streaks stop long before the paint is dry.
-    float run = saturate(i.below.w * 7 - .15) * smooth * steep * saturate(3.5 - footprint * 100);
-    [branch] if (run > 0) {
+    [branch] if (track > 0) {
+        // Water runs while the paint is well below the wet line, so it stops long before the paint is dry.
+        float run = track * saturate(i.below.w * 7 - .15);
         float column = floor(c.x / COLUMN);
         float3 own = hash(float2(column, 7));
-        // About half of the columns carry drops after deep water, a third ten seconds later, few in the end.
-        float busy = saturate((own.z - 1.1 + 1.3 * min(dirtWet.w, .5)) * 16);
+        // Half of the columns carry water after deep water, in uneven groups, and few in the end.
+        float busy = saturate((own.z + .3 * sin(column * .9) - 1.42 + 1.95 * min(dirtWet.w, .5)) * 12);
         [branch] if (busy > 0) {
             float k = own.x, r = own.y;
-            // Drops run down each column one after another. They leave a tail that fades behind them and each takes its own
-            // path, so no line stands still.
-            float speed = lerp(.25, .7, k), every = lerp(.4, .9, r);
-            float turn = (c.y + frameTime.x * speed) / every + k;
-            float2 drop = hash(float2(column, floor(turn))).xy;
-            float way = drop.x, big = drop.y, above = frac(turn) * every;           // metres above the lower end of the drop
-            float radius = DROP * lerp(1, 2.2, big * big) * (.6 + .4 * run), length1 = -1 / (.6 + .8 * big);
-            float longest = exp2(above * length1 / .45) * saturate(4 - 4 * frac(turn)), widest = above < 2 * radius ? 1 : lerp(.45, 1, longest);
-            float beside = (frac(c.x / COLUMN) - lerp(.3, .7, way) - .12 * sin(c.y * 17 + way * 40)) * COLUMN;
-            // Fewer drops run as the paint dries. All limits are ramps: a drop never vanishes on its way.
-            float supply = lerp(.25, 1.7, own.z) * run * 1.4, need = .6 * frac(k * 13 + r * 29);
-            float share = busy * saturate((.35 + .65 * run - way) * 6);
-            [branch] if (share * saturate((supply - need) * 3) * longest > .02 && abs(beside) < 1.3 * radius * widest + .5 * footprint) {
-                // Running water needs a source: a sharp drop in occlusion 8 to 45 cm uphill, or water draining at the waterline.
-                // A deep ledge collects more water than a seam, so its streaks are longer.
-                float2 size;
-                occlusion.GetDimensions(size.x, size.y);
-                float2 climb = g / (detailTiling.xy * (.5 * METRES));               // one metre
-                float texels = log2(length(climb * size) * 1.1), source = 0, strong = 0, last = 0, slope = 0;
-                float before = occlusion.SampleLevel(wrap, i.uv, round(log2(size.x)) - 7).y;
-                float reach = (.5 + r) * saturate(1.4 - up) * (.5 + .5 * run);
-                float d = .08 + .02 * k;
-                [unroll] for (int n = 0; n < 2; n++) {
-                    float here = occlusion.SampleLevel(wrap, i.uv + climb * d, round(texels + log2(d))).y;
-                    float edge = before - here - EDGE_MIN - 2 * max(slope, 0) * (d - last); // soft shading is no edge
-                    float ledge = saturate(edge * 5), found = saturate(edge * 14) * saturate(2 - 2 * d / (reach * lerp(.12, 1.2, ledge)));
-                    strong = max(strong, ledge * found);
-                    source = max(source, found);
-                    slope = (before - here) / (d - last);
-                    before = here;
-                    last = d;
-                    d *= 4.5;
+            // Each column has one path that all its water follows: straight pieces of a length of their own, joined by jogs.
+            float knot = c.y / lerp(.13, .36, r) + k * 9;
+            float2 at = frac((floor(knot) + float2(0, 1)) * .7549 + r);
+            at = frac(at * at * 97.3) - .5;
+            at *= at * at;                                                          // mostly small jogs, few large ones
+            float beside = (frac(c.x / COLUMN) - .4 - .2 * k - 1.2 * lerp(at.x, at.y, smoothstep(.7, 1, frac(knot)))) * COLUMN;
+            float band = saturate(1 - beside * beside / (TRACK * TRACK));
+            [branch] if (band > 0) {
+                float source = 0, strong = 0;
+                [branch] if (k > .4) {
+                    // Water left on an open plate, in pieces: a smooth side was under water too and has no edges to drip from.
+                    source = saturate(.6 + 1.3 * sin(c.y * 3.1 + r * 40));
+                } else {
+                    // Edges and seams feed water: a sharp drop in occlusion 8 to 45 cm uphill. A deep ledge collects more
+                    // than a seam, so its runs are longer.
+                    float2 size;
+                    occlusion.GetDimensions(size.x, size.y);
+                    float2 climb = g / (detailTiling.xy * (.5 * METRES));           // one metre
+                    float texels = log2(length(climb * size)) - 3.4, last = 0, slope = 0;
+                    float before = occlusion.SampleLevel(wrap, i.uv, round(log2(size.x)) - 7).y;
+                    float reach = (.5 + r) * saturate(1.4 - up);
+                    float d = .08 + .05 * k;
+                    [unroll] for (int n = 0; n < 2; n++) {
+                        float here = occlusion.SampleLevel(wrap, i.uv + climb * d, round(texels + 2.2 * n)).y;
+                        float edge = before - here - EDGE_MIN - 2 * max(slope, 0) * (d - last);     // soft shading is no edge
+                        float ledge = saturate(edge * 5), found = saturate(edge * 14) * saturate(2 - 2 * d / (reach * lerp(.12, 1.2, ledge)));
+                        strong = max(strong, ledge * found);
+                        source = max(source, found);
+                        slope = (before - here) / (d - last);
+                        before = here;
+                        last = d;
+                        d *= 4.5;
+                    }
                 }
-                source = max(source, .6 * saturate(1.2 - lake / (.15 + .45 * r)));
-                float amount = saturate((source * supply - need) * 3) * share;
+                // At the lake all of it drains.
+                source = max(source, .6 * saturate(1.2 - lake / (.15 + .45 * r))) * busy;
 
-                float head = saturate(above / radius * .5), tail = exp2(above * length1 / lerp(.06, .45, strong)) * saturate(4 - 4 * frac(turn));
-                float halfWidth = radius * (above < 2 * radius ? sqrt(head * (2 - head)) : lerp(.45, 1, tail)) + 1e-4;
-                float offset = beside / halfWidth, soft = max(.6, footprint / halfWidth);
-                water = saturate((1 + soft * .5 - abs(offset)) / soft) * amount * tail * saturate(3 * halfWidth / footprint);
+                band *= band * source * track;
+                // Less on light paint, where dark lines would look drawn on.
+                float shade = saturate(1.25 - 2 * o.albedo.y) * .75 + .25;
+                o.albedo.xyz *= 1 - lerp(TRACK_DARKENS_DRY, TRACK_DARKENS, wet) * band * shade;
+                o.finish.x = lerp(o.finish.x, max(o.finish.x, TRACK_GLOSS), band);
+                normal.xy *= 1 - .7 * band;
+
+                // Drops creep down the path one after another, each with a thin tail that fades behind it.
+                float every = lerp(.6, 1.3, r), turn = (c.y + frameTime.x * lerp(.12, .4, k)) / every + k;
+                float big = frac(floor(turn) * .5698 + k * 7), above = frac(turn) * every;      // metres above the lower end of the drop
+                float radius = lerp(RUN_MIN, RUN_MAX, big * big), front = saturate(2 - above / (3 * radius));
+                float head = saturate(above / (1.5 * radius)), tail = exp2(-above / lerp(.2, .9, max(strong, .3 * big))) * saturate(4 - 4 * frac(turn));
+                float halfWidth = radius * lerp(lerp(.7, 1, tail), 1.5 * sqrt(head * (2 - head)), front) + 1e-4;
+                float offset = beside / halfWidth, soft = max(.8, footprint / halfWidth);
+                water = saturate((1 + soft * .5 - abs(offset)) / soft) * saturate(source * run * 2) * saturate(tail * 3) * saturate(2 * halfWidth / footprint);
                 offset = clamp(offset, -1, 1);
-                // The head is bright below and dark above, the tail bright inside with a dark outline.
-                float trail = saturate((above - 2.5 * radius) / max(footprint, .5 * radius) + .5);
-                lens = water * lerp(max(1 - above / (1.25 * radius), -1), TRAIL * (1 - 2 * offset * offset), trail);
-                glint = water * max(saturate(1 - abs(above / radius - 1.6) * 1.5), .3) * saturate(1 - 2 * abs(offset));
-                tilt = float2(offset, head - 1) * water * RUN_TILT;
+                front *= water;
+                o.albedo.xyz *= 1 - RUN_DARKENS * (water - front) * shade;
+                lens = front * (.5 - head);
+                glint = front * saturate(1 - 2 * abs(offset)) * head;
+                tilt = float2(offset * lerp(RUN_TILT, HEAD_TILT, front), (head - 1) * HEAD_TILT) * water;
             }
         }
 
@@ -171,20 +196,22 @@ void addWater(Input i, inout Output o) {
         // ropes. The game keeps no time since then, but its two levels tell: the depth falls below the wet level and
         // reaches 0. After that only drops and streaks are left. The game adds up to .07 to the depth of a moving tank,
         // so the sheet ends above that instead of stopping at once. A ford right after deep water looks the same to us.
-        float pour = saturate((dirtWet.w - dirtWet.z - .04) * 8) * saturate((dirtWet.w - SHEET_LEVEL) * 14) * saturate((dirtWet.z - .1) * 8);
-        pour *= saturate(1.5 - 1.5 * lake / SHEET_HEIGHT) * run * saturate(2 - footprint * 60) * (1 - water);
-        [branch] if (pour > 0) {
-            float time = frameTime.x;
-            float3 gap = sin(c.x * float3(5.3, 11.9, 14.7) + float3(1, 0, 0));
-            float2 rope = float2(c.x * 47 + 2.4 * gap.z + 1.1 * sin(c.y * 5 + time * 4), (c.y + time * .9) * 19 + 4 * gap.y + 2.5 * gap.x);
-            float2 ripple = sin(rope);
-            float thick = saturate(.55 * ripple.x + .45 * (gap.x + gap.y) + .45 * ripple.y - .25) * pour;
-            tilt += float2(-cos(rope.x), .5 * ripple.y) * pour * SHEET_TILT;
-            lens += (thick - .2 * pour) * SHEET_LENS;
-            glint += .5 * thick * thick;
-            water = max(water, thick);
+        [branch] if (dirtWet.w > SHEET_LEVEL) {     // the same for the whole tank: skips the rest cheaply
+            float pour = saturate((dirtWet.w - dirtWet.z - .04) * 8) * saturate((dirtWet.w - SHEET_LEVEL) * 14) * saturate((dirtWet.z - .1) * 8);
+            pour *= saturate(1.5 - 1.5 * lake / SHEET_HEIGHT) * run * saturate(2 - footprint * 60) * (1 - water);
+            [branch] if (pour > 0) {
+                float time = frameTime.x;
+                float3 gap = sin(c.x * float3(5.3, 11.9, 14.7) + float3(1, 0, 0));
+                float2 rope = float2(c.x * 47 + 2.4 * gap.z + 1.1 * sin(c.y * 5 + time * 4), (c.y + time * .9) * 19 + 4 * gap.y + 2.5 * gap.x);
+                float2 ripple = sin(rope);
+                float thick = saturate(.55 * ripple.x + .45 * (gap.x + gap.y) + .25 * ripple.y - .15) * pour;
+                tilt += float2(-cos(rope.x), .5 * ripple.y) * pour * SHEET_TILT;
+                // Falling water is white with air, most of all low down where it leaves the hull.
+                foam = (thick * (.8 + .2 * sin(c.x * 150)) + .12 * pour) * pour;
+                water = max(water, thick);
+                shine = lerp(shine, .6, foam);
+            }
         }
-
     }
 
     tilt = tilt.x * float2(g.y, -g.x) + tilt.y * g;                             // from here on along the paint's u and v
@@ -208,8 +235,10 @@ void addWater(Input i, inout Output o) {
             from.y += .5 * (random.y - .5) * from.x * from.x;
             float bead = saturate(4 * (1 - dot(from, from))) * saturate((many - frac(random.x * 7 + random.y * 5)) * 8)
                 * fade * saturate(11 * min(abs(scale - 1), abs(scale * .5 - 1)));
-            tilt += from * bead * BEAD_TILT;
-            lens -= dot(from, g) * bead;
+            float sky = saturate(up * 4 - .4);
+            tilt += from * bead * lerp(BEAD_TILT, BEAD_TILT_SLOPED, sky);
+            lens += max(-dot(from, g), -BEAD_SHADE) * bead;
+            shine = lerp(shine, BEAD_GLOSS_SLOPED, sky * bead);
             from -= .45 * g;
             glint += bead * saturate(1 - 5 * dot(from, from));
             water = max(water, bead);
@@ -219,8 +248,8 @@ void addWater(Input i, inout Output o) {
     // Tilt the normal across running water and around the drops.
     tilt *= min(1, .714 * rsqrt(dot(tilt, tilt) + 1e-6));
     o.normal.xyz = normalize(normal + float3(tilt.x, -tilt.y, 0));
-    o.albedo.xyz = o.albedo.xyz * max(1 + LENS * lens, .5) + GLINT * glint;
-    o.finish.x = lerp(o.finish.x, .97, water);
+    o.albedo.xyz = o.albedo.xyz * (1 + LENS * lens) + GLINT * glint + SHEET_FOAM * foam;
+    o.finish.x = lerp(o.finish.x, shine, water);
 }
 #endif
 
