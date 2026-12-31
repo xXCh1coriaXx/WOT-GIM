@@ -86,7 +86,7 @@ shadow_kernel.py: FilterRegisters:41,StockLayout:62,+3
 trace_analyze.py: fnv1a64:7,dxbc_blobs:14
 track_mud_tiles.py: make_tiles:87,file_header:94,+1
 validate_shader.py: check_bindings:31,shader_validator:37
-wet_shading.py: is_wet:306,patch_wet_dxbc:321
+wet_shading.py: is_wet:330,patch_wet_dxbc:345
 wet_tanks.py: soak_preset:31,make_wet_tank_presets:61
 
 ## frame_inspector/

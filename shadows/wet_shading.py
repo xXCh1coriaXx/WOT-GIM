@@ -31,9 +31,15 @@ DCL_CBUFFER, DCL_INPUT_PS, DCL_TEMPS = 89, 98, 104
 DECLARATIONS = frozenset((*range(88, 107), CUSTOM_DATA, *range(143, 163)))
 TEMP, INPUT, OUTPUT, LITERAL, SAMPLER, TEXTURE, CBUFFER, NULL = 0, 1, 2, 4, 6, 7, 8, 13
 XYZW = (0, 1, 2, 3)
+NORMAL_INPUT = 2  # of tanks; v5.w is the height
 FIRST_PATCH_INPUT = 6  # v0 to v5 are the game's own inputs
 # The wet line: paint is wet up to level * (WET_REACH + WET_RAGGED * dirt texture), as a share of the tank's height.
 WET_REACH, WET_RAGGED = 1.2, .25
+# Deep water splashes over the turret and the gun: above SPLASH_START the line rises faster than the level.
+SPLASH_START, SPLASH_RISE = .22, 1.8
+# Level faces hold water: from DECK_DRY on, the line there moves up to DECK_LEVEL, the roof. Shallow fords stay below it.
+DECK_LEVEL, DECK_DRY, DECK_FADE = .9, .17, 5.0
+DRAIN_START, DRAIN_SLOPE = .8, .45  # share of the level left on all faces once out of the water: start + slope * level
 DARKEN, GLOSS, SOAK = -.4, .84, 8.0  # of soaked paint, stock -.3, .8, 10; SOAK: how easily open plates get there
 WET_FADE = 4.5  # 1 / the share of the height over which wet turns to dry
 
@@ -156,9 +162,11 @@ def _soak(program: bytes) -> bytes:
 
 
 def _wet_line(body, dirt_slot: int, spare: int) -> None:
-    """Wet below a ragged line that follows the depth, then falls as the tank dries. ``spare``.x keeps the height below it.
+    """Wet below a ragged line that follows the depth, then falls as the tank dries.
 
-    The game wets the whole tank at half the level: its five instructions are replaced by four.
+    ``spare`` keeps the dirt texture's alpha in x and the height below the line in w.
+
+    The game wets the whole tank at half the level: its five instructions are replaced by four, on tanks by thirteen.
     """
     two = {_bits(2), _bits(-1)}
     at = _only([i for i, t in enumerate(body) if _opcode(t) == MAD and t[0] & SATURATE and two <= set(_literals(t))
@@ -181,12 +189,28 @@ def _wet_line(body, dirt_slot: int, spare: int) -> None:
 
     # select_1 of a component: cb.z is the depth right now, cb.w the level that dries slowly
     depth = [level[0] & ~0xFFC | 0x8 | 2 << 4, *level[1:]]
-    x, y, to_x, to_y = [0x10000A, spare], [0x10001A, spare], [0x100012, spare], [0x100022, spare]
+    x, y, z, w = ([0x10000A | c << 4, spare] for c in XYZW)
+    to_x, to_y, to_z, to_w = ([0x100002 | 16 << c, spare] for c in XYZW)
+    lines = [instruction(MAX, to_y, depth, level)]
+    if height[1] == NORMAL_INPUT + 3:  # tanks; wheels have another input layout and no level faces
+        up = [0x10101A, NORMAL_INPUT]
+        lines = [
+            instruction(MAD | SATURATE, to_z, level, literal(DRAIN_SLOPE), literal(DRAIN_START)),
+            instruction(MUL, to_z, z, level),
+            instruction(MAX, to_y, depth, z),
+            instruction(MAD | SATURATE, to_z, up, literal(6), literal(-5)),
+            instruction(MAD | SATURATE, to_w, y, literal(DECK_FADE), literal(-DECK_FADE * DECK_DRY)),
+            instruction(MUL, to_z, z, w),
+            instruction(MAD | SATURATE, to_w, y, literal(SPLASH_RISE), literal(-SPLASH_RISE * SPLASH_START)),
+            instruction(ADD, to_y, y, w),
+            instruction(ADD | SATURATE, to_w, [y[0] | 1 << 31, NEGATE, y[1]], literal(DECK_LEVEL)),
+            instruction(MAD, to_y, z, w, y),
+        ]
     body[first:last + 1] = [
-        instruction(MAX, to_y, depth, level),
-        instruction(MAD, to_x, x, literal(WET_RAGGED), literal(WET_REACH)),
-        instruction(MAD, to_x, y, x, [height[0] | 1 << 31, NEGATE, *height[1:]]),
-        instruction(MUL | SATURATE, result, x, literal(WET_FADE)),
+        *lines,
+        instruction(MAD, to_z, x, literal(WET_RAGGED), literal(WET_REACH)),
+        instruction(MAD, to_w, y, z, [height[0] | 1 << 31, NEGATE, *height[1:]]),
+        instruction(MUL | SATURATE, result, w, literal(WET_FADE)),
     ]
     at = _only([i for i, t in enumerate(body[:first]) if _opcode(t) in SAMPLES
                 and any(kind == TEXTURE and t[positions[0]] == dirt_slot for _, kind, positions, _ in _direct(t))][-1:], "the dirt texture")
