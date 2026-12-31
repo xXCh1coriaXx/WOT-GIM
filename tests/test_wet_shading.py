@@ -267,6 +267,20 @@ class WetShadingTests(unittest.TestCase):
         self.assertEqual(pour(.3, .7, footprint=.04), 0)   # nor from afar
         self.assertEqual(pour(.3, .7, water=1), 0)         # nor below a streak
 
+    def test_tracks_outlast_the_paint_only_after_deep_water(self):
+        source = wet.SOURCE.read_text(encoding="utf-8")
+        stays, = re.findall(r"#define TRACK_STAYS ([\d.]+)", source)
+        lift, = re.findall(r"i\.below\.w \+ (TRACK_STAYS \* .+?)\) \* 12\)", source)
+        code = compile(lift, "wet_shading.hlsl", "eval")
+
+        def height(level):
+            return eval(code, {"saturate": lambda x: min(max(x, 0.0), 1.0), "dirtWet": SimpleNamespace(w=level), "TRACK_STAYS": float(stays)})
+
+        for ford in (.05, .15, .2):
+            self.assertAlmostEqual(height(ford), 0)
+        self.assertGreater(height(.35), .05)
+        self.assertLess(height(1), .1)  # of the tank's height: never from the hull up to a dry turret
+
     def test_the_shader_only_reads_the_two_levels_of_the_wetness(self):
         """The game and the track mud option change x and y of ``g_dirtWetParams``."""
         self.assertEqual(set(re.findall(r"dirtWet\.(\w+)", wet.SOURCE.read_text(encoding="utf-8"))), {"z", "w"})
