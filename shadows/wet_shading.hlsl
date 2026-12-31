@@ -4,9 +4,10 @@
 // WATER needs the occlusion map of painted tanks. The other hull shaders only get the sticker part.
 
 #define METRES 2.42             // per repeat of the detail texture, twice
-#define COLUMN 0.085            // metres; each holds at most one streak
-#define STREAK_DARKENS 0.48
-#define STREAK_TILT 0.9
+#define COLUMN 0.075            // metres; one drop runs down each at a time
+#define DROP 0.0085             // metres, smallest radius of a running drop
+#define RUN_DARKENS 0.5
+#define RUN_TILT 1.1
 #define BEAD 0.014              // metres between drops
 #define BEAD_TILT 0.8
 #define STICKER_DARKENS 0.4     // as much as wet paint
@@ -80,7 +81,7 @@ void addWater(Input i, inout Output o) {
     float2 c = mul(flow, t), cx = mul(flow, tx), cy = mul(flow, ty);            // x across the streaks, y uphill
     float column = floor(c.x / COLUMN), k = hash(float2(column, 7)), r = hash(float2(column, 31));
 
-    // A streak needs a source: a sharp drop in occlusion 5 to 60 cm uphill, or water draining at the waterline.
+    // Running water needs a source: a sharp drop in occlusion 5 to 60 cm uphill, or water draining at the waterline.
     float2 size, up = g / (tiling * METRES);                                    // one metre
     occlusion.GetDimensions(size.x, size.y);
     float texels = length(up * size), source = 0, reach = lerp(.4, 1.6, r), last = 0, slope = 0;
@@ -98,29 +99,35 @@ void addWater(Input i, inout Output o) {
     float amount = saturate(source * lerp(.25, 1.5, hash(float2(column, 53)))) * run * 1.3;
     amount = saturate((amount - .8 * hash(float2(column, 97))) * 3) * steep;
 
-    // One streak per column: a winding path, with a running drop at the lower end and a thinning tail above it.
-    float pixel = sqrt(abs(area)) * METRES, halfWidth = COLUMN * lerp(.09, .25, r * r) * (.6 + .4 * run);
-    float middle = .5 + .16 * sin(c.y * 11 + k * 40) + .07 * sin(c.y * 27 + k * 90);
-    float phase = frac((c.y + frameTime.x * lerp(.05, .22, k)) / lerp(.5, 1.2, r) + k);
-    float tail = saturate(phase * 12) * (1 - phase), offset = (frac(c.x / COLUMN) - middle) * COLUMN / halfWidth;
+    // Each column has drops running down it, one after another. They slow down and speed up, leave a short tail that
+    // fades behind them and each takes its own path, so no line stands still.
+    float speed = lerp(.25, .7, k), every = lerp(.4, .9, r);
+    float fall = c.y + frameTime.x * speed + .25 * speed * sin(frameTime.x * (1.7 + 1.6 * r) + k * 40);
+    float turn = floor(fall / every + k), way = hash(float2(column, turn)), big = hash(float2(turn, column + 13));
+    float above = frac(fall / every + k) * every;                               // metres above the lower end of the drop
+    float pixel = sqrt(abs(area)) * METRES, radius = DROP * lerp(1, 2.2, big * big) * (.6 + .4 * run);
+    float middle = lerp(.3, .7, way) + .1 * sin(c.y * 13 + way * 40) + .04 * sin(c.y * 31 + way * 90);
+    float head = saturate(above / radius * .5), tail = exp2(-above / lerp(.08, .22, big));
+    float halfWidth = radius * (above < 2 * radius ? sqrt(head * (2 - head)) : lerp(.35, 1, tail)) + 1e-4;
+    float offset = (frac(c.x / COLUMN) - middle) * COLUMN / halfWidth;
     float soft = max(.6, pixel / halfWidth), shape = saturate((1 + soft * .5 - abs(offset)) / soft);
-    float streak = shape * amount * lerp(.5, 1, tail) * saturate(3 * halfWidth / pixel);
+    float streak = shape * amount * tail * saturate(3 * halfWidth / pixel) * (way < .35 + .65 * run);
 
     // Drops that stand still, only where they are larger than a pixel.
     float2 cell = c / BEAD, id = floor(cell);
-    float pick = hash(id + 17), radius = lerp(.18, .42, pick);
-    float2 from = (cell - id - .5 - (.5 - radius) * (float2(hash(id + 3), hash(id + 41)) * 2 - 1)) / radius;
+    float pick = hash(id + 17), spot = lerp(.18, .42, pick);
+    float2 from = (cell - id - .5 - (.5 - spot) * (float2(hash(id + 3), hash(id + 41)) * 2 - 1)) / spot;
     float bead = saturate(6 * (1 - dot(from, from))) * saturate(1.6 - pixel * 400) * (pick < run * .7) * (1 - streak);
 
-    // Tilt the normal across the streaks and around the drops, along the surface directions of c.
+    // Tilt the normal across running water and around the drops, along the surface directions of c.
     float3 r1 = cross(py, N), r2 = cross(N, px);
     float det = dot(px, r1);
-    float2 tilt = float2(clamp(offset, -1, 1) * streak * STREAK_TILT, 0) + from * bead * BEAD_TILT;
+    float2 tilt = float2(clamp(offset, -1, 1), head - 1) * streak * RUN_TILT + from * bead * BEAD_TILT;
     tilt *= (det < 0 ? -1 : 1) / max(abs(det), 1e-9);
     float3 slant = r1 * dot(tilt, float2(cx.x, cx.y)) + r2 * dot(tilt, float2(cy.x, cy.y));
     slant /= max(1, length(slant) * 1.4);
     o.normal.xyz = normalize(normal + float3(dot(slant, i.T), dot(slant, i.B), 0));
-    o.albedo.xyz *= 1 - STREAK_DARKENS * (1 - .4 * wet) * streak;
+    o.albedo.xyz *= 1 - RUN_DARKENS * (1 - .4 * wet) * streak;
     o.finish.x = lerp(o.finish.x, .97, max(streak, bead));
 }
 #endif
