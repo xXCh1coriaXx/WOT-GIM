@@ -55,7 +55,7 @@ class TrackMudTiles(unittest.TestCase):
             tiles.make_tiles(self.client)
         self.files[self.names[0]] = b"DDS " + bytes(200)
         self.pack("shared_content-part1.pkg", self.names)
-        with self.assertRaisesRegex(ValueError, "Unexpected ground texture format"):
+        with self.assertRaisesRegex(ValueError, "turn that option off"):
             tiles.make_tiles(self.client)
 
 

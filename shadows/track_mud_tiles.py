@@ -55,7 +55,7 @@ def _read_tiles(client: Path) -> dict[str, bytes]:
 def _chain(name: str, dds: bytes) -> np.ndarray:
     size = struct.unpack_from("<II", dds, 12)
     if dds[:4] != b"DDS " or size != (SIZE, SIZE) or dds[84:88] != b"DXT5" or len(dds) != 128 + CHAIN_BYTES:
-        raise ValueError(f"Unexpected ground texture format: {name}")
+        raise ValueError(f"3D mud and snow on tracks cannot read this game version's ground textures, turn that option off: {name}")
     return np.frombuffer(dds, np.uint8, offset=128).reshape(-1, 16)
 
 
@@ -77,7 +77,7 @@ def _tile(files: dict[str, bytes], colour: str, height: str, sign: int) -> tuple
 def _build(client: Path, _packages_seen: tuple[tuple[str, int, int], ...]) -> bytes:
     files = _read_tiles(client)
     tiles = [_tile(files, *tile) for tile in TILES]
-    data = b"".join((struct.pack("<4I", MAGIC, VERSION, len(TILES), TILE_BYTES),
+    data = b"".join((file_header(),
                      *(header for header, _ in tiles), *(body for _, body in tiles)))
     if len(data) != FILE_BYTES:
         raise ValueError("3D track mud textures have the wrong size")
@@ -91,11 +91,14 @@ def make_tiles(client: Path) -> bytes:
                                 for path in _packages(client) for stat in (path.stat(),)))
 
 
+def file_header() -> bytes:
+    return struct.pack("<4I", MAGIC, VERSION, len(TILES), TILE_BYTES)
+
+
 def tiles_valid(path: Path) -> bool:
     """Whether the installed file is complete and of this version."""
     try:
         with path.open("rb") as handle:
-            return (struct.unpack("<4I", handle.read(16)) == (MAGIC, VERSION, len(TILES), TILE_BYTES)
-                    and path.stat().st_size == FILE_BYTES)
-    except (OSError, struct.error):
+            return handle.read(16) == file_header() and path.stat().st_size == FILE_BYTES
+    except OSError:
         return False

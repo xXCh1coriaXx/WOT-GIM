@@ -82,6 +82,7 @@ _MAX_SPEED = 40.0  # m/s; faster than this is a teleport or a replay seek
 _UNSEEN_SPEED = 3.0  # m/s assumed for a vehicle that was out of sight
 _UNSEEN_METRES = 150.0
 _CHECKPOINT_SECONDS = 5.0
+_CLOCK_JITTER = 0.5  # seconds the server clock may step back without it being a replay seek
 
 
 def shm_mapping_name(pid=None):
@@ -175,6 +176,8 @@ class VehicleState(object):
     def advance(self, now, pose, contact, grounds, kinds, water, snow):
         """Add the distance since the last pose. grounds, kinds and contact hold a left and a right value."""
         if now < self.pose_time:
+            if self.pose_time - now < _CLOCK_JITTER:
+                return  # the server clock was corrected, not a replay seek
             self.rewind(now)
         last, elapsed = self.pose, now - self.pose_time
         self.pose = pose
@@ -289,6 +292,7 @@ class Tracker(object):
         self.states = {}
         self.sent = {}  # vehicle id: wall time, x, y, z
         self.ticks = 0
+        self.failed = False
         try:
             preset, color = _read_map_dirt(geometry)
         except Exception:
@@ -306,8 +310,11 @@ class Tracker(object):
         for vehicle in list(player.vehicles):
             try:
                 row = self._vehicle(vehicle, now, wall, own, sent, player)
-            except Exception:
-                continue  # it is leaving the world
+            except Exception as exc:  # usually it is leaving the world
+                if not self.failed:
+                    self.failed = True
+                    LOG_WARNING('[WOT-GIM] Track mud: skipped a vehicle: %r' % (exc,))
+                continue
             if row is not None:
                 rows.append(row)
         self.sent = sent

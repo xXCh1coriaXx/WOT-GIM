@@ -190,6 +190,7 @@ void STDMETHODCALLTYPE ProxyContext::PSSetShader(
 
 void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
     UINT IndexCount, UINT StartIndexLocation, INT BaseVertexLocation) {
+    if (m_trackMud) m_trackMud->Flush(m_real);
     if (m_sssState == 1 && !m_dynAtlasBound) {
         FlushOwnTankSSS();  // the dynamic-shadow run ended on this target
     }
@@ -219,7 +220,6 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
         m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation);
         ApplyScaledRS();
     }
-    if (m_trackMud) m_trackMud->Flush(m_real);
     auto* original = m_gradingBound ? m_device->BeforeGrading(m_real) : nullptr;
     DrawUnlessEmpty([&] { m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation); });
     if (m_trackMud) m_trackMud->AfterDraw(m_real, IndexCount, 1, StartIndexLocation, BaseVertexLocation, 0);
@@ -236,6 +236,7 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
 }
 
 void STDMETHODCALLTYPE ProxyContext::Draw(UINT VertexCount, UINT StartVertexLocation) {
+    if (m_trackMud) m_trackMud->Flush(m_real);
     if (m_sssState == 1 && !m_dynAtlasBound) {
         FlushOwnTankSSS();  // the dynamic-shadow run ended on this target
     }

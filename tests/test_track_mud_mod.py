@@ -138,6 +138,15 @@ class BuildupTests(unittest.TestCase):
         state.advance(-1.0, (0.0, 0.0, 0.0, 0.0), **LAND)
         self.assertEqual(state.sides[0].link, 0.0)
 
+    def test_small_clock_corrections_do_not_reset_the_deposit(self):
+        state = tm.VehicleState()
+        now, z = drive(state, 30.0)
+        before = state.sides[0].values()
+        state.advance(state.pose_time - 0.1, (0.0, 0.0, z, 0.0), **LAND)
+        self.assertEqual(state.sides[0].values(), before)
+        drive(state, 10.0, now, z)
+        self.assertGreater(state.sides[0].link, before[0])
+
     def test_vehicle_first_seen_late_has_already_driven(self):
         arena = SimpleNamespace(period=3, periodEndTime=1000.0, periodLength=900.0)
         self.assertEqual(tm._unseen_metres(arena, 100.0), 0.0)

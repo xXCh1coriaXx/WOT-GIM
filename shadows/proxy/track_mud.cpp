@@ -24,7 +24,7 @@ constexpr float kMatchDistance = 4.0f;       // metres between a draw and its ve
 constexpr float kLodPixels[kLods] = {110, 45, 18};  // pixels per metre above which each level is used
 constexpr uint32_t kFadeInMs = 1500;         // a mesh that arrives late grows in
 constexpr uint32_t kBandsWaitMs = 3000;      // links wait this long for their wheels, which decide where clumps get rolled flat
-constexpr uint32_t kStaleMs = 2000, kReleaseMs = 15000, kOpenRetryMs = 1000;
+constexpr uint32_t kStaleMs = 2000, kReleaseMs = 15000, kOpenRetryMs = 1000, kRetryMs = 500;
 constexpr uint32_t kMaxCapture = 8u << 20;
 
 constexpr uint32_t kTileMagic = 0x54544757u;  // "WGTT", written by shadows/track_mud_tiles.py
@@ -171,6 +171,7 @@ struct Shape {
     uint32_t seenMs = 0;
     uint32_t vehicles[8] = {};  // some that use it
     uint32_t vehicleCount = 0;
+    int failures = 0;
     enum Stage { New, CopyIndices, CopyVertices, CopyInstances, Reading, Ready, Unusable };
     volatile LONG stage = New;
     ID3D11Buffer* staging = nullptr;
@@ -218,7 +219,9 @@ struct State {
     uint32_t session = 0;
     uint32_t material = 0;
 
+    static constexpr size_t kMaxShapes = 512;
     std::vector<Shape*> shapes;
+    bool full = false;
     uint32_t nextCaptureMs = 0;
 
     // Worker
@@ -250,6 +253,7 @@ struct State {
     } raster[4] = {};
     uint32_t nextRaster = 0;
 
+    explicit State(ID3D11Device* d) : device(d) { device->AddRef(); }
     ~State() {
         ClearShapes();
         for (int i = 0; i < 2; ++i) {
@@ -264,6 +268,7 @@ struct State {
         }
         SafeRelease(constants);
         SafeRelease(sampler);
+        SafeRelease(device);
         if (view) UnmapViewOfFile(const_cast<uint8_t*>(view));
         if (mapping) CloseHandle(mapping);
         if (wake) CloseHandle(wake);
@@ -293,6 +298,7 @@ struct State {
             }
         }
         shapes.clear();
+        full = false;
         ReleaseSRWLockExclusive(&lock);
     }
 
@@ -530,7 +536,11 @@ struct State {
                 return s;
             }
         }
-        if (shapes.size() >= 512) return nullptr;
+        if (shapes.size() >= kMaxShapes) {
+            if (!full) ProxyLog(1, "Track mud: over %u different parts this battle, further ones stay stock", static_cast<unsigned>(kMaxShapes));
+            full = true;
+            return nullptr;
+        }
         Shape* s = new Shape;
         s->kind = kind;
         s->vb = vb;
@@ -566,6 +576,8 @@ struct State {
     // `instances` is where this draw keeps its links' places, for the distance between two links.
     void Capture(ID3D11DeviceContext* ctx, Shape& s, uint32_t now, ID3D11Buffer* instanceVb, UINT instanceOffset, UINT instances) {
         if (s.stage >= Shape::Reading || static_cast<int32_t>(now - nextCaptureMs) < 0) return;
+        // The distance between links needs several of them, so wait for a draw that has enough.
+        if (s.stage == Shape::CopyVertices && s.kind == Kind::Link && instances < 8) return;
         bool ok = true;
         const UINT stride = s.kind == Kind::Link ? kLinkStride : kWheelStride;
         if (s.stage == Shape::New) {
@@ -602,7 +614,7 @@ struct State {
                     s.stage = Shape::Reading;
                     Queue({Job::ReadWheels, &s, 0, 0}, true);
                 } else {
-                    ok = instances >= 8 && CopyRange(ctx, s, instanceVb, instanceOffset, static_cast<uint64_t>(instances) * kInstanceStride);
+                    ok = CopyRange(ctx, s, instanceVb, instanceOffset, static_cast<uint64_t>(instances) * kInstanceStride);
                     if (ok) s.stage = Shape::CopyInstances;
                 }
             } else if (ok) {
@@ -626,7 +638,8 @@ struct State {
         if (!ok) {
             ProxyLog(2, "Track mud: no clumps for a %s part of %u triangles, step %ld, %u links", s.kind == Kind::Link ? "track" : "wheel", s.count / 3, static_cast<long>(s.stage), instances);
             SafeRelease(s.staging);
-            s.stage = Shape::Unusable;
+            nextCaptureMs = now + kRetryMs;
+            s.stage = ++s.failures < 3 ? Shape::New : Shape::Unusable;
         }
     }
 
@@ -714,15 +727,17 @@ void Pass::RegisterVertexShader(const void* code, SIZE_T size, ID3D11VertexShade
     if (kind == Kind::None) return;
     AcquireSRWLockExclusive(&m_lock);
     const LONG n = m_shaderCount;
-    bool known = n >= kMaxShaders;
+    bool known = false;
     for (LONG i = 0; i < n; ++i) known |= m_shaders[i].shader == shader;
-    if (!known) {
+    const bool added = !known && n < kMaxShaders;
+    if (added) {
         shader->AddRef();
         m_shaders[n] = {shader, kind};
         InterlockedExchange(&m_shaderCount, n + 1);
     }
     ReleaseSRWLockExclusive(&m_lock);
-    ProxyLog(1, "Track mud: %s vertex shader found (%ld)", kind == Kind::Link ? "track" : "wheel", static_cast<long>(n + 1));
+    if (added) ProxyLog(1, "Track mud: %s vertex shader found (%ld)", kind == Kind::Link ? "track" : "wheel", static_cast<long>(n + 1));
+    else if (!known) ProxyLog(1, "Track mud: too many vertex shaders, parts drawn with this one stay stock");
 }
 
 void Pass::Release() {
@@ -741,7 +756,8 @@ void Pass::Release() {
     m_shaderCount = 0;
     m_kind = Kind::None;
     m_vehicle = nullptr;
-    m_mapped = m_held = nullptr;
+    m_mapped = nullptr;
+    SafeRelease(m_held);
 }
 
 void Pass::BindShader(ID3D11Device* device, ID3D11DeviceContext* ctx, ID3D11VertexShader* shader) {
@@ -758,8 +774,7 @@ void Pass::BindShader(ID3D11Device* device, ID3D11DeviceContext* ctx, ID3D11Vert
     }
     if (kind == Kind::None) return;
     if (!m_state) {
-        m_state = new State;
-        m_state->device = device;
+        m_state = new State(device);
         m_state->uploadHere = (device->GetCreationFlags() & D3D11_CREATE_DEVICE_SINGLETHREADED) != 0;
     }
     if (!m_state->Read(GetTickCount())) return;
@@ -814,6 +829,7 @@ bool Pass::UnmappingSlow(ID3D11DeviceContext* ctx) {
         return false;
     }
     if (!m_bones) {
+        FlushSlow(ctx);  // only one buffer waits at a time
         m_held = resource;
         m_held->AddRef();
         m_heldData = data;

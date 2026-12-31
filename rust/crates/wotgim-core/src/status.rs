@@ -1136,6 +1136,27 @@ fn dll_install_state(installed_path: &Path, dist_path: &Path, ini_name: &str) ->
     if is_our_dll(installed_path, ini_name) { ("outdated", false, true) } else { ("unrecognized", false, false) }
 }
 
+// As in shadows/track_mud_tiles.py.
+const TRACK_MUD_FILE_BYTES: u64 = 7_318_496;
+
+fn track_mud_header() -> [u8; 16] {
+    let mut header = [0; 16];
+    for (to, value) in header.chunks_exact_mut(4).zip([0x5454_4757u32, 1, 5, 1_463_664]) {
+        to.copy_from_slice(&value.to_le_bytes());
+    }
+    header
+}
+
+/// Whether the installed ground textures are complete and of this version.
+fn track_mud_tiles_valid(path: &Path) -> bool {
+    let mut header = [0; 16];
+    File::open(path).is_ok_and(|mut file| {
+        file.metadata().is_ok_and(|m| m.len() == TRACK_MUD_FILE_BYTES)
+            && file.read_exact(&mut header).is_ok()
+            && header == track_mud_header()
+    })
+}
+
 fn inspect_native_shadow(
     game_dir: &str,
     shadows: &Map<String, Value>,
@@ -1230,7 +1251,7 @@ fn inspect_native_shadow(
     let ini_sniper_shadow_focus = ini_on("SniperShadowFocus", 1);
     let ini_own_tank_sss = ini_on("OwnTankSSS", 0);
     // The proxy keeps the stock look without the ground textures that Apply makes.
-    let ini_track_mud = ini_on("TrackMud", 0) && proxy_ini_path.with_file_name("eu_shadow_track_mud.bin").is_file();
+    let ini_track_mud = ini_on("TrackMud", 0) && track_mud_tiles_valid(&proxy_ini_path.with_file_name("eu_shadow_track_mud.bin"));
     let ini_fast_taa = ini_on("FastTAA", 0);
     let ini_taa_sharpness = i64::from(ini_int("TAASharpness", 0).min(10));
     // The proxy ignores the parts unless SSRv34 is on.
@@ -2756,7 +2777,12 @@ mod tests {
         let ini = fs::read_to_string(win64.join("eu_shadow_proxy.ini")).unwrap();
         fs::write(win64.join("eu_shadow_proxy.ini"), ini + "TrackMud=1\n").unwrap();
         assert_eq!(state(), (json!(false), json!("pending")));
-        fs::write(win64.join("eu_shadow_track_mud.bin"), b"tiles").unwrap();
+        let tiles = win64.join("eu_shadow_track_mud.bin");
+        fs::write(&tiles, b"damaged").unwrap();
+        assert_eq!(state(), (json!(false), json!("pending")));
+        fs::write(&tiles, track_mud_header()).unwrap();
+        assert_eq!(state(), (json!(false), json!("pending")));
+        fs::OpenOptions::new().write(true).open(&tiles).unwrap().set_len(TRACK_MUD_FILE_BYTES).unwrap();
         assert_eq!(state(), (json!(true), json!("applied")));
 
         let setup = setup_assessment(&json!({"game_dir": game_dir.to_string_lossy()}), &app_root, &tmp, false);

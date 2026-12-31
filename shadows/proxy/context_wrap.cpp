@@ -424,6 +424,7 @@ void STDMETHODCALLTYPE ProxyContext::IASetIndexBuffer(
 void STDMETHODCALLTYPE ProxyContext::DrawIndexedInstanced(
     UINT IndexCountPerInstance, UINT InstanceCount, UINT StartIndexLocation,
     INT BaseVertexLocation, UINT StartInstanceLocation) {
+    if (m_trackMud) m_trackMud->Flush(m_real);
     if (m_isImmediate) m_device->FlushTaa(m_real);
     if (m_sssState == 1) {
         FlushOwnTankSSS();
@@ -433,7 +434,6 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexedInstanced(
             IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
         ApplyScaledRS();
     }
-    if (m_trackMud) m_trackMud->Flush(m_real);
     DrawUnlessEmpty([&] {
         m_real->DrawIndexedInstanced(
             IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
@@ -445,6 +445,7 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexedInstanced(
 
 void STDMETHODCALLTYPE ProxyContext::DrawInstanced(
     UINT VertexCountPerInstance, UINT InstanceCount, UINT StartVertexLocation, UINT StartInstanceLocation) {
+    if (m_trackMud) m_trackMud->Flush(m_real);
     if (m_isImmediate) m_device->FlushTaa(m_real);
     if (m_sssState == 1) {
         FlushOwnTankSSS();
@@ -460,6 +461,7 @@ void STDMETHODCALLTYPE ProxyContext::DrawInstanced(
 
 void STDMETHODCALLTYPE ProxyContext::GSSetConstantBuffers(
     UINT StartSlot, UINT NumBuffers, ID3D11Buffer* const* ppConstantBuffers) {
+    if (m_trackMud) m_trackMud->Flush(m_real);
     m_real->GSSetConstantBuffers(StartSlot, NumBuffers, ppConstantBuffers);
 }
 
@@ -626,30 +628,35 @@ void STDMETHODCALLTYPE ProxyContext::SOSetTargets(
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawAuto() {
+    if (m_trackMud) m_trackMud->Flush(m_real);
     if (m_isImmediate) m_device->FlushTaa(m_real);
     DrawUnlessEmpty([&] { m_real->DrawAuto(); });
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawIndexedInstancedIndirect(
     ID3D11Buffer* pBufferForArgs, UINT AlignedByteOffsetForArgs) {
+    if (m_trackMud) m_trackMud->Flush(m_real);
     if (m_isImmediate) m_device->FlushTaa(m_real);
     DrawUnlessEmpty([&] { m_real->DrawIndexedInstancedIndirect(pBufferForArgs, AlignedByteOffsetForArgs); });
 }
 
 void STDMETHODCALLTYPE ProxyContext::DrawInstancedIndirect(
     ID3D11Buffer* pBufferForArgs, UINT AlignedByteOffsetForArgs) {
+    if (m_trackMud) m_trackMud->Flush(m_real);
     if (m_isImmediate) m_device->FlushTaa(m_real);
     DrawUnlessEmpty([&] { m_real->DrawInstancedIndirect(pBufferForArgs, AlignedByteOffsetForArgs); });
 }
 
 void STDMETHODCALLTYPE ProxyContext::Dispatch(
     UINT ThreadGroupCountX, UINT ThreadGroupCountY, UINT ThreadGroupCountZ) {
+    if (m_trackMud) m_trackMud->Flush(m_real);
     if (m_isImmediate) m_device->FlushPasses(m_real);
     m_real->Dispatch(ThreadGroupCountX, ThreadGroupCountY, ThreadGroupCountZ);
 }
 
 void STDMETHODCALLTYPE ProxyContext::DispatchIndirect(
     ID3D11Buffer* pBufferForArgs, UINT AlignedByteOffsetForArgs) {
+    if (m_trackMud) m_trackMud->Flush(m_real);
     if (m_isImmediate) m_device->FlushPasses(m_real);
     m_real->DispatchIndirect(pBufferForArgs, AlignedByteOffsetForArgs);
 }
@@ -724,6 +731,7 @@ void STDMETHODCALLTYPE ProxyContext::RSSetScissorRects(UINT NumRects, const D3D1
 void STDMETHODCALLTYPE ProxyContext::CopySubresourceRegion(
     ID3D11Resource* pDstResource, UINT DstSubresource, UINT DstX, UINT DstY, UINT DstZ,
     ID3D11Resource* pSrcResource, UINT SrcSubresource, const D3D11_BOX* pSrcBox) {
+    if (m_trackMud) m_trackMud->Flush(m_real);
     if (m_isImmediate) m_device->FlushTaa(m_real);
     if (m_isImmediate) m_device->ResourceWritten(pDstResource);
     m_upload.invalidate(pDstResource);
@@ -741,6 +749,7 @@ void STDMETHODCALLTYPE ProxyContext::CopySubresourceRegion(
 }
 
 void STDMETHODCALLTYPE ProxyContext::CopyResource(ID3D11Resource* pDstResource, ID3D11Resource* pSrcResource) {
+    if (m_trackMud) m_trackMud->Flush(m_real);
     if (m_isImmediate) m_device->FlushTaa(m_real);
     if (m_isImmediate) m_device->ResourceWritten(pDstResource);
     m_upload.invalidate(pDstResource);
@@ -753,6 +762,7 @@ void STDMETHODCALLTYPE ProxyContext::CopyResource(ID3D11Resource* pDstResource, 
 void STDMETHODCALLTYPE ProxyContext::UpdateSubresource(
     ID3D11Resource* pDstResource, UINT DstSubresource, const D3D11_BOX* pDstBox,
     const void* pSrcData, UINT SrcRowPitch, UINT SrcDepthPitch) {
+    if (m_trackMud) m_trackMud->Flush(m_real);
     if (m_isImmediate) m_device->ResourceWritten(pDstResource);
     if (m_isImmediate) m_device->GradingCopy().BeforeUpdate(m_real, pDstResource);
     if (m_isImmediate) m_device->Uploads().Written(pDstResource);
@@ -774,6 +784,7 @@ void STDMETHODCALLTYPE ProxyContext::UpdateSubresource(
 
 void STDMETHODCALLTYPE ProxyContext::CopyStructureCount(
     ID3D11Buffer* pDstBuffer, UINT DstAlignedByteOffset, ID3D11UnorderedAccessView* pSrcView) {
+    if (m_trackMud) m_trackMud->Flush(m_real);
     m_upload.invalidate(pDstBuffer);
     m_real->CopyStructureCount(pDstBuffer, DstAlignedByteOffset, pSrcView);
 }
@@ -829,6 +840,7 @@ void STDMETHODCALLTYPE ProxyContext::ResolveSubresource(
 
 void STDMETHODCALLTYPE ProxyContext::ExecuteCommandList(
     ID3D11CommandList* pCommandList, WINBOOL RestoreContextState) {
+    if (m_trackMud) m_trackMud->Flush(m_real);
     if (m_isImmediate) m_device->FlushPasses(m_real);
     if (m_isImmediate) m_device->EmptyPasses().DropAll(m_real);
     if (m_isImmediate) m_device->UnreadCopy().BeforeCommandList(m_real);
@@ -840,6 +852,7 @@ void STDMETHODCALLTYPE ProxyContext::ExecuteCommandList(
     FlushOwnTankSSS();
     m_real->ExecuteCommandList(pCommandList, RestoreContextState);
     if (!RestoreContextState) {
+        if (m_trackMud) m_trackMud->BindShader(m_device->Real(), m_real, nullptr);
         if (m_isImmediate) m_device->EmptyPasses().EndFrame(m_real);
         if (m_isImmediate) m_device->GradingCopy().BindShader(nullptr);
         if (m_isImmediate) m_device->WaterSkip().EndFrame(m_real);
@@ -869,6 +882,7 @@ void STDMETHODCALLTYPE ProxyContext::HSSetSamplers(
 
 void STDMETHODCALLTYPE ProxyContext::HSSetConstantBuffers(
     UINT StartSlot, UINT NumBuffers, ID3D11Buffer* const* ppConstantBuffers) {
+    if (m_trackMud) m_trackMud->Flush(m_real);
     m_real->HSSetConstantBuffers(StartSlot, NumBuffers, ppConstantBuffers);
 }
 
@@ -889,6 +903,7 @@ void STDMETHODCALLTYPE ProxyContext::DSSetSamplers(
 
 void STDMETHODCALLTYPE ProxyContext::DSSetConstantBuffers(
     UINT StartSlot, UINT NumBuffers, ID3D11Buffer* const* ppConstantBuffers) {
+    if (m_trackMud) m_trackMud->Flush(m_real);
     m_real->DSSetConstantBuffers(StartSlot, NumBuffers, ppConstantBuffers);
 }
 
@@ -917,6 +932,7 @@ void STDMETHODCALLTYPE ProxyContext::CSSetSamplers(
 
 void STDMETHODCALLTYPE ProxyContext::CSSetConstantBuffers(
     UINT StartSlot, UINT NumBuffers, ID3D11Buffer* const* ppConstantBuffers) {
+    if (m_trackMud) m_trackMud->Flush(m_real);
     m_real->CSSetConstantBuffers(StartSlot, NumBuffers, ppConstantBuffers);
 }
 
@@ -1165,6 +1181,7 @@ void STDMETHODCALLTYPE ProxyContext::ClearState() {
 }
 
 void STDMETHODCALLTYPE ProxyContext::Flush() {
+    if (m_trackMud) m_trackMud->Flush(m_real);
     m_real->Flush();
 }
 

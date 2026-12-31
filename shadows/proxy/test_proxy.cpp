@@ -3878,6 +3878,51 @@ int MudDraw(MudRig& rig, bool wheels, bool dissolve, bool colourPass, MudPicture
     return 0;
 }
 
+// Wheel constants wait for the bones. Whatever the game does instead, they must arrive as written.
+int CheckMudOrder(MudRig& rig) {
+    struct Extra {
+        ID3D11Buffer *second = nullptr, *staging = nullptr;
+        ~Extra() {
+            SafeRelease(second);
+            SafeRelease(staging);
+        }
+    } extra;
+    D3D11_BUFFER_DESC desc = {};
+    rig.globals[1]->GetDesc(&desc);
+    CHECK_HR(rig.device->CreateBuffer(&desc, nullptr, &extra.second), "Second wheel constants failed");
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    CHECK_HR(rig.device->CreateBuffer(&desc, nullptr, &extra.staging), "Constants staging failed");
+    const auto write = [&](ID3D11Buffer* buffer, float value) {
+        return MudWrite(rig, buffer, 672, [&](float* f) { f[0] = f[140] = f[141] = value; });
+    };
+    const auto holds = [&](ID3D11Buffer* buffer, float value) {
+        rig.ctx->CopyResource(extra.staging, buffer);
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        if (FAILED(rig.ctx->Map(extra.staging, 0, D3D11_MAP_READ, 0, &mapped))) return false;
+        const float* f = static_cast<const float*>(mapped.pData);
+        const bool same = f[0] == value && f[140] == value && f[141] == value;
+        rig.ctx->Unmap(extra.staging, 0);
+        return same;
+    };
+    const auto bones = [&] { return MudWrite(rig, rig.bones, 12288, [](float*) {}); };
+    MudPublish(rig, .4f, 1);
+    Sleep(40);  // ticks last up to 16 ms
+    rig.ctx->VSSetShader(rig.vs[1], nullptr, 0);
+
+    CHECK(write(rig.globals[1], .75f) && write(extra.second, .5f), "Writing two wheel constants failed");
+    CHECK(holds(rig.globals[1], .75f) && holds(extra.second, .5f), "One of two wheel constants was lost");
+    CHECK(write(rig.globals[1], .25f) && write(extra.second, .125f) && bones(), "Writing wheels failed");
+    CHECK(holds(rig.globals[1], .25f) && holds(extra.second, .125f), "Wheel constants were lost before the bones");
+    CHECK(bones() && write(rig.globals[1], .625f), "Writing the bones first failed");
+    rig.ctx->Draw(3, 0);
+    CHECK(holds(rig.globals[1], .625f), "Wheel constants written after the bones were lost");
+    CHECK(write(rig.globals[1], .875f) && write(rig.globals[1], 1), "Writing the same constants twice failed");
+    CHECK(holds(rig.globals[1], 1), "The second write of the same constants was lost");
+    return 0;
+}
+
 // expected: 1 clumps, 0 option off, 2 on but without the ground textures.
 int CheckTrackMud(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile, int expected) {
     MudRig rig;
@@ -4031,6 +4076,11 @@ int CheckTrackMud(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompil
     CHECK(now[0].clumps == 0 && now[1].clumps == 0, "A dissolving tank kept its clumps");
     if (draw(false, false)) return 1;
     CHECK(now[0].clumps == 0 && now[1].clumps == 0, "Clumps were drawn outside the colour pass");
+
+    if (CheckMudOrder(rig)) return 1;
+    MudPublish(rig, .4f, 1);
+    if (draw()) return 1;
+    CHECK(now[0].clumps > 0 && now[1].clumps > 0, "The clumps did not come back after unusual writes");
 
     MudPublish(rig, 1, 1, 5000);
     Sleep(40);  // ticks last up to 16 ms

@@ -1,4 +1,5 @@
 import itertools
+import os
 import tempfile
 import unittest
 import zipfile
@@ -11,6 +12,7 @@ from unified import unified_core as core  # noqa: E402
 from unified import verify_unified as vu  # noqa: E402
 from shadows import build as shadows_build  # noqa: E402
 from shadows import profile_apply as spg  # noqa: E402
+from shadows import track_mud_tiles  # noqa: E402
 from textures.scripts.wot_common import VRAM_PROFILES  # noqa: E402
 
 
@@ -208,9 +210,14 @@ class NativeFeatureTests(NativeFixture):
     def test_track_mud_needs_the_proxy_setting_and_the_ground_textures(self):
         caster = exe(state="CASTER_ONLY", caster_bias_scale=0.2, caster_fixed_cancel=0.0001)
         tiles = self.game / "win64/eu_shadow_track_mud.bin"
-        for wanted, installed, textures in itertools.product((False, True), repeat=3):
-            with self.subTest(wanted=wanted, installed=installed, textures=textures):
-                tiles.write_bytes(b"tiles") if textures else tiles.unlink(missing_ok=True)
+        for wanted, installed, content in itertools.product((False, True), (False, True), (None, b"damaged", "good")):
+            with self.subTest(wanted=wanted, installed=installed, content=content):
+                textures = content == "good"
+                tiles.unlink(missing_ok=True)
+                if content is not None:
+                    tiles.write_bytes(track_mud_tiles.file_header() if textures else content)
+                if textures:
+                    os.truncate(tiles, track_mud_tiles.FILE_BYTES)
                 shadows = cfg(universal_atlas=True, track_mud=wanted, cpu_opt=False)
                 feats, native = self.features(shadows, exe_info=caster, proxy=(True, True),
                                               ini_cfg=ini(enabled=True, track_mud=installed))

@@ -310,7 +310,9 @@ def _native_shadow_facts(
     exe_info = None
     ini_cfg = None
     # The proxy keeps the stock look without the ground textures that Apply makes.
-    track_mud_tiles = (client_path / "win64" / "eu_shadow_track_mud.bin").is_file()
+    from shadows.track_mud_tiles import tiles_valid
+
+    track_mud_tiles = tiles_valid(client_path / "win64" / "eu_shadow_track_mud.bin")
     inspect_failed = False
 
     if not blocked_reason and any_enabled and extend_shadow_detail and not universal_shadow_patch:

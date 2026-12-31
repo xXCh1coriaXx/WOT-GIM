@@ -16,7 +16,7 @@ game_data_cache.py: installed_override:17,is_stale:57,+3
 garage_sync/attachments.py: clear_attachment_discovery_cache:389,resolve_attachment_assets:402
 garage_sync/mod_wotgim_garage.py: init:312,fini:325
 garage_sync/mod_wotgim_own_tank.py: shm_mapping_name:78,merge_bounds:106,+6
-garage_sync/mod_wotgim_track_mud.py: shm_mapping_name:87,map_material:96,+7
+garage_sync/mod_wotgim_track_mud.py: shm_mapping_name:88,map_material:97,+7
 garage_sync/py27_pyc.py: check_py27_source_syntax:18,build_py27_exec_pyc:85
 garage_sync/reader.py: parse_account_identity:37,load_garage_snapshot_status:108,+4
 inspector/capture_api.py: capture_folder:21,picture:64,+2
@@ -42,7 +42,7 @@ setup_assistant.py: directml_version:55,webview2_version:77,+5
 types.py: ShadowsConfig:6,Config:31,+2
 unified_core.py: main:110
 uninstall_restore.py: read_applied_clients:11,drop_undo_files:22,+1
-verify_unified.py: get_git_info:93,get_unified_status:641,+2
+verify_unified.py: get_git_info:93,get_unified_status:643,+2
 worker.py: build_parser:1104,main:1181
 
 ## textures/scripts/
@@ -84,7 +84,7 @@ proxy_config.py: ProxySettings:50,load_ini:83,+1
 resource_probe.py: compile_resource_probe:43
 shadow_kernel.py: FilterRegisters:41,StockLayout:62,+3
 trace_analyze.py: fnv1a64:7,dxbc_blobs:14
-track_mud_tiles.py: make_tiles:87,tiles_valid:94
+track_mud_tiles.py: make_tiles:87,file_header:94,+1
 validate_shader.py: check_bindings:31,shader_validator:37
 wet_shading.py: is_wet:306,patch_wet_dxbc:321
 wet_tanks.py: soak_preset:31,make_wet_tank_presets:61
