@@ -1147,6 +1147,9 @@ fn track_mud_header() -> [u8; 16] {
     header
 }
 
+/// The proxy starts a new log at 512 KB, so this covers all of it in practice.
+const TRACK_MUD_LOG_BYTES: u64 = 1 << 20;
+
 /// Whether the installed ground textures are complete and of this version.
 fn track_mud_tiles_valid(path: &Path) -> bool {
     let mut header = [0; 16];
@@ -1154,6 +1157,42 @@ fn track_mud_tiles_valid(path: &Path) -> bool {
         file.metadata().is_ok_and(|m| m.len() == TRACK_MUD_FILE_BYTES)
             && file.read_exact(&mut header).is_ok()
             && header == track_mud_header()
+    })
+}
+
+/// What the proxy last logged about 3D track mud, in plain words. None if the DLL or the ground textures were written after the log.
+fn track_mud_last_status(win64: &Path) -> Option<&'static str> {
+    let modified = |name: &str| fs::metadata(win64.join(name)).and_then(|m| m.modified()).ok();
+    let log = modified("eu_shadow_proxy.log")?;
+    if ["eu_shadow_track_mud.bin", "d3d11.dll"].iter().any(|name| modified(name).is_none_or(|applied| applied > log)) {
+        return None;
+    }
+    let mut file = File::open(win64.join("eu_shadow_proxy.log")).ok()?;
+    let length = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(length.saturating_sub(TRACK_MUD_LOG_BYTES))).ok()?;
+    let mut bytes = Vec::new();
+    file.take(TRACK_MUD_LOG_BYTES).read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let code = text.lines().rev().find_map(|line| line.split_once("Track mud status: "))?.1.trim();
+    // kStatusNames in shadows/proxy/track_mud.cpp, and the two start lines in config.cpp.
+    Some(match code {
+        "started" => "the game started, but no battle was seen",
+        "inactive" => "off, because of safe mode or an unsupported game version",
+        "no-mod" => "no data from the in-game mod",
+        "wrong-data" => "the in-game mod and the graphics DLL don't match",
+        "waiting" => "ready, but no battle was seen",
+        "stale" => "the in-game mod stopped sending data",
+        "no-shader" => "the game's track shaders weren't recognized",
+        "no-draw" => "no tracks were drawn",
+        "no-tank" => "tracks were drawn, but matched no tank",
+        "wrong-pass" => "tracks were drawn in an unexpected way",
+        "building" => "still preparing the mud",
+        "no-mesh" => "the mud couldn't be prepared",
+        "clean" => "ready, but the tracks near you were clean",
+        "drawing" => "mud was drawn",
+        "no-textures" => "the ground textures could not be loaded, apply again",
+        "failed" => "the graphics card refused the effect",
+        _ => return None,
     })
 }
 
@@ -1395,6 +1434,8 @@ fn inspect_native_shadow(
         } else {
             ("off", "Not turned on")
         };
+        let last = if *key == "track_mud" && st == "applied" { track_mud_last_status(&win64) } else { None };
+        let detail = last.map_or_else(|| detail.to_owned(), |last| format!("{detail}. Last game: {last}."));
         feature_states.insert((*key).to_string(), json!({"state": st, "detail": detail}));
     }
 
@@ -2784,6 +2825,47 @@ mod tests {
         assert_eq!(state(), (json!(false), json!("pending")));
         fs::OpenOptions::new().write(true).open(&tiles).unwrap().set_len(TRACK_MUD_FILE_BYTES).unwrap();
         assert_eq!(state(), (json!(true), json!("applied")));
+
+        // What the last game said about it.
+        let detail = || {
+            let (_, features) =
+                inspect_native_shadow(&game_dir.to_string_lossy(), &mud, "2.4.2.1", &manifest, &app_root);
+            features["track_mud"]["detail"].as_str().unwrap().to_owned()
+        };
+        let log = win64.join("eu_shadow_proxy.log");
+        let write_log = |text: &[u8], age: i64| {
+            fs::write(&log, text).unwrap();
+            let base = std::time::SystemTime::now() + Duration::from_secs(1000);
+            let time = if age >= 0 { base - Duration::from_secs(age as u64) } else { base };
+            fs::OpenOptions::new().write(true).open(&log).unwrap().set_modified(time).unwrap();
+        };
+        let line = |code: &str| format!("[02:40:05.777][L0][T18732] Track mud status: {code}\r\n");
+        let plain = "Active in the game";
+        assert_eq!(detail(), plain, "no log");
+        write_log((line("started") + &line("no-mod")).as_bytes(), 0);
+        assert_eq!(detail(), format!("{plain}. Last game: no data from the in-game mod."));
+        let mut bytes = (line("no-mod") + &line("drawing")).into_bytes();
+        bytes.extend_from_slice(b"\xff\xfe cut off");
+        write_log(&bytes, 0);
+        assert_eq!(detail(), format!("{plain}. Last game: mud was drawn."));
+        write_log(&bytes, 5000);
+        assert_eq!(detail(), plain, "a log older than the last Apply");
+        for text in ["", "Track mud status:", "[02:40:05.777][L0][T1] Track mud status: draw", "no status here\n"] {
+            write_log(text.as_bytes(), 0);
+            assert_eq!(detail(), plain, "{text:?}");
+        }
+        // Every status the proxy can write has a text.
+        let source = fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../shadows/proxy/track_mud.cpp"),
+        )
+        .unwrap();
+        let names = source.split_once("kStatusNames[] = {").unwrap().1.split_once("};").unwrap().0;
+        let codes: Vec<&str> = names.split('"').skip(1).step_by(2).filter(|code| !code.is_empty()).collect();
+        assert_eq!(codes.len(), 14);
+        for code in codes.into_iter().chain(["started", "inactive"]) {
+            write_log(line(code).as_bytes(), 0);
+            assert_ne!(detail(), plain, "{code}");
+        }
 
         let setup = setup_assessment(&json!({"game_dir": game_dir.to_string_lossy()}), &app_root, &tmp, false);
         assert!(setup["items"].is_array());

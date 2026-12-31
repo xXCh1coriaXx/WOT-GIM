@@ -229,6 +229,23 @@ class TrackerTests(unittest.TestCase):
         scene = struct.unpack_from("<II7f", data, 32)
         return head, scene, [struct.unpack_from("<II13f", data, 80 + 64 * i) for i in range(head[6])]
 
+    def test_says_once_that_it_runs_and_once_per_battle_what_it_sees(self):
+        with mock.patch.object(tm, "LOG_WARNING") as log:
+            tm.init()
+            for unique_id in (1234, 1235):
+                self.player.arenaUniqueID = unique_id
+                for _ in range(120):
+                    self.now += 0.1
+                    self.pending()
+        self.assertEqual([call.args[0] for call in log.call_args_list],
+                         ["[WOT-GIM] Track mud: on"] + ["[WOT-GIM] Track mud: battle data running, sand, 2 tanks"] * 2)
+
+    def test_says_nothing_when_off(self):
+        with mock.patch.object(tm, "LOG_WARNING") as log, mock.patch.object(tm, "_switched_on", return_value=False):
+            tm.init()
+        log.assert_not_called()
+        self.assertIsNone(tm._publisher)
+
     def test_publishes_the_layout_the_proxy_reads(self):
         tm.init()
         head, _, _ = self.read()

@@ -532,6 +532,15 @@ test("Graphics: badges say which options change the game program; presets turn o
   ui.renderShadowFeatureChips();
   assert.match(chips.find((c) => c.dataset.shState === "water_effects").innerHTML, /pill-amber"[^>]*>Paused</);
 });
+test("Graphics: 3D track mud is offered once, on the Experimental tab, with its Compare button", () => {
+  const html = fs.readFileSync(path.join(import.meta.dirname, "../unified/gui_static/index.html"), "utf8");
+  const panels = html.split(/(?=<section\b[^>]*\brole="tabpanel")/);
+  const holding = (text) => panels.filter((panel) => panel.includes(text)).map((panel) => panel.match(/ id="([\w-]+)"/)[1]);
+  for (const text of ['data-option="track_mud"', 'id="shTrackMud"', 'id="compareMud"', 'data-sh-state="track_mud"']) {
+    assert.equal(html.split(text).length, 2, text);
+    assert.deepEqual(holding(text), ["gpanelExperimental"], text);
+  }
+});
 test("moving storage asks first, says it deletes the old copies, and changes nothing when declined", async () => {
   const { ui, context, page } = load();
   const calls = [];

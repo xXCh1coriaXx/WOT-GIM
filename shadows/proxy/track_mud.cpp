@@ -16,7 +16,8 @@ namespace {
 
 // The game's constant buffers. Checked against each shader's reflection data before it is used.
 constexpr UINT kLinkGlobals = 1888, kWheelGlobals = 672, kBonesSize = 12288;
-constexpr UINT kLinkWorldPosition = 64, kLinkDissolve = 1580, kLinkDirt = 1712, kLinkOffset = 1872;
+constexpr UINT kViewSize = 1184, kViewProjection = 384;
+constexpr UINT kLinkWorld = 16, kLinkWorldPosition = 64, kLinkDissolve = 1580, kLinkDirt = 1712, kLinkOffset = 1872;
 constexpr UINT kWheelDissolve = 428, kWheelDirt = 560;
 constexpr UINT kInstanceSlot = 9, kInstanceStride = 36, kLinkStride = 32, kWheelStride = 40;
 
@@ -24,7 +25,8 @@ constexpr float kMatchDistance = 4.0f;       // metres between a draw and its ve
 constexpr float kLodPixels[kLods] = {110, 45, 18};  // pixels per metre above which each level is used
 constexpr uint32_t kFadeInMs = 1500;         // a mesh that arrives late grows in
 constexpr uint32_t kBandsWaitMs = 3000;      // links wait this long for their wheels, which decide where clumps get rolled flat
-constexpr uint32_t kStaleMs = 2000, kReleaseMs = 15000, kOpenRetryMs = 1000, kRetryMs = 500;
+constexpr uint32_t kStaleMs = 2000, kExtrapolateMs = 200, kRollGapMs = 500, kReleaseMs = 15000, kOpenRetryMs = 1000, kRetryMs = 500;
+constexpr uint32_t kReportMs = 1000, kStatusHoldMs = 5000;
 constexpr uint32_t kMaxCapture = 8u << 20;
 
 constexpr uint32_t kTileMagic = 0x54544757u;  // "WGTT", written by shadows/track_mud_tiles.py
@@ -161,6 +163,16 @@ struct Built {
 };
 
 // A link or wheel mesh of the game, and what was built from it. Holds references, so a buffer's address stays unique.
+// The game keeps link 0 at the front and lets every link slide by less than one place before they all jump back.
+// This counts the jumps, so a deposit stays on its link while the track runs.
+struct Roll {
+    uint32_t track = 0;  // vehicle id and side
+    uint32_t seenMs = 0;
+    float link[4] = {};   // direction and centre of link 0: z, y
+    float place[3] = {};  // of the track in the world
+    UINT shift = 0;       // links that jumped back, below the number of links
+};
+
 struct Shape {
     Kind kind = Kind::None;
     ID3D11Buffer* vb = nullptr;
@@ -182,6 +194,7 @@ struct Shape {
     int corner[4] = {};  // wheels nearest the four corners
     Bands bands;
     Built built[2];  // others', own
+    std::vector<Roll> rolls;
     bool orphan = false;
 
     ~Shape() {
@@ -204,6 +217,15 @@ struct Job {
 
 }  // namespace
 
+// What is known about the effect, for the log. Within a battle only a later entry replaces an earlier one.
+enum class Status : uint8_t {
+    None, NoMod, WrongData, Waiting, Stale, NoShader, NoDraw, NoTank, WrongPass, Building, NoMesh, Clean, Drawing, NoTextures, Failed
+};
+constexpr const char* kStatusNames[] = {  // read by track_mud_last_status in wotgim-core/src/status.rs
+    "", "no-mod", "wrong-data", "waiting", "stale", "no-shader", "no-draw", "no-tank", "wrong-pass", "building", "no-mesh", "clean", "drawing",
+    "no-textures", "failed"
+};
+
 struct State {
     ID3D11Device* device = nullptr;
     bool uploadHere = false;  // the device was made for one thread
@@ -211,10 +233,14 @@ struct State {
     // Shared memory
     HANDLE mapping = nullptr;
     const volatile uint8_t* view = nullptr;
-    uint32_t nextOpenMs = 0, nextReadMs = 0, freshMs = 0;
+    // From now, not zero: half of all tick counts lie "before" zero, from 25 days after the start of Windows.
+    uint32_t nextOpenMs = GetTickCount(), nextReadMs = nextOpenMs, freshMs = nextOpenMs;
     Shm shm = {};
     bool fresh = false;
-    Vehicle vehicles[kMaxVehicles] = {};  // positions brought forward to now
+    bool old = false;
+    float ahead = 0;  // seconds since the mod's last positions, at most kExtrapolateMs: in a pause the tanks stop too
+    Vehicle vehicles[kMaxVehicles] = {};
+    float camera[4] = {};  // position and focal length of the view being drawn, 0 until seen
     uint32_t vehicleCount = 0;
     uint32_t session = 0;
     uint32_t material = 0;
@@ -222,7 +248,7 @@ struct State {
     static constexpr size_t kMaxShapes = 512;
     std::vector<Shape*> shapes;
     bool full = false;
-    uint32_t nextCaptureMs = 0;
+    uint32_t nextCaptureMs = GetTickCount();
 
     // Worker
     SRWLOCK lock = SRWLOCK_INIT;
@@ -252,6 +278,14 @@ struct State {
         ID3D11RasterizerState* culled;
     } raster[4] = {};
     uint32_t nextRaster = 0;
+
+    // Status: how far a draw has got in this battle, and what the log says
+    struct Progress {
+        bool bound, matched, inPass, ready, noMesh, drawn;
+    } progress = {};
+    bool broken = false;
+    Status logged = Status::None, pending = Status::None;
+    uint32_t pendingMs = 0;
 
     explicit State(ID3D11Device* d) : device(d) { device->AddRef(); }
     ~State() {
@@ -493,9 +527,10 @@ struct State {
         const uint64_t unixNow = UnixMs();
         const int64_t age = static_cast<int64_t>(unixNow - shm.timestampMs);
         fresh = shm.magic == kShmMagic && shm.version == kShmVersion && shm.pid == GetCurrentProcessId() && (shm.flags & kFlagActive) && tileState != 3 &&
-                shm.material < static_cast<uint32_t>(Material::Count) && age > -100 && age < static_cast<int64_t>(kStaleMs);
+                shm.material < static_cast<uint32_t>(Material::Count);
+        old = age >= static_cast<int64_t>(kStaleMs);  // a paused replay stops the mod but not the picture
         if (!fresh) {
-            // Paused or left the battle: keep the meshes for a while.
+            // Left the battle: keep the meshes for a while.
             if (!shapes.empty() && now - freshMs > kReleaseMs) ClearShapes();
             return false;
         }
@@ -504,22 +539,62 @@ struct State {
             ClearShapes();
             session = shm.session;
             material = shm.material;
+            progress = {};
+            pending = Status::None;
+            if (logged > Status::Waiting) logged = Status::Waiting;
         }
-        const float ahead = (age < 0 ? 0 : age > 400 ? 400 : age) * .001f;
+        ahead = age < 0 ? 0 : static_cast<float>(age < static_cast<int64_t>(kExtrapolateMs) ? age : kExtrapolateMs) * .001f;
         vehicleCount = shm.vehicleCount < kMaxVehicles ? shm.vehicleCount : kMaxVehicles;
-        for (uint32_t i = 0; i < vehicleCount; ++i) {
-            vehicles[i] = shm.vehicles[i];
-            for (int k = 0; k < 3; ++k) vehicles[i].position[k] += vehicles[i].velocity[k] * ahead;
-        }
+        memcpy(vehicles, shm.vehicles, vehicleCount * sizeof(Vehicle));
         return true;
+    }
+
+    Status Evaluate(bool anyShader) const {
+        if (!view) return Status::NoMod;
+        if (shm.magic != kShmMagic || shm.version != kShmVersion || shm.pid != GetCurrentProcessId()) return Status::WrongData;
+        if (!(shm.flags & kFlagActive)) return Status::Waiting;
+        if (broken) return Status::Failed;
+        if (tileState == 3) return Status::NoTextures;
+        if (shm.material >= static_cast<uint32_t>(Material::Count)) return Status::WrongData;
+        if (progress.drawn) return Status::Drawing;
+        if (old) return Status::Stale;
+        if (!anyShader) return Status::NoShader;
+        if (!progress.bound) return Status::NoDraw;
+        if (!progress.matched) return Status::NoTank;
+        if (!progress.inPass) return Status::WrongPass;
+        if (progress.ready) return Status::Clean;
+        return progress.noMesh ? Status::NoMesh : Status::Building;
+    }
+
+    // Once a second. Anything but the last three may just be on its way, so it has to last.
+    void Report(uint32_t now, bool anyShader) {
+        const Status status = Evaluate(anyShader);
+        if (status != pending) {
+            pending = status;
+            pendingMs = now;
+        }
+        if (status <= logged || (status < Status::Drawing && now - pendingMs < kStatusHoldMs)) return;
+        logged = status;
+        ProxyLog(0, "Track mud status: %s", kStatusNames[static_cast<size_t>(status)]);
     }
 
     const Vehicle* Nearest(const float at[3]) const {
         const Vehicle* best = nullptr;
         float bestSq = kMatchDistance * kMatchDistance;
         for (uint32_t i = 0; i < vehicleCount; ++i) {
-            float sq = 0;
-            for (int k = 0; k < 3; ++k) sq += (vehicles[i].position[k] - at[k]) * (vehicles[i].position[k] - at[k]);
+            // Anywhere between the last known place and the one it should have reached: a pause can come at any time.
+            float to[3], along = 0, length = 0, sq = 0;
+            for (int k = 0; k < 3; ++k) {
+                to[k] = at[k] - vehicles[i].position[k];
+                const float move = vehicles[i].velocity[k] * ahead;
+                along += to[k] * move;
+                length += move * move;
+            }
+            const float part = length > 0 ? Clamp01(along / length) : 0;
+            for (int k = 0; k < 3; ++k) {
+                const float d = to[k] - vehicles[i].velocity[k] * ahead * part;
+                sq += d * d;
+            }
             if (sq < bestSq) {
                 bestSq = sq;
                 best = &vehicles[i];
@@ -682,6 +757,75 @@ struct State {
     }
 
     // ---- drawing ----
+    // How many links jumped back on this track so far. `at` is where link 0 is stored.
+    UINT Shift(ID3D11DeviceContext* ctx, Shape& s, uint32_t track, uint32_t now, const float place[3], const float forward[3],
+               ID3D11Buffer* instanceVb, UINT at, UINT links) {
+        Roll* roll = nullptr;
+        for (Roll& r : s.rolls) {
+            if (r.track == track) roll = &r;
+        }
+        if (!roll) {
+            s.rolls.push_back({});
+            roll = &s.rolls.back();
+            roll->track = track;
+            roll->seenMs = now - kRollGapMs;
+        }
+        roll->shift %= links;
+        D3D11_BUFFER_DESC desc = {};
+        instanceVb->GetDesc(&desc);
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        // The game has just written the links here, so nothing waits. Without them the deposits keep their places.
+        if (desc.Usage != D3D11_USAGE_DYNAMIC || static_cast<uint64_t>(at) + kInstanceStride > desc.ByteWidth ||
+            FAILED(ctx->Map(instanceVb, 0, D3D11_MAP_WRITE_NO_OVERWRITE, 0, &mapped))) {
+            return roll->shift;
+        }
+        float link[5];  // direction z, y, unused, centre z, y
+        memcpy(link, static_cast<const uint8_t*>(mapped.pData) + at, sizeof(link));
+        ctx->Unmap(instanceVb, 0);
+
+        const float dir[2] = {link[0] + roll->link[0], link[1] + roll->link[1]};
+        const float length = hypotf(dir[0], dir[1]);
+        if (now - roll->seenMs < kRollGapMs && length > 0 && s.pitch > 0) {
+            const float slid = ((link[3] - roll->link[2]) * dir[0] + (link[4] - roll->link[3]) * dir[1]) / length;
+            float driven = 0;
+            for (int k = 0; k < 3; ++k) driven += (place[k] - roll->place[k]) * forward[k];
+            // Links run from the front over the top to the back, so driving forward moves them against their order.
+            const float jumped = (-driven - slid) / s.pitch;
+            if (fabsf(jumped) < 1000) {
+                const long count = static_cast<long>(links);
+                roll->shift = static_cast<UINT>(((static_cast<long>(roll->shift) + lroundf(jumped)) % count + count) % count);
+            }
+        }
+        roll->seenMs = now;
+        const float keep[4] = {link[0], link[1], link[3], link[4]};
+        memcpy(roll->link, keep, sizeof(keep));
+        memcpy(roll->place, place, sizeof(roll->place));
+        return roll->shift;
+    }
+
+    // Camera position and focal length from the view-projection matrix, as in track_mud.hlsl.
+    void SeeCamera(const uint8_t* data) {
+        float m[4][4];
+        memcpy(m, data + kViewProjection, sizeof(m));
+        float row[4][3];
+        for (int i = 0; i < 4; ++i) {
+            const float sign = i == 3 ? -1.f : 1.f;
+            row[i][0] = sign * m[i][0];
+            row[i][1] = sign * m[i][1];
+            row[i][2] = sign * m[i][3];
+        }
+        const auto det = [](const float* a, const float* b, const float* c) {
+            return a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+        };
+        const float whole = det(row[0], row[1], row[2]);
+        const float focal = sqrtf(m[0][1] * m[0][1] + m[1][1] * m[1][1] + m[2][1] * m[2][1]);
+        if (!(fabsf(whole) > 1e-6f) || !(focal > 0)) return;
+        camera[0] = det(row[3], row[1], row[2]) / whole;
+        camera[1] = det(row[0], row[3], row[2]) / whole;
+        camera[2] = det(row[0], row[1], row[3]) / whole;
+        camera[3] = focal;
+    }
+
     bool EnsurePipeline() {
         if (pipelineTried) return pipelineReady;
         pipelineTried = true;
@@ -757,6 +901,8 @@ void Pass::Release() {
     m_kind = Kind::None;
     m_vehicle = nullptr;
     m_mapped = nullptr;
+    m_view = nullptr;
+    SafeRelease(m_viewBuffer);
     SafeRelease(m_held);
 }
 
@@ -772,13 +918,27 @@ void Pass::BindShader(ID3D11Device* device, ID3D11DeviceContext* ctx, ID3D11Vert
     for (LONG i = 0; i < n; ++i) {
         if (m_shaders[i].shader == shader) kind = m_shaders[i].kind;
     }
-    if (kind == Kind::None) return;
+    if (kind == Kind::None) {
+        // Without a known shader the reason still has to reach the log.
+        if ((++m_binds & 63) == 0) Report(device, GetTickCount());
+        return;
+    }
+    const uint32_t now = GetTickCount();
+    Report(device, now);
+    if (!m_state->Read(now)) return;
+    m_state->progress.bound = true;
+    m_kind = kind;
+}
+
+void Pass::Report(ID3D11Device* device, uint32_t now) {
     if (!m_state) {
         m_state = new State(device);
         m_state->uploadHere = (device->GetCreationFlags() & D3D11_CREATE_DEVICE_SINGLETHREADED) != 0;
     }
-    if (!m_state->Read(GetTickCount())) return;
-    m_kind = kind;
+    if (static_cast<int32_t>(now - m_nextReportMs) < 0) return;
+    m_nextReportMs = now + kReportMs;
+    m_state->Read(now);
+    m_state->Report(now, m_shaderCount > 0);
 }
 
 void Pass::MappedSlow(ID3D11Resource* resource, void* data) {
@@ -814,8 +974,12 @@ float ReadFloat(const uint8_t* at) {
 
 }  // namespace
 
-bool Pass::UnmappingSlow(ID3D11DeviceContext* ctx) {
-    ID3D11Resource* const resource = m_mapped;
+bool Pass::UnmappingSlow(ID3D11DeviceContext* ctx, ID3D11Resource* resource) {
+    if (resource == m_view) {
+        m_view = nullptr;
+        m_state->SeeCamera(m_viewData);
+        return false;
+    }
     uint8_t* const data = m_data;
     m_mapped = nullptr;
     if (m_kind == Kind::Link) {
@@ -823,7 +987,17 @@ bool Pass::UnmappingSlow(ID3D11DeviceContext* ctx) {
         memcpy(at, data + kLinkWorldPosition, sizeof(at));
         m_vehicle = m_state->Nearest(at);
         if (!m_vehicle) return false;
-        m_side = ReadFloat(data + kLinkOffset) < 0 ? 0 : 1;
+        m_state->progress.matched = true;
+        const float offset = ReadFloat(data + kLinkOffset);
+        m_side = offset < 0 ? 0 : 1;
+        float axes[2][3];  // sideways and forward
+        memcpy(axes[0], data + kLinkWorld, sizeof(axes[0]));
+        memcpy(axes[1], data + kLinkWorld + 32, sizeof(axes[1]));
+        const float length = sqrtf(axes[1][0] * axes[1][0] + axes[1][1] * axes[1][1] + axes[1][2] * axes[1][2]);
+        for (int k = 0; k < 3; ++k) {
+            m_place[k] = at[k] + axes[0][k] * offset;
+            m_forward[k] = length > 0 ? axes[1][k] / length : 0;
+        }
         ScaleDirt(data + kLinkDirt, Clamp01(m_vehicle->links[m_side]));
         if (ReadFloat(data + kLinkDissolve) != 0) m_vehicle = nullptr;
         return false;
@@ -859,6 +1033,7 @@ bool Pass::UnmappingSlow(ID3D11DeviceContext* ctx) {
     }
     SafeRelease(vb);
     SafeRelease(ib);
+    if (m_vehicle) m_state->progress.matched = true;
     if (m_held && m_vehicle) {
         ScaleDirt(m_heldData + kWheelDirt, Clamp01(.5f * (m_vehicle->wheels[0] + m_vehicle->wheels[1])));
         m_dissolving = ReadFloat(m_heldData + kWheelDissolve) != 0;
@@ -888,7 +1063,11 @@ void Pass::AfterDrawSlow(ID3D11DeviceContext* ctx, UINT indexCount, UINT instanc
     ctx->OMGetRenderTargets(3, targets, nullptr);
     const bool gbuffer = targets[2] != nullptr;
     for (ID3D11RenderTargetView*& t : targets) SafeRelease(t);
-    if (!gbuffer || !state.EnsurePipeline() || !state.EnsureWorker()) return;
+    if (!gbuffer) return;
+    if (!state.EnsurePipeline() || !state.EnsureWorker()) {
+        state.broken = true;
+        return;
+    }
 
     ID3D11Buffer *vb = nullptr, *ib = nullptr, *instanceVb = nullptr;
     UINT vbStride = 0, vbOffset = 0, ibOffset = 0, instanceStride = 0, instanceOffset = 0;
@@ -900,9 +1079,11 @@ void Pass::AfterDrawSlow(ID3D11DeviceContext* ctx, UINT indexCount, UINT instanc
     const uint32_t now = GetTickCount();
     const int own = m_vehicle && m_vehicle->flags & kVehicleOwn ? 1 : 0;
     Built* built = nullptr;
+    Shape* shape = nullptr;
     if (vb && ib && vbStride == stride && format == DXGI_FORMAT_R16_UINT && (!link || (instanceVb && instanceStride == kInstanceStride))) {
         state.CheckTiles();
-        if (Shape* shape = state.Find(m_kind, vb, vbOffset, ib, ibOffset, start, indexCount, base)) {
+        shape = state.Find(m_kind, vb, vbOffset, ib, ibOffset, start, indexCount, base);
+        if (shape) {
             state.Capture(ctx, *shape, now, instanceVb, instanceOffset + startInstance * kInstanceStride, instances);
             if (m_vehicle) {
                 bool listed = false;
@@ -910,10 +1091,16 @@ void Pass::AfterDrawSlow(ID3D11DeviceContext* ctx, UINT indexCount, UINT instanc
                 if (!listed && shape->vehicleCount < ARRAYSIZE(shape->vehicles)) shape->vehicles[shape->vehicleCount++] = m_vehicle->id;
                 state.Request(*shape, own, now);
                 built = &shape->built[own];
+                state.progress.inPass = true;
+                state.progress.noMesh |= shape->stage == Shape::Unusable;
             }
         }
     }
     if (built && built->state == 2) built->state = state.Upload(*built) ? 3 : 4;
+    if (built) {
+        state.progress.ready |= built->state == 3;
+        state.progress.noMesh |= built->state == 4;
+    }
     if (state.uploadHere && state.tileState == 2 && !state.tiles[0] && !state.UploadTiles()) state.tileState = 3;
 
     float amounts[2];
@@ -924,9 +1111,25 @@ void Pass::AfterDrawSlow(ID3D11DeviceContext* ctx, UINT indexCount, UINT instanc
         D3D11_VIEWPORT viewport = {};
         UINT one = 1;
         ctx->RSGetViewports(&one, &viewport);
+        ID3D11Buffer* view = nullptr;
+        ctx->VSGetConstantBuffers(2, 1, &view);
+        if (view != m_viewBuffer) {
+            // Not read yet: the mod's camera has to do until the game writes this buffer again.
+            state.camera[3] = 0;
+            SafeRelease(m_viewBuffer);
+            D3D11_BUFFER_DESC desc = {};
+            if (view) view->GetDesc(&desc);
+            if (desc.ByteWidth == kViewSize) {
+                m_viewBuffer = view;
+                m_viewBuffer->AddRef();
+            }
+        }
+        SafeRelease(view);
         float sq = 0;
-        for (int k = 0; k < 3; ++k) sq += (vehicle.position[k] - state.shm.camera[k]) * (vehicle.position[k] - state.shm.camera[k]);
-        const float pixels = viewport.Height * .5f * state.shm.focal / sqrtf(sq > 1 ? sq : 1);
+        const bool seen = state.camera[3] > 0;  // the mod's camera stands still in a pause
+        const float* camera = seen ? state.camera : state.shm.camera;
+        for (int k = 0; k < 3; ++k) sq += (vehicle.position[k] - camera[k]) * (vehicle.position[k] - camera[k]);
+        const float pixels = viewport.Height * .5f * (seen ? state.camera[3] : state.shm.focal) / sqrtf(sq > 1 ? sq : 1);
         for (int l = 0; l < kLods && level < 0; ++l) {
             if (pixels > kLodPixels[l]) level = l;
         }
@@ -993,18 +1196,28 @@ void Pass::AfterDrawSlow(ID3D11DeviceContext* ctx, UINT indexCount, UINT instanc
             ctx->RSSetState(culled);
             if (link) {
                 // Every nth link shares a deposit: one draw per deposit that steps over n instances at a time.
-                const UINT batch = own ? kVariants : kVariants / 2;
-                for (UINT k = 0; k < batch && k < instances; ++k) {
-                    const Range& r = built->mesh.ranges[level][(k * (kVariants / batch) + static_cast<UINT>(m_side) * (kVariants / 2)) % kVariants];
-                    if (!r.upTo[bucket]) continue;
-                    const UINT step = kInstanceStride * batch, at = instanceOffset + kInstanceStride * (startInstance + k);
-                    ctx->IASetVertexBuffers(kInstanceSlot, 1, &instanceVb, &step, &at);
-                    ctx->DrawIndexedInstanced(r.upTo[bucket], (instances + batch - 1 - k) / batch, r.first, 0, 0);
+                // Counting starts at the link that was first when the track was first seen, so there are up to two runs.
+                const UINT batch = own ? kVariants : kVariants / 2, first = instanceOffset + kInstanceStride * startInstance;
+                const UINT shift = state.Shift(ctx, *shape, vehicle.id * 2 + static_cast<UINT>(m_side), now, m_place, m_forward, instanceVb, first, instances);
+                const bool closed = instances % batch == 0;  // the deposits repeat without a seam
+                const UINT runs[2][3] = {{0, closed ? instances : shift, instances - shift}, {shift, closed ? 0 : instances - shift, 0}};
+                for (const auto& [from, links, id] : runs) {
+                    for (UINT k = 0; k < batch && k < links; ++k) {
+                        const Range& r = built->mesh.ranges[level][((id + k) % batch * (kVariants / batch) + static_cast<UINT>(m_side) * (kVariants / 2)) % kVariants];
+                        if (!r.upTo[bucket]) continue;
+                        const UINT step = kInstanceStride * batch, at = first + kInstanceStride * (from + k);
+                        ctx->IASetVertexBuffers(kInstanceSlot, 1, &instanceVb, &step, &at);
+                        ctx->DrawIndexedInstanced(r.upTo[bucket], (links + batch - 1 - k) / batch, r.first, 0, 0);
+                        state.progress.drawn = true;
+                    }
                 }
                 ctx->IASetVertexBuffers(kInstanceSlot, 1, &instanceVb, &instanceStride, &instanceOffset);
             } else {
                 const Range& r = built->mesh.ranges[level][0];
-                if (r.upTo[bucket]) ctx->DrawIndexed(r.upTo[bucket], r.first, 0);
+                if (r.upTo[bucket]) {
+                    ctx->DrawIndexed(r.upTo[bucket], r.first, 0);
+                    state.progress.drawn = true;
+                }
             }
 
             ctx->RSSetState(gameRaster);

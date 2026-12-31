@@ -16,7 +16,7 @@ game_data_cache.py: installed_override:17,is_stale:57,+3
 garage_sync/attachments.py: clear_attachment_discovery_cache:389,resolve_attachment_assets:402
 garage_sync/mod_wotgim_garage.py: init:312,fini:325
 garage_sync/mod_wotgim_own_tank.py: shm_mapping_name:78,merge_bounds:106,+6
-garage_sync/mod_wotgim_track_mud.py: shm_mapping_name:88,map_material:97,+7
+garage_sync/mod_wotgim_track_mud.py: shm_mapping_name:90,map_material:99,+7
 garage_sync/py27_pyc.py: check_py27_source_syntax:18,build_py27_exec_pyc:85
 garage_sync/reader.py: parse_account_identity:37,load_garage_snapshot_status:108,+4
 inspector/capture_api.py: capture_folder:21,picture:64,+2

@@ -10,10 +10,11 @@
 - **Wet hulls last longer:** with **Water trails for every tank** on, a tank that leaves a ford dries over about a minute, exposed plates first and crevices last, instead of being dry after about 20 seconds. A tank standing in water stays wet. No GPU cost.
 - **Realistic wet tanks** (new, experimental, off by default; the running drops are not tried in the game yet): armor gets wet only as high as the water reached, with an uneven edge, and turns darker and glossier there. Drops of water start at seams, edges and fittings of painted hulls and run down over the decals, each with a short tail that fades behind it. After leaving the water the wet edge sinks and the drops thin out before the paint is dry. Decals also take on the finish of the paint below them, wet or dry, which should stop them from looking like they float. About 0.02 ms of GPU time for a tank deep in water, less while it dries, in captured frames (RX 9070 XT), about 50 MB more mod files.
 
-**3D mud, snow and sand on tracks** (new, experimental, off by default; not tried in the game yet)
+**3D mud, snow and sand on tracks** (new, experimental, off by default; drawn in a replay, movement and pause fixes not tried in the game yet)
 
 - Tracks and wheels start every battle clean and pick up chunks of the ground they drive over: mud, dry soil, snow mixed with dirt, or sand, depending on the map. Soft ground sticks most, hard ground only a little, and driving through water washes it off.
 - Your tank gets the full detail and other tanks a cheaper version that they share by tank type. It cost 0.02 to 0.09 ms of GPU time on four saved frames. Needs **High-resolution shadows**.
+- The switch is on **Graphics > Experimental**. After a game, its status tooltip says whether mud was drawn, or what was missing.
 
 **Performance and fixes** (not tried in the game yet)
 
