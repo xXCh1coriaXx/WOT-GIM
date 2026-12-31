@@ -309,6 +309,8 @@ def _native_shadow_facts(
     recognized_patch = False
     exe_info = None
     ini_cfg = None
+    # The proxy keeps the stock look without the ground textures that Apply makes.
+    track_mud_tiles = (client_path / "win64" / "eu_shadow_track_mud.bin").is_file()
     inspect_failed = False
 
     if not blocked_reason and any_enabled and extend_shadow_detail and not universal_shadow_patch:
@@ -357,6 +359,7 @@ def _native_shadow_facts(
                         and int(ini_cfg.atlas_scale) == shadow_int(shadows_cfg, "atlas_scale")
                         and _scenery_detail_matches(ini_cfg, shadows_cfg)
                         and _proxy_detail_matches(ini_cfg, shadows_cfg)
+                        and (ini_cfg.track_mud and track_mud_tiles) == bool(shadows_cfg.get("track_mud", False))
                         and _logs_match(getattr(ini_cfg, "log_level", 1), shadows_cfg)
                     )
                 else:
@@ -433,6 +436,7 @@ def _native_shadow_facts(
         "exe_present": exe_present,
         "exe_info": exe_info,
         "ini": ini_cfg,
+        "track_mud_tiles": track_mud_tiles,
         "current_proxy": current_proxy,
         "recognized_proxy": recognized_proxy,
         "current_cpu_opt": current_cpu_opt,
@@ -472,6 +476,10 @@ def _reflections_on(ini: Any, key: str) -> bool:
     return bool(getattr(ini, "ssr_v34", False) and getattr(ini, _REFLECTION_INI[key], False))
 
 
+def _track_mud_on(ini: Any, facts: dict[str, Any]) -> bool:
+    return bool(getattr(ini, "track_mud", False) and facts.get("track_mud_tiles"))
+
+
 def _proxy_detail_matches(ini: Any, shadows_cfg: dict[str, Any]) -> bool:
     return (bool(getattr(ini, "own_tank_sss", False)) == bool(shadows_cfg.get("own_tank_sss", False))
             and bool(getattr(ini, "fast_taa", False)) == bool(shadows_cfg.get("fast_taa", False))
@@ -504,7 +512,8 @@ def _native_feature_presence(
         try:
             scale_ok = (ini is not None and int(ini.atlas_scale) == shadow_int(shadows_cfg, "atlas_scale")
                         and _scenery_detail_matches(ini, shadows_cfg)
-                        and _proxy_detail_matches(ini, shadows_cfg))
+                        and _proxy_detail_matches(ini, shadows_cfg)
+                        and _track_mud_on(ini, facts) == bool(shadows_cfg.get("track_mud", False)))
         except (ValueError, TypeError, OverflowError):
             scale_ok = False
         full = bool(ini_usable and ini.enabled and scale_ok and caster == _CASTER_ATLAS_VALUES)
@@ -524,6 +533,9 @@ def _native_feature_presence(
         present = bool(ini_usable and ini.enabled and getattr(ini, key, False))
         effect = bool(recognized and ini is not None and ini.enabled and getattr(ini, key, False))
         return present, effect or present
+    if key == "track_mud":
+        enabled = bool(ini is not None and ini.enabled and _track_mud_on(ini, facts))
+        return current and enabled, recognized and enabled
     if key in _REFLECTION_INI:
         present = bool(ini_usable and ini.enabled and _reflections_on(ini, key))
         effect = bool(recognized and ini is not None and ini.enabled and _reflections_on(ini, key))

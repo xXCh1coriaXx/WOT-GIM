@@ -863,9 +863,10 @@ void Pass::AfterDrawSlow(ID3D11DeviceContext* ctx, UINT indexCount, UINT instanc
     const UINT stride = link ? kLinkStride : kWheelStride;
     if (!indexCount || indexCount % 3 || !instances || (!link && instances != 1)) return;
 
-    ID3D11RenderTargetView* targets[4] = {};
-    ctx->OMGetRenderTargets(4, targets, nullptr);
-    const bool gbuffer = targets[3] != nullptr;
+    // Slot 3 (velocity) can be empty.
+    ID3D11RenderTargetView* targets[3] = {};
+    ctx->OMGetRenderTargets(3, targets, nullptr);
+    const bool gbuffer = targets[2] != nullptr;
     for (ID3D11RenderTargetView*& t : targets) SafeRelease(t);
     if (!gbuffer || !state.EnsurePipeline() || !state.EnsureWorker()) return;
 

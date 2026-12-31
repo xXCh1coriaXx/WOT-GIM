@@ -1182,6 +1182,7 @@ fn inspect_native_shadow(
     let want_sharp = shadows.get("sharp_scenery_shadows").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_focus = shadows.get("sniper_shadow_focus").and_then(|v| v.as_bool()).unwrap_or(want_atlas);
     let want_sss = shadows.get("own_tank_sss").and_then(|v| v.as_bool()).unwrap_or(false);
+    let want_track_mud = shadows.get("track_mud").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_fast_taa = shadows.get("fast_taa").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_taa_sharpness = shadow_int(shadows, "taa_sharpness");
     let want_reflections = ["screen_space_reflections", "ssr_surface_reflections", "ssr_water_reflections", "ssr_water_shader"]
@@ -1228,6 +1229,8 @@ fn inspect_native_shadow(
     let ini_scenery_detail = ini_on("SceneryDistanceDetail", 0);
     let ini_sniper_shadow_focus = ini_on("SniperShadowFocus", 1);
     let ini_own_tank_sss = ini_on("OwnTankSSS", 0);
+    // The proxy keeps the stock look without the ground textures that Apply makes.
+    let ini_track_mud = ini_on("TrackMud", 0) && proxy_ini_path.with_file_name("eu_shadow_track_mud.bin").is_file();
     let ini_fast_taa = ini_on("FastTAA", 0);
     let ini_taa_sharpness = i64::from(ini_int("TAASharpness", 0).min(10));
     // The proxy ignores the parts unless SSRv34 is on.
@@ -1261,6 +1264,7 @@ fn inspect_native_shadow(
             && ini_scenery_detail == want_sharp
             && ini_sniper_shadow_focus == want_focus
             && ini_own_tank_sss == want_sss
+            && ini_track_mud == want_track_mud
             && ini_fast_taa == want_fast_taa
             && ini_taa_sharpness == want_taa_sharpness
             && ini_reflections == want_reflections
@@ -1289,6 +1293,7 @@ fn inspect_native_shadow(
     let sharp_active = atlas_active && ini_scenery_detail;
     let focus_active = atlas_active && ini_sniper_shadow_focus;
     let sss_active = atlas_active && ini_own_tank_sss;
+    let track_mud_active = atlas_active && ini_track_mud;
     let fast_taa_active = atlas_active && ini_fast_taa;
     let [ssr_active, surfaces_active, water_active, water_shader_active] = ini_reflections.map(|on| atlas_active && on);
 
@@ -1326,6 +1331,7 @@ fn inspect_native_shadow(
             "sharp_scenery_shadows" => sharp_active,
             "sniper_shadow_focus" => focus_active,
             "own_tank_sss" => sss_active,
+            "track_mud" => track_mud_active,
             "fast_taa" => fast_taa_active,
             "screen_space_reflections" => ssr_active,
             "ssr_surface_reflections" => surfaces_active,
@@ -1341,6 +1347,7 @@ fn inspect_native_shadow(
             "sharp_scenery_shadows" => proxy_matches && sharp_active == want,
             "sniper_shadow_focus" => proxy_matches && focus_active == want,
             "own_tank_sss" => proxy_matches && sss_active == want,
+            "track_mud" => proxy_matches && track_mud_active == want,
             "fast_taa" => proxy_matches && fast_taa_active == want,
             "screen_space_reflections" | "ssr_surface_reflections" | "ssr_water_reflections" | "ssr_water_shader" => {
                 proxy_matches && active == want
@@ -2736,6 +2743,21 @@ mod tests {
         assert_eq!(features["ssr_water_reflections"]["state"], "applied");
         assert_eq!(features["ssr_water_shader"]["state"], "off");
         assert_eq!(features["cpu_opt"]["state"], "applied");
+        assert_eq!(features["track_mud"]["state"], "off");
+
+        // 3D track mud needs both its INI line and the ground textures.
+        let mut mud = shadows.clone();
+        mud.insert("track_mud".into(), json!(true));
+        let state = || {
+            let (ns, features) =
+                inspect_native_shadow(&game_dir.to_string_lossy(), &mud, "2.4.2.1", &manifest, &app_root);
+            (ns["proxy_matches"].clone(), features["track_mud"]["state"].clone())
+        };
+        let ini = fs::read_to_string(win64.join("eu_shadow_proxy.ini")).unwrap();
+        fs::write(win64.join("eu_shadow_proxy.ini"), ini + "TrackMud=1\n").unwrap();
+        assert_eq!(state(), (json!(false), json!("pending")));
+        fs::write(win64.join("eu_shadow_track_mud.bin"), b"tiles").unwrap();
+        assert_eq!(state(), (json!(true), json!("applied")));
 
         let setup = setup_assessment(&json!({"game_dir": game_dir.to_string_lossy()}), &app_root, &tmp, false);
         assert!(setup["items"].is_array());

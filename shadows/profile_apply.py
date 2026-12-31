@@ -38,6 +38,7 @@ from shadows.exe_patches import (
 )
 from shadows.cpu_opt.build_cpu_opt import verify_cpu_opt_pe
 from shadows.proxy.build_proxy import PROXY_DIR, proxy_source_id, verify_proxy_pe
+from shadows.track_mud_tiles import make_tiles, tiles_valid as tiles_valid
 
 MOD_FOLDER = Path("mods") / MOD_DIRECTORY
 MOD_REL_PATH = MOD_FOLDER / MOD_NAME
@@ -54,11 +55,12 @@ DLL_REL_PATH = Path("win64/d3d11.dll")
 INI_REL_PATH = Path("win64/eu_shadow_proxy.ini")
 CPU_OPT_DLL_REL_PATH = Path("win64/version.dll")
 CPU_OPT_INI_REL_PATH = Path("win64/wot_cpu_opt.ini")
+TRACK_MUD_REL_PATH = Path("win64/eu_shadow_track_mud.bin")  # ground textures for the proxy, made from this client
 ENGINE_REL_PATH = Path("res/engine_config.xml")
 STREAMING_REL_PATH = Path("res/streaming_config.xml")
 MANAGED_FILES = {
     EXE_REL_PATH, EXE_BACKUP, DLL_REL_PATH, INI_REL_PATH,
-    CPU_OPT_DLL_REL_PATH, CPU_OPT_INI_REL_PATH,
+    CPU_OPT_DLL_REL_PATH, CPU_OPT_INI_REL_PATH, TRACK_MUD_REL_PATH,
     ENGINE_REL_PATH, ENGINE_BACKUP,
     STREAMING_REL_PATH, STREAMING_BACKUP, MOD_REL_PATH, WATER_MOD_REL_PATH, VISUAL_MOD_REL_PATH,
     LOOSE_TDL_REL_PATH, LOOSE_TDL_HASH,
@@ -207,6 +209,7 @@ def stage_client_files(
         INI_REL_PATH: None,
         CPU_OPT_DLL_REL_PATH: None,
         CPU_OPT_INI_REL_PATH: None,
+        TRACK_MUD_REL_PATH: None,
     }
     replay = profile == "replay"
     universal = profile == "universal"
@@ -239,6 +242,7 @@ def stage_client_files(
             scenery_distance_detail=settings.scenery_distance_detail,
             sniper_shadow_focus=settings.sniper_shadow_focus,
             own_tank_sss=settings.own_tank_sss,
+            track_mud=settings.track_mud,
             fast_taa=settings.fast_taa,
             taa_sharpness=settings.taa_sharpness,
             ssr_v34=settings.ssr_v34,
@@ -251,6 +255,8 @@ def stage_client_files(
         )
         save_ini(staged_ini, proxy_settings)
         desired[INI_REL_PATH] = staged_ini.read_bytes()
+        if proxy_settings.track_mud:
+            desired[TRACK_MUD_REL_PATH] = make_tiles(client)
 
     universal_shadow_patch = universal and settings.universal_shadow_patch
     if settings.extend_shadow_detail and not universal_shadow_patch:
@@ -484,6 +490,8 @@ def restore_previous(client: Path) -> list[str]:
         if skipped_legacy_proxy:
             desired[DLL_REL_PATH] = None
             desired[INI_REL_PATH] = None
+            desired[TRACK_MUD_REL_PATH] = None
+        desired.setdefault(TRACK_MUD_REL_PATH, None)  # not in snapshots from before this file
         loose_tdl = read_file(client / LOOSE_TDL_REL_PATH)
         kept_loose_tdl = False
         if LOOSE_TDL_REL_PATH in desired or LOOSE_TDL_HASH in desired:
