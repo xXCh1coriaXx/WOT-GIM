@@ -11,6 +11,7 @@
 
 #include "cinema.h"
 #include "config.h"
+#include "constant_shadow.h"
 #include "empty_pass.h"
 #include "grading_copy.h"
 #include "repeated_uploads.h"
@@ -188,6 +189,7 @@ public:
         m_unreadCopy.Disable();
         m_sceneryShadow.Disable();
         m_repeatedUploads.Disable();
+        m_constantShadow.Disable();
     }
     empty_pass::Skipper& EmptyPasses() { return m_emptyPasses; }
     water_skip::Pass& WaterSkip() { return m_waterSkip; }
@@ -200,6 +202,7 @@ public:
     ID3D11Device* Real() const { return m_real; }
     scenery_shadow::Pass& SceneryShadow() { return m_sceneryShadow; }
     RepeatedUploads& Uploads() { return m_repeatedUploads; }
+    ConstantShadow& Constants() { return m_constantShadow; }
     // The game copies into a resource or updates it, on the immediate context.
     void ResourceWritten(ID3D11Resource* resource) {
         m_emptyPasses.Written(resource);
@@ -661,6 +664,7 @@ private:
     track_mud::Pass m_trackMud;
     track_blur::Pass m_trackBlur;
     RepeatedUploads m_repeatedUploads;
+    ConstantShadow m_constantShadow;
     ssr_v34::Pass m_ssrV34;
 };
 
@@ -978,6 +982,7 @@ private:
     ssr_v34::Stage m_ssrStage;  // bound PS is an SSR pass (immediate context only)
     bool m_notLitTarget;  // the bound target was seen and is not the water's (immediate context only)
     track_mud::Pass* m_trackMud;  // null when off or on a deferred context
+    ConstantShadow* m_constants;  // likewise
     track_blur::Pass* m_trackBlur;  // the same
     bool m_ownTankSSS;  // immediate context && GetProxyConfig().ownTankSSS
     template <class DrawFn> void DrawUnlessEmpty(DrawFn draw);

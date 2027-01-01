@@ -6,6 +6,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <windows.h>
 #include <d3d11.h>
 #include <d3d11_1.h>
@@ -31,9 +32,15 @@
 #include <share.h>
 
 #include "cinema.h"
+#include "constant_shadow.h"
 #include "track_mud_mesh.h"
 
 void ProxyLog(int, const char*, ...) {}
+const ProxyConfig& GetProxyConfig() {
+    static const ProxyConfig config{};
+    return config;
+}
+ConstantCounters g_constantCounters;
 
 namespace cinema {
 struct FilterTest {
@@ -4271,12 +4278,21 @@ int CheckTrackBlur(MudRig& rig, PFN_D3DCompile pD3DCompile, bool on) {
     constexpr int kSize = static_cast<int>(kMudSize);
     MudPicture parts;
     std::vector<uint8_t> before(kMudSize * kMudSize * 4), after(before.size());
+    std::FILE* report = nullptr;  // every picture's hashes, for build_proxy.py to compare with and without ConstantShadow
+    CHECK(fopen_s(&report, "result.txt", "w") == 0 && report, "No result.txt");
+    const auto hash = [](const std::vector<uint8_t>& bytes) {
+        uint64_t h = 14695981039346656037ull;
+        for (const uint8_t b : bytes) h = (h ^ b) * 1099511628211ull;
+        return static_cast<unsigned long long>(h);
+    };
+    float amount = 1;        // of mud
+    bool settled = false;    // mud is made on a thread and fades in by the real clock: only now do two runs look the same
     float pace = 1.f / 100;  // seconds of the game's time per frame
     const auto shown = [&](int x, int y) { return parts.albedo[static_cast<size_t>(y * kSize + x) * 4 + 3] != 0; };
     const auto at = [&](const std::vector<uint8_t>& p, int x, int y) { return static_cast<int>(p[static_cast<size_t>(y * kSize + x) * 4]); };
     const auto frame = [&](bool wheels, Paint paint) {
         rig.time += pace;
-        if (rig.shm) MudPublish(rig, 1, 1);
+        if (rig.shm) MudPublish(rig, amount, 1);
         const bool skirt = rig.skirt;
         if (MudDraw(rig, wheels, false, true, parts)) return false;
         for (int y = 0; y < kSize; ++y) {
@@ -4331,6 +4347,8 @@ int CheckTrackBlur(MudRig& rig, PFN_D3DCompile pD3DCompile, bool on) {
             std::memcpy(&after[y * kMudSize * 4], static_cast<const uint8_t*>(mapped.pData) + y * mapped.RowPitch, kMudSize * 4);
         }
         rig.ctx->Unmap(rig.staging, 0);
+        std::fprintf(report, "%s %016llx %016llx %.3f\n", settled ? "settled" : wheels ? "wheels" : "track", hash(parts.albedo), hash(after),
+                     static_cast<double>(parts.dirt));
         return true;
     };
     // The mean change on the parts, and the largest one further from them than a trail can reach.
@@ -4464,6 +4482,28 @@ int CheckTrackBlur(MudRig& rig, PFN_D3DCompile pD3DCompile, bool on) {
         change(onParts, elsewhere, anywhere);
         CHECK(anywhere == 0, "The lower run lies on the ground but is blurred");
     }
+    amount = .7f;  // less than all of it, so that the game's dirt in its constants is changed too
+    for (const bool wheels : {true, false}) {
+        rig.top = !wheels;
+        rig.step = wheels ? 0 : .07f;
+        rig.spin = wheels ? .1f : 0;
+        settled = false;
+        // Links wait up to 3 s for their wheels and then grow in for 1.5 s. The game's clock stands still meanwhile, as the
+        // number of frames differs from run to run.
+        pace = 0;
+        for (const DWORD from = GetTickCount(); rig.shm && GetTickCount() - from < 5500;) {
+            if (!frame(wheels, Upright)) return 1;
+        }
+        settled = true;
+        pace = 1.f / 100;
+        for (int i = 0; i < 20; ++i) {
+            rig.step = wheels ? 0 : .07f - .002f * static_cast<float>(i);
+            rig.spin = wheels ? .1f - .003f * static_cast<float>(i) : 0;
+            if (!frame(wheels, i & 1 ? Edge : Upright)) return 1;
+            CHECK(std::fabs(parts.dirt - (rig.shm ? amount : 1)) < .01f, "The game's dirt does not follow the amount with track blur");
+        }
+    }
+    CHECK(std::fclose(report) == 0, "result.txt is incomplete");
     SafeRelease(marker);
     SafeRelease(rtv);
     SafeRelease(other);
@@ -5933,6 +5973,464 @@ static int CheckSceneryDetail(const char* exeArg) {
     return 0;
 }
 
+// ---- Constant buffers through plain memory (ConstantShadow) ----
+
+using PFN_Map = HRESULT(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11Resource*, UINT, D3D11_MAP, UINT, D3D11_MAPPED_SUBRESOURCE*);
+static PFN_Map g_realMap = nullptr;
+static UINT g_realDiscards = 0;
+static bool g_failDiscards = false;
+
+static HRESULT STDMETHODCALLTYPE CountMap(ID3D11DeviceContext* ctx, ID3D11Resource* resource, UINT sub, D3D11_MAP type, UINT flags,
+                                          D3D11_MAPPED_SUBRESOURCE* out) {
+    if (type == D3D11_MAP_WRITE_DISCARD) {
+        ++g_realDiscards;
+        if (g_failDiscards) return E_OUTOFMEMORY;
+    }
+    return g_realMap(ctx, resource, sub, type, flags, out);
+}
+
+// The same script with ConstantShadow on and off. What the GPU reads is checked against what was written, and goes to
+// result.txt for build_proxy.py to compare. Bytes that a discard left unwritten are undefined, so only the shadow's are checked.
+static int CheckConstants(PFN_D3D11CreateDevice createDevice, PFN_D3DCompile compile, bool shadow) {
+    const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    ID3D11Device* device = nullptr;
+    ID3D11DeviceContext *ctx = nullptr, *deferred = nullptr;
+    CHECK_HR(createDevice(TestAdapter(), kDriver, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device, nullptr, &ctx), "Device failed");
+    CHECK_HR(device->CreateDeferredContext(0, &deferred), "Deferred context failed");
+    std::FILE* report = nullptr;
+    CHECK(fopen_s(&report, "result.txt", "w") == 0 && report, "No result.txt");
+
+    constexpr UINT kMax = 65536, kDraws = 64;
+    const UINT sizes[] = {16, 48, 64, 256, 1024, 4096, 4112, kMax};
+    constexpr int kBuffers = 8;
+    const auto make = [&](UINT size, D3D11_USAGE usage, UINT bind, UINT access) {
+        const D3D11_BUFFER_DESC desc{size, usage, bind, access, 0, 0};
+        ID3D11Buffer* buffer = nullptr;
+        device->CreateBuffer(&desc, nullptr, &buffer);
+        return buffer;
+    };
+    const auto makeDynamic = [&](UINT size) { return make(size, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE); };
+
+    // The real context's Map counts, and fails on request.
+    ID3D11Buffer* probe = makeDynamic(16);
+    CHECK(probe, "Buffer failed");
+    ID3D11Device* realDevice = nullptr;
+    ID3D11DeviceContext* realCtx = nullptr;
+    probe->GetDevice(&realDevice);
+    realDevice->GetImmediateContext(&realCtx);
+    CHECK(realCtx && realCtx != ctx, "Could not reach the real context");
+    CHECK(ReplaceMethod(realCtx, 14, reinterpret_cast<void*>(CountMap), reinterpret_cast<void**>(&g_realMap)), "Could not watch Map");
+
+    // Every draw hashes the buffer's first 4 KB into one pixel.
+    const char* source =
+        "cbuffer C : register(b3) { uint4 v[256]; }\n"
+        "float4 vs(uint id : SV_VertexID) : SV_Position { return float4(id == 1 ? 3 : -1, id == 2 ? -3 : 1, 0, 1); }\n"
+        "uint4 ps() : SV_Target { uint4 h = 7; for (uint i = 0; i < 256; ++i) h = h * 31 + v[i]; return h; }\n";
+    ID3DBlob* blob[2] = {};
+    ID3D11VertexShader* vs = nullptr;
+    ID3D11PixelShader* ps = nullptr;
+    CHECK_HR(compile(source, std::strlen(source), nullptr, nullptr, nullptr, "vs", "vs_5_0", 0, 0, &blob[0], nullptr), "VS failed");
+    CHECK_HR(compile(source, std::strlen(source), nullptr, nullptr, nullptr, "ps", "ps_5_0", 0, 0, &blob[1], nullptr), "PS failed");
+    CHECK_HR(device->CreateVertexShader(blob[0]->GetBufferPointer(), blob[0]->GetBufferSize(), nullptr, &vs), "VS failed");
+    CHECK_HR(device->CreatePixelShader(blob[1]->GetBufferPointer(), blob[1]->GetBufferSize(), nullptr, &ps), "PS failed");
+    D3D11_TEXTURE2D_DESC desc{kDraws, 1, 1, 1, DXGI_FORMAT_R32G32B32A32_UINT, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
+    ID3D11Texture2D *target = nullptr, *pixels = nullptr;
+    ID3D11RenderTargetView* rtv = nullptr;
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &target), "Target failed");
+    CHECK_HR(device->CreateRenderTargetView(target, nullptr, &rtv), "Target view failed");
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    CHECK_HR(device->CreateTexture2D(&desc, nullptr, &pixels), "Staging texture failed");
+    const auto hash = [](const uint8_t* data, UINT size, uint32_t* out) {
+        for (int c = 0; c < 4; ++c) out[c] = 7;
+        for (UINT i = 0; i < 1024; ++i) {
+            uint32_t v = 0;
+            if (i * 4 < size) std::memcpy(&v, data + i * 4, 4);
+            out[i % 4] = out[i % 4] * 31 + v;
+        }
+    };
+    UINT draws = 0, wrongDraws = 0;
+    uint32_t expected[kDraws][4];
+    const auto bind = [&] {
+        ctx->VSSetShader(vs, nullptr, 0);
+        ctx->PSSetShader(ps, nullptr, 0);
+        ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        ctx->OMSetRenderTargets(1, &rtv, nullptr);
+    };
+    const auto readDraws = [&] {
+        ctx->CopyResource(pixels, target);
+        D3D11_MAPPED_SUBRESOURCE map{};
+        if (FAILED(ctx->Map(pixels, 0, D3D11_MAP_READ, 0, &map))) return false;
+        for (UINT i = 0; i < draws; ++i) {
+            const auto* p = static_cast<const uint32_t*>(map.pData) + i * 4;
+            wrongDraws += std::memcmp(p, expected[i], 16) != 0;
+            std::fprintf(report, "draw %08x %08x %08x %08x\n", p[0], p[1], p[2], p[3]);
+        }
+        ctx->Unmap(pixels, 0);
+        draws = 0;
+        return true;
+    };
+    const auto draw = [&](ID3D11Buffer* buffer, const uint8_t* data, UINT size) {
+        if (draws == kDraws && !readDraws()) return;
+        const D3D11_VIEWPORT vp{static_cast<float>(draws), 0, 1, 1, 0, 1};
+        ctx->RSSetViewports(1, &vp);
+        ctx->PSSetConstantBuffers(3, 1, &buffer);
+        hash(data, size, expected[draws++]);
+        ctx->Draw(3, 0);
+    };
+
+    struct Model {
+        ID3D11Buffer* buffer = nullptr;
+        std::vector<uint8_t> data;
+        UINT known = 0;     // bytes from the start that are defined
+        bool first = true;  // no discard yet
+    } models[kBuffers];
+    for (int i = 0; i < kBuffers; ++i) {
+        CHECK(models[i].buffer = makeDynamic(sizes[i]), "Buffer failed");
+        models[i].data.assign(sizes[i], 0);
+    }
+    ID3D11Buffer* plain = make(kMax, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0);
+    ID3D11Buffer* back = make(kMax, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ);
+    CHECK(plain && back, "Buffer failed");
+
+    uint32_t state = 4711;
+    const auto random = [&](uint32_t n) {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        return state % n;
+    };
+    const auto discard = [&](ID3D11DeviceContext* on, Model& m, UINT bytes) {
+        D3D11_MAPPED_SUBRESOURCE map{};
+        if (FAILED(on->Map(m.buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &map))) return false;
+        const UINT size = static_cast<UINT>(m.data.size());
+        if (on == ctx && (map.RowPitch < size || map.DepthPitch < size ||  // a driver may round them up
+                           reinterpret_cast<uintptr_t>(map.pData) % 16)) {
+            std::printf("[FAIL] %u bytes mapped as %u, %u at %p\n", size, map.RowPitch, map.DepthPitch, map.pData);
+            return false;
+        }
+        std::memcpy(map.pData, m.data.data(), bytes);
+        on->Unmap(m.buffer, 0);
+        m.known = bytes;
+        return true;
+    };
+    // What the GPU's buffer holds.
+    const auto check = [&](Model& m, UINT bytes) {
+        ctx->CopySubresourceRegion(back, 0, 0, 0, 0, m.buffer, 0, nullptr);
+        D3D11_MAPPED_SUBRESOURCE map{};
+        if (FAILED(ctx->Map(back, 0, D3D11_MAP_READ, 0, &map))) return false;
+        const bool same = std::memcmp(map.pData, m.data.data(), bytes) == 0;
+        std::fprintf(report, "bytes %u %016llx\n", bytes, static_cast<unsigned long long>(Fnv1a64(static_cast<const uint8_t*>(map.pData), bytes)));
+        ctx->Unmap(back, 0);
+        return same;
+    };
+    const auto scramble = [&](Model& m, UINT bytes) {
+        for (UINT i = 0; i + 4 <= bytes; i += 4) {
+            const uint32_t v = random(0xffffffff);
+            std::memcpy(&m.data[i], &v, 4);
+        }
+    };
+
+    // One rule at a time, with the number of maps that may reach the driver.
+    bind();
+    UINT last = 0;
+    const auto reached = [&] { const UINT n = g_realDiscards - last; last = g_realDiscards; return n; };
+    const UINT left = shadow ? 0 : 1;  // of a discard that changes nothing
+    Model& a = models[5];
+    scramble(a, 4096);
+    (void)reached();
+    CHECK(discard(ctx, a, 4096) && reached() == 1 && check(a, 4096), "First write");
+    CHECK(discard(ctx, a, 4096) && reached() == left && check(a, 4096), "Same bytes again");
+    a.data[4095] ^= 1;
+    CHECK(discard(ctx, a, 4096) && reached() == 1 && check(a, 4096), "Last byte changed");
+    draw(a.buffer, a.data.data(), 4096);
+    a.data[0] ^= 1;
+    CHECK(discard(ctx, a, 4096) && reached() == 1 && check(a, 4096), "First byte changed");
+    draw(a.buffer, a.data.data(), 4096);
+    CHECK(discard(ctx, a, 64) && reached() == left && check(a, shadow ? 4096 : 64), "Same bytes, only the first ones written");
+    a.data[10] ^= 1;
+    CHECK(discard(ctx, a, 64) && reached() == 1 && check(a, shadow ? 4096 : 64), "Only the first bytes written, changed");
+
+    // A buffer that always changes is compared only now and then, and still found once it stops changing.
+    for (int i = 0; i < 270; ++i) {
+        ++a.data[i];
+        CHECK(discard(ctx, a, 4096) && reached() == 1 && (i % 10 || check(a, 4096)), "Changing buffer");
+    }
+    for (int i = 270; i-- > 200;) {  // and back through its earlier contents
+        --a.data[i];
+        CHECK(discard(ctx, a, 4096) && check(a, 4096), "Earlier contents of a changing buffer");
+    }
+    for (int i = 0; i < 70; ++i) CHECK(discard(ctx, a, 4096), "Map failed");
+    (void)reached();
+    CHECK(discard(ctx, a, 4096) && reached() == left && check(a, 4096), "A buffer that stopped changing");
+
+    // Another writer in between: the same bytes must be sent again.
+    ctx->UpdateSubresource(plain, 0, nullptr, std::vector<uint8_t>(kMax, 0x5a).data(), 0, 0);
+    const D3D11_BOX box{0, 0, 0, 4096, 1, 1};
+    const auto byCopy = [&] { ctx->CopySubresourceRegion(a.buffer, 0, 0, 0, 0, plain, 0, &box); };
+    CHECK(discard(ctx, a, 4096), "Map failed");
+    byCopy();
+    (void)reached();
+    CHECK(discard(ctx, a, 4096) && reached() == 1 && check(a, 4096), "Same bytes after a partial copy to the buffer");
+    Model& big = models[7];
+    scramble(big, kMax);
+    CHECK(discard(ctx, big, kMax), "Map failed");
+    ctx->CopyResource(big.buffer, plain);
+    (void)reached();
+    CHECK(discard(ctx, big, kMax) && reached() == 1 && check(big, kMax), "Same bytes after a copy to the buffer");
+    {
+        Model other = a;
+        scramble(other, 4096);
+        CHECK(discard(deferred, other, 4096), "Deferred map failed");
+        ID3D11CommandList* list = nullptr;
+        CHECK_HR(deferred->FinishCommandList(FALSE, &list), "FinishCommandList failed");
+        ctx->ExecuteCommandList(list, TRUE);
+        SafeRelease(list);
+        CHECK(check(other, 4096), "Deferred write");
+        (void)reached();
+        CHECK(discard(ctx, a, 4096) && reached() == 1 && check(a, 4096), "Same bytes after a command list");
+    }
+
+    // A map inside a map.
+    {
+        D3D11_MAPPED_SUBRESOURCE first{}, second{};
+        const HRESULT one = ctx->Map(a.buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &first);
+        const HRESULT two = ctx->Map(a.buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &second);
+        std::fprintf(report, "nested %08lx %08lx\n", static_cast<unsigned long>(one), static_cast<unsigned long>(two));
+        if (SUCCEEDED(two)) std::memcpy(second.pData, a.data.data(), 4096);
+        else std::memcpy(first.pData, a.data.data(), 4096);
+        ctx->Unmap(a.buffer, 0);
+        ctx->Unmap(a.buffer, 0);  // one too many
+        CHECK(check(a, 4096), "Nested maps");
+    }
+
+    // The driver refuses. Without the shadow the game hears of it at once, with it at the next map.
+    {
+        Model& m = models[3];
+        scramble(m, 256);
+        CHECK(discard(ctx, m, 256) && check(m, 256), "Map failed");
+        const std::vector<uint8_t> kept = m.data;
+        g_failDiscards = true;
+        scramble(m, 256);
+        CHECK(discard(ctx, m, 256) == shadow, "A refused map must show at the driver's own map");
+        const std::vector<uint8_t> wanted = m.data;
+        m.data = kept;
+        CHECK(check(m, 256), "A refused map must leave the buffer as it was");
+        m.data = wanted;
+        D3D11_MAPPED_SUBRESOURCE map{};
+        CHECK(ctx->Map(m.buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &map) == E_OUTOFMEMORY, "The game must hear of a refused map");
+        CHECK(ctx->Map(m.buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &map) == E_OUTOFMEMORY, "And again while it lasts");
+        g_failDiscards = false;
+        CHECK(discard(ctx, m, 256) && check(m, 256), "First map after a refused one");
+        m.data = kept;  // what was there before
+        (void)reached();
+        CHECK(discard(ctx, m, 256) && reached() == 1 && check(m, 256), "Nothing is known after a refused map");
+        CHECK(discard(ctx, m, 256) && reached() == left && check(m, 256), "Known again");
+    }
+
+    // NO_OVERWRITE after a discard that was left out: earlier draws still read the old bytes.
+    {
+        Model& m = models[4];
+        scramble(m, 1024);
+        CHECK(discard(ctx, m, 1024), "Map failed");
+        for (int i = 0; i < 20; ++i) draw(m.buffer, m.data.data(), 1024);
+        CHECK(discard(ctx, m, 1024), "Map failed");
+        D3D11_MAPPED_SUBRESOURCE map{};
+        const HRESULT hr = ctx->Map(m.buffer, 0, D3D11_MAP_WRITE_NO_OVERWRITE, 0, &map);
+        std::fprintf(report, "no-overwrite %08lx\n", static_cast<unsigned long>(hr));
+        if (SUCCEEDED(hr)) {
+            scramble(m, 1024);
+            std::memcpy(map.pData, m.data.data(), 1024);
+            ctx->Unmap(m.buffer, 0);
+        }
+        draw(m.buffer, m.data.data(), 1024);
+        CHECK(check(m, 1024), "NO_OVERWRITE");
+        (void)reached();
+        CHECK(discard(ctx, m, 1024) && discard(ctx, m, 1024) && reached() == 2 && check(m, 1024),
+              "A buffer mapped with NO_OVERWRITE is no longer shadowed");
+    }
+
+    // A released buffer's address comes back soon. The new buffer's contents are not the old one's.
+    UINT reused = 0;
+    {
+        std::vector<ID3D11Buffer*> seen;
+        for (int i = 0; i < 400; ++i) {
+            Model m;
+            m.data.assign(256, 0xC3);
+            CHECK(m.buffer = makeDynamic(256), "Buffer failed");
+            reused += std::find(seen.begin(), seen.end(), m.buffer) != seen.end();
+            seen.push_back(m.buffer);
+            (void)reached();
+            CHECK(discard(ctx, m, 256) && reached() == 1, "A new buffer must get its first bytes");
+            CHECK(i % 20 || check(m, 256), "New buffer");
+            SafeRelease(m.buffer);
+            if (i % 50 == 0) ctx->Flush();
+        }
+        CHECK(reused > 0, "No buffer address came back");
+    }
+
+    // Everything at random.
+    UINT wrong = 0;
+    for (int step = 0; step < 20000; ++step) {
+        const UINT index = random(kBuffers);
+        Model& m = models[index];
+        const UINT size = sizes[index];
+        switch (random(16)) {
+        case 0: case 1: case 2:
+            scramble(m, size);
+            CHECK(discard(ctx, m, size), "Map failed");
+            break;
+        case 3: case 4: case 5: case 6: case 7:
+            CHECK(discard(ctx, m, size), "Map failed");
+            break;
+        case 8: case 9:
+            m.data[random(size)] ^= static_cast<uint8_t>(1 + random(255));
+            CHECK(discard(ctx, m, size), "Map failed");
+            break;
+        case 10: {  // the start only
+            const UINT bytes = 16 * (1 + random(size / 16));
+            if (random(2)) scramble(m, bytes);
+            CHECK(discard(ctx, m, bytes), "Map failed");
+            break;
+        }
+        case 11:
+            if (random(8)) break;
+            ctx->CopySubresourceRegion(m.buffer, 0, 0, 0, 0, plain, 0, std::array<D3D11_BOX, 1>{{{0, 0, 0, size, 1, 1}}}.data());
+            std::fill(m.data.begin(), m.data.end(), 0x5a);
+            m.known = size;
+            break;
+        case 12:
+            if (random(8)) break;
+            SafeRelease(m.buffer);
+            CHECK(m.buffer = makeDynamic(size), "Buffer failed");
+            m.known = 0;
+            break;
+        case 13:
+            if (random(16)) break;
+            ctx->ClearState();
+            bind();
+            break;
+        default:
+            if (m.known == size) draw(m.buffer, m.data.data(), size);
+        }
+        if (random(8) == 0 && m.known) wrong += !check(m, m.known);
+    }
+    CHECK(readDraws(), "Could not read the picture");
+    std::printf("Constants (%s): %u wrong buffers, %u wrong draws, %u addresses used again\n", shadow ? "shadowed" : "stock", wrong, wrongDraws, reused);
+    CHECK(wrong == 0 && wrongDraws == 0, "The GPU read other constants than the game wrote");
+
+    // Past this proxy: everything goes straight to the driver.
+    CHECK(discard(ctx, a, 4096), "Map failed");
+    D3D11_MAPPED_SUBRESOURCE map{};
+    CHECK_HR(ctx->Map(a.buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &map), "Map failed");
+    scramble(a, 4096);
+    std::memcpy(map.pData, a.data.data(), 4096);
+    IUnknown* extended = nullptr;
+    CHECK_HR(ctx->QueryInterface(kIID_ID3D11DeviceContext1, reinterpret_cast<void**>(&extended)), "No ID3D11DeviceContext1");
+    SafeRelease(extended);
+    ctx->Unmap(a.buffer, 0);
+    CHECK(check(a, 4096), "A map must outlast the switch to the driver");
+    (void)reached();
+    CHECK(discard(ctx, a, 4096) && discard(ctx, a, 4096) && reached() == 2 && check(a, 4096), "Nothing may be left out any more");
+
+    ctx->ClearState();
+    ReplaceMethod(realCtx, 14, reinterpret_cast<void*>(g_realMap), nullptr);
+    std::fclose(report);
+    ID3D11Buffer* const outlives = a.buffer;  // released after the device and its contexts
+    for (Model& m : models) {
+        if (m.buffer != outlives) SafeRelease(m.buffer);
+    }
+    SafeRelease(probe);
+    SafeRelease(plain);
+    SafeRelease(back);
+    SafeRelease(rtv);
+    SafeRelease(target);
+    SafeRelease(pixels);
+    SafeRelease(vs);
+    SafeRelease(ps);
+    SafeRelease(blob[0]);
+    SafeRelease(blob[1]);
+    SafeRelease(deferred);
+    SafeRelease(realCtx);
+    SafeRelease(realDevice);
+    SafeRelease(ctx);
+    SafeRelease(device);
+    outlives->Release();
+    return 0;
+}
+
+// Nanoseconds for Map, writing everything and Unmap, with a draw after each, for build_proxy.py --bench-constants. The software
+// renderer's memory is plain memory: what reading the driver's memory costs, and waiting for it, only shows on a graphics card.
+static int BenchConstants(PFN_D3D11CreateDevice createDevice) {
+    const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    ID3D11Device* device = nullptr;
+    ID3D11DeviceContext* ctx = nullptr;
+    CHECK_HR(createDevice(TestAdapter(), kDriver, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device, nullptr, &ctx), "Device failed");
+    constexpr int kBuffers = 256, kRounds = 200;
+    LARGE_INTEGER hz;
+    QueryPerformanceFrequency(&hz);
+    for (const UINT size : {64u, 256u, 1024u, 4096u, 16384u, 65536u}) {
+        ID3D11Buffer* buffers[kBuffers] = {};
+        const D3D11_BUFFER_DESC desc{size, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0};
+        for (auto& b : buffers) CHECK_HR(device->CreateBuffer(&desc, nullptr, &b), "Buffer failed");
+        std::vector<uint8_t> data(size, 1);
+        std::vector<uint8_t> copy(size);
+        double best[4] = {1e9, 1e9, 1e9, 1e9};
+        for (int kind = 0; kind < 4; ++kind) {  // same bytes; the last one changed; the first one changed; that and read back
+            for (int round = 0; round < (kind == 3 ? 4 : kRounds); ++round) {
+                if (kind) ++data[kind == 1 ? size - 1 : 0];
+                uint8_t sum = 0;
+                LARGE_INTEGER from, to;
+                QueryPerformanceCounter(&from);
+                for (auto* b : buffers) {
+                    D3D11_MAPPED_SUBRESOURCE map;
+                    CHECK_HR(ctx->Map(b, 0, D3D11_MAP_WRITE_DISCARD, 0, &map), "Map failed");
+                    std::memcpy(map.pData, data.data(), size);
+                    if (kind == 3) {  // as TrackMud does
+                        std::memcpy(copy.data(), map.pData, size);
+                        sum ^= copy[0];
+                    }
+                    ctx->Unmap(b, 0);
+                }
+                CHECK(kind != 3 || sum == static_cast<uint8_t>(kBuffers % 2 ? data[0] : 0), "Read back other bytes");
+                QueryPerformanceCounter(&to);
+                if (round) best[kind] = std::min(best[kind], static_cast<double>(to.QuadPart - from.QuadPart) * 1e9 / static_cast<double>(hz.QuadPart) / kBuffers);
+                ctx->Flush();
+                if (round % 8 == 0) Sleep(1);
+            }
+        }
+        std::printf("%6u bytes: same %7.0f ns, last byte changed %7.0f ns, first byte changed %7.0f ns, and read back %7.0f ns\n",
+                    size, best[0], best[1], best[2], best[3]);
+        for (auto& b : buffers) SafeRelease(b);
+    }
+    // The comparison and the two plain copies on their own, from the cache.
+    for (const UINT size : {64u, 256u, 1024u, 4096u, 16384u, 65536u}) {
+        auto* const a = static_cast<uint8_t*>(_aligned_malloc(2 * size, 64));
+        std::memset(a, 1, 2 * size);
+        LARGE_INTEGER t[3];
+        constexpr int kTimes = 20000;
+        unsigned same = 0;
+        QueryPerformanceCounter(&t[0]);
+        for (int i = 0; i < kTimes; ++i) {
+            same += ConstantShadow::Same(a, a + size, size);
+            _ReadWriteBarrier();
+        }
+        QueryPerformanceCounter(&t[1]);
+        for (int i = 0; i < kTimes; ++i) {
+            std::memcpy(a + size, a, size);
+            _ReadWriteBarrier();
+        }
+        QueryPerformanceCounter(&t[2]);
+        const auto ns = [&](int i) { return static_cast<double>(t[i + 1].QuadPart - t[i].QuadPart) * 1e9 / static_cast<double>(hz.QuadPart) / kTimes; };
+        std::printf("%6u bytes: compare %6.1f ns, copy %6.1f ns (%u)\n", size, ns(0), ns(1), same);
+        _aligned_free(a);
+    }
+    SafeRelease(ctx);
+    SafeRelease(device);
+    return 0;
+}
+
 using PFN_GetData = HRESULT(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11Asynchronous*, void*, UINT, UINT);
 static PFN_GetData g_realGetData = nullptr;
 static UINT g_pollFlags[4];
@@ -6064,6 +6562,7 @@ int main(int argc, char** argv) {
     bool checkQueryPolls = false;
     int checkOwnTankSss = -1;
     int checkTrackMud = -1;
+    int checkConstants = -1;
     int checkEmptyPasses = -1;
     bool checkTankShadow = false, checkSkyLight = false, waterStock = false, checkWaterSkip = false, checkCopies = false, checkScenery = false;
     bool checkFastSurfaces = false, checkTankProbe = false, checkShadingUpscale = false;
@@ -6163,6 +6662,8 @@ int main(int argc, char** argv) {
             checkOwnTankSss = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--check-track-mud") == 0 && i + 1 < argc) {
             checkTrackMud = std::atoi(argv[++i]);
+        } else if (std::strcmp(argv[i], "--check-constants") == 0 && i + 1 < argc) {
+            checkConstants = std::atoi(argv[++i]);  // 0 and 1 = ConstantShadow, 2 = measure
         } else if (std::strcmp(argv[i], "--check-probe-warmup") == 0 && i + 1 < argc) {
             const int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, probeWarmupPath, MAX_PATH);
             CHECK(n > 0, "Invalid --check-probe-warmup path");
@@ -6274,6 +6775,8 @@ int main(int argc, char** argv) {
     if (checkOwnTankSss >= 0) {
         return CheckOwnTankSss(pCreateDevice, pD3DCompile, checkOwnTankSss != 0);
     }
+    if (checkConstants == 2) return BenchConstants(pCreateDevice);
+    if (checkConstants >= 0) return CheckConstants(pCreateDevice, pD3DCompile, checkConstants == 1);
     if (checkTrackMud >= 0) {
         return CheckTrackMud(pCreateDevice, pD3DCompile, checkTrackMud);
     }

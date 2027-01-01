@@ -1,6 +1,7 @@
 #include "track_mud.h"
 
 #include "config.h"
+#include "constant_shadow.h"
 #include "shader_override.h"
 #include "track_blur.h"
 #include "track_mud_dxbc.h"
@@ -1106,7 +1107,7 @@ bool Pass::UnmappingSlow(ID3D11DeviceContext* ctx, ID3D11Resource* resource) {
 
 void Pass::FlushSlow(ID3D11DeviceContext* ctx) {
     if (!m_held) return;
-    ctx->Unmap(m_held, 0);
+    if (!m_constants || !m_constants->Unmap(ctx, m_held)) ctx->Unmap(m_held, 0);
     m_held->Release();
     m_held = nullptr;
 }
