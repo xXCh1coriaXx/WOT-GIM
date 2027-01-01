@@ -4,6 +4,8 @@ import { getGraphicsSchema } from "./graphics_schema.js";
 import { setDeveloperMode } from "./developer.js";
 import { showPage } from "./shell.js";
 import { showSettingsSection } from "./settings.js";
+import { hasPreset } from "./shadows.js";
+import { renderPendingPage } from "./core.js";
 import { joinNames, pendingSetupSteps, setupInstallList } from "./apply.js";
 
 const shadowPreview = ["shadows/SteppesClose-Stock", "shadows/SteppesClose-New", "WoT G.I.M", "compareShadows"];
@@ -117,6 +119,20 @@ async function saveView(body) {
   catch { toast("Could not save this interface preference.", "warn"); }
 }
 
+// Follows Welcome or What's new, so it shows once per version and never on top of another dialog. The primary
+// button presses "Everything stable": same confirmation, draft only, and Apply still decides.
+function offerEverything() {
+  if (!state.draft || document.querySelector("dialog[open]")) return;
+  // Graphics renders on first view; the switches must show the draft before they are read or pressed.
+  renderPendingPage("shadows");
+  if (hasPreset("stable")) return;
+  const offer = $("enableAll");
+  offer.addEventListener("close", () => {
+    if (offer.returnValue === "on") $("btnPresetStable").click();
+  }, { once: true });
+  offer.showModal();
+}
+
 export function bindWorkspaces(ui) {
   bindFeatures();
   const mode = $("interfaceMode");
@@ -154,7 +170,10 @@ export function bindWorkspaces(ui) {
   $("btnReleaseNews").onclick = () => news.showModal();
   if (!ui.first_launch) {
     if (ui.release_seen === false && !document.querySelector("dialog[open]")) {
-      news.addEventListener("close", () => saveView({ release_seen: true }), { once: true });
+      news.addEventListener("close", () => {
+        saveView({ release_seen: true });
+        offerEverything();
+      }, { once: true });
       news.showModal();
     }
     return;
@@ -211,6 +230,7 @@ export function bindWorkspaces(ui) {
     await saveView({ welcome_done: true, release_seen: true });
     if (welcome.returnValue === "guide") advance();
     else showPage(welcome.returnValue || "tanks");
+    offerEverything();
   }, { once: true });
   welcome.showModal();
 }

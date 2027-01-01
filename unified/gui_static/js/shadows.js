@@ -242,12 +242,21 @@ import { patchDayLine } from "./apply.js";
     return name === "stable" || opt.tier === "mod";
   }
 
+  const presetInput = (opt) => document.querySelector(`#panel-shadows .option[data-option="${opt.key}"] input[type="checkbox"]`);
+
+  // True when the preset has nothing left to turn on. Game program options don't count on a blocked game version.
+  export function hasPreset(name) {
+    const blocked = versionBlocksNative();
+    return getGraphicsSchema(state).options.every((opt) => opt.type !== "bool" || opt.tier === "diagnostic"
+      || !presetValue(opt, name) || (blocked && opt.tier === "program") || (presetInput(opt)?.checked ?? true));
+  }
+
   // Draft only; Apply does the rest.
   export function applyPreset(name) {
     const blocked = versionBlocksNative();
     for (const opt of getGraphicsSchema(state).options) {
       if (opt.type !== "bool" || opt.tier === "diagnostic") continue;
-      const input = document.querySelector(`#panel-shadows .option[data-option="${opt.key}"] input[type="checkbox"]`);
+      const input = presetInput(opt);
       if (!input) continue;
       const on = presetValue(opt, name);
       if (on && blocked && opt.tier === "program" && !input.checked) continue;
