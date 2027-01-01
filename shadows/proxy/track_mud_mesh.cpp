@@ -80,9 +80,9 @@ struct Trait {  // how a material sticks and breaks
     float recess, fill, over, edge, size, bridge, repeat;
 };
 constexpr Trait kTraits[] = {
-    {.62f, .0085f, .0025f, .70f, .45f, 11, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, .24f},  // mud
-    {.75f, .0095f, .0020f, .90f, .45f, 10, .90f, .90f, .80f, .80f, .90f, .50f, .20f},  // dry
-    {.38f, .0060f, .0045f, .35f, .20f, 13, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, .22f},  // snow
+    {.62f, .0060f, .0050f, .50f, .30f, 11, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, .24f},  // mud
+    {.75f, .0066f, .0045f, .60f, .30f, 10, .90f, .90f, .80f, .80f, .90f, .50f, .20f},  // dry
+    {.38f, .0048f, .0060f, .30f, .20f, 13, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, .22f},  // snow
     {.50f, .0036f, .0080f, .20f, .50f, 18, .62f, .50f, .20f, .22f, .62f, .10f, .22f},  // sand
 };
 constexpr float kRecess[3] = {.10f, .62f, .90f};   // chance of a chunk per cell between the bars
@@ -92,13 +92,15 @@ constexpr float kInner[3] = {.10f, .55f, .95f};    // chance on the wheel side
 constexpr float kWheelBare[3] = {1.02f, .54f, .33f};
 constexpr float kWheelEdge[3] = {1.f, 6.f, 12.f};
 constexpr float kWheelClean = .94f;                // rolling wears the rim outside this share of the radius clean
+constexpr float kRound = .45f;                     // rounds the edges between a chunk's facets, in shares of its radius
+constexpr float kFaceRound = .004f;                // and those along a bar's face, in metres
 constexpr float kFill = 1.05f, kOver = .013f, kSize = 1.25f;
 constexpr float kInnerLoose = .026f, kInnerTooth = .70f, kInnerCrust = .006f;
 constexpr float kBeside = .020f;                   // how far deposits reach past the end of a link, before their roughness
 constexpr float kWheelFill = 1.0f, kWheelOver = .026f, kWheelSize = 1.45f;
 
 constexpr float kLinkTriangles[kLods] = {2000, 550, 120};       // per link
-constexpr float kWheelTriangles[kLods] = {16000, 5000, 1000};   // per chassis
+constexpr float kWheelTriangles[kLods] = {24000, 5000, 1000};   // per chassis
 constexpr float kCrumb[kLods] = {3e-5f, 1.5e-4f, 8e-4f};        // loose pieces below this area (m2) are dropped
 
 // Amount at which a chunk with acceptance number `roll` appears, or -1 when it never does.
@@ -108,6 +110,12 @@ float BirthOf(float roll, const float chance[3]) {
     if (roll <= chance[0]) return .10f * between(0, chance[0]);
     if (roll <= chance[1]) return .10f + .40f * between(chance[0], chance[1]);
     return .56f + .19f * between(chance[1], chance[2]);  // stays away on medium ground, which settles at .55
+}
+
+// The larger of two distances with the edge between them rounded off over `reach`.
+float RoundMax(float a, float b, float reach) {
+    const float h = std::max(reach - std::fabs(a - b), 0.0f) / reach;
+    return std::max(a, b) + h * h * reach * .25f;
 }
 
 struct Chunk {
@@ -186,6 +194,7 @@ std::vector<float> Spread(const Heights& h, const std::vector<float>& v, int k) 
 struct Point {
     V3 pos, normal;
     float ao, birth;
+    float clear[kClear] = {};
 };
 
 struct Surface {
@@ -212,6 +221,55 @@ float TileHeight(const Tile& tile, float repeat, V3 p, V3 shift) {
         return (at(0, 0) * (1 - f) + at(1, 0) * f) * (1 - g) + (at(0, 1) * (1 - f) + at(1, 1) * f) * g;
     };
     return (plane(q[0], q[1]) + plane(q[1], q[2]) + plane(q[0], q[2])) * .57735f;
+}
+
+// Neighbouring chunks appear at very different amounts. The later one comes forward beside the earlier one, so the edge between them is
+// a slope and not a cut, and no mud appears later than its chunk.
+void SpreadBirth(Surface& s) {
+    std::vector<float> sum(s.points.size());
+    std::vector<int> count(s.points.size());
+    for (int pass = 0; pass < 4; ++pass) {
+        for (size_t i = 0; i < sum.size(); ++i) sum[i] = s.points[i].birth, count[i] = 1;
+        for (size_t t = 0; t < s.tri.size(); ++t) {
+            const int a = s.tri[t], b = s.tri[t % 3 == 2 ? t - 2 : t + 1];
+            sum[a] += s.points[b].birth;
+            sum[b] += s.points[a].birth;
+            ++count[a];
+            ++count[b];
+        }
+        for (size_t i = 0; i < sum.size(); ++i) s.points[i].birth = std::min(s.points[i].birth, sum[i] / static_cast<float>(count[i]));
+    }
+}
+
+// How far each point is from metal that the mud leaves bare, at each amount of kClearAt.
+void MeasureClear(std::vector<Point>& points, const Heights& part, float cell) {
+    std::vector<int> bareUntil(part.high.size(), kClear);  // the first amount at which mud lies here
+    const int spread = static_cast<int>(std::ceil(cell / part.cell / 2));
+    for (const Point& p : points) {
+        int level = 0;
+        while (level < kClear && p.birth >= kClearAt[level] * .8f) ++level;  // mud that has only just appeared is too thin to count
+        const int i = part.I(p.pos.x), j = part.J(p.pos.z);
+        for (int a = std::max(i - spread, 0); a <= std::min(i + spread, part.nx - 1); ++a) {
+            for (int b = std::max(j - spread, 0); b <= std::min(j + spread, part.nz - 1); ++b) {
+                const size_t c = part.At(a, b);
+                if (p.pos.y > part.high[c]) bareUntil[c] = std::min(bareUntil[c], level);
+            }
+        }
+    }
+    const float edge = (static_cast<float>(spread) + .5f) * part.cell;  // cells next to a point count as covered
+    const int reach = static_cast<int>((kClearReach + edge) / part.cell);
+    for (Point& p : points) {
+        std::fill_n(p.clear, kClear, kClearReach);
+        const int i = part.I(p.pos.x), j = part.J(p.pos.z);
+        for (int a = std::max(i - reach, 0); a <= std::min(i + reach, part.nx - 1); ++a) {
+            for (int b = std::max(j - reach, 0); b <= std::min(j + reach, part.nz - 1); ++b) {
+                const size_t c = part.At(a, b);
+                if (!part.Hit(c) || !bareUntil[c]) continue;
+                const float d = Length({p.pos.x - part.X(a), (p.pos.y - part.high[c]) * .15f, p.pos.z - part.Z(b)});  // a thick edge fades as well
+                for (int k = 0; k < bareUntil[c]; ++k) p.clear[k] = std::min(p.clear[k], std::max(d - edge * .5f, 0.f));
+            }
+        }
+    }
 }
 
 // Meshes the chunks: a distance field on a grid, roughened with noise and the terrain tile, then surface nets.
@@ -259,7 +317,7 @@ Surface MeshChunks(const std::vector<Chunk>& chunks, Random& rng, const Ground& 
                     const V3 p = point(i, j, k), d = p - c.centre;
                     const V3 q = {d.x / c.radii.x, d.y / c.radii.y, d.z / c.radii.z};
                     float w = Length(q) - 1.25f;
-                    for (int f = 0; f < trait.facets; ++f) w = std::max(w, Dot(q, facet[f]) - cut[f]);
+                    for (int f = 0; f < trait.facets; ++f) w = RoundMax(w, Dot(q, facet[f]) - cut[f], kRound);
                     const size_t n = at(i, j, k);
                     w *= smallest;
                     if (w - 2 * jag > field[n] + trait.blend) continue;  // too far away to change anything
@@ -267,12 +325,24 @@ Surface MeshChunks(const std::vector<Chunk>& chunks, Random& rng, const Ground& 
                         rough[n] = coarse.At(p) * .4f + (.5f - std::fabs(ridge.At(p))) * trait.ridge * .5f +
                                    fine.At(p) * trait.fine * .4f - TileHeight(tile, trait.repeat, p, shift) * trait.tile;
                     }
-                    const float past = std::max({ground.left - p.x, p.x - ground.right, std::hypot(p.x, p.z) - ground.radius, p.y - ground.front});
-                    w = std::max(w + rough[n] * jag, past + std::max(rough[n] * jag, -.005f));
+                    w += rough[n] * jag;
                     const float h = Clamp(.5f + .5f * (field[n] - w) / trait.blend, 0, 1);
                     field[n] = field[n] * (1 - h) + w * h - trait.blend * h * (1 - h);
                     birth[n] = birth[n] * (1 - h) + c.birth * h;
                 }
+            }
+        }
+    }
+
+    // Cut off last: chunks that melt together swell.
+    for (int i = 0; i < nx; ++i) {
+        for (int j = 0; j < ny; ++j) {
+            for (int k = 0; k < nz; ++k) {
+                const size_t n = at(i, j, k);
+                if (rough[n] == kUnset) continue;
+                const V3 p = point(i, j, k);
+                const float past = std::max({ground.left - p.x, p.x - ground.right, std::hypot(p.x, p.z) - ground.radius, p.y - ground.front});
+                field[n] = std::max(field[n], past + std::max(rough[n] * trait.jag, -.005f));
             }
         }
     }
@@ -291,7 +361,7 @@ Surface MeshChunks(const std::vector<Chunk>& chunks, Random& rng, const Ground& 
             // a dark gap where the bar meets the deposit, and the face of the bar left clear
             for (int j = 0; j < ny; ++j) {
                 float& f = field[at(i, j, k)];
-                f = std::max(f, lo.y + cell * static_cast<float>(j) - (ground.high[c] - .004f));
+                f = RoundMax(f, lo.y + cell * static_cast<float>(j) - (ground.high[c] - .004f), kFaceRound);
             }
         }
     }
@@ -386,6 +456,8 @@ Surface MeshChunks(const std::vector<Chunk>& chunks, Random& rng, const Ground& 
             }
         }
     }
+    SpreadBirth(out);
+    MeasureClear(out.points, ground.own, cell);
     return out;
 }
 
@@ -476,13 +548,20 @@ Surface Simplify(const Surface& in, size_t target, float crumb) {
         const V3 mid = (P[a].pos + P[b].pos) * .5f, along = P[a].pos - P[b].pos;
         const float L = Dot(along, along);
         V3 p;
-        if (!q.Best(p) || Dot(p - mid, p - mid) >= L * 2) {
+        if (!q.Best(p) || Dot(p - mid, p - mid) > L * .5f) {
             p = mid;
             double best = q.At(mid);
             for (const V3 o : {P[a].pos, P[b].pos})
                 if (q.At(o) < best) best = q.At(o), p = o;
         }
-        heap.push({std::max(q.At(p), 0.0) + L * 1e-6 * (weight[a] + weight[b]), a, b, stamp[a], stamp[b], p});
+        // Merging points that appear at different amounts, or fade differently, moves the visible edge: count that as distance too.
+        const float wa = static_cast<float>(1 / weight[a]), wb = static_cast<float>(1 / weight[b]), late = (P[a].birth * wa - P[b].birth * wb) * .05f;
+        double moved = late * late;
+        for (int c = 0; c < kClear; ++c) {
+            const float d = (P[a].clear[c] * wa - P[b].clear[c] * wb) * .2f;
+            moved += d * d;
+        }
+        heap.push({std::max(q.At(p), 0.0) + L * 1e-6 * (weight[a] + weight[b]) + moved * weight[a] * weight[b] / (weight[a] + weight[b]), a, b, stamp[a], stamp[b], p});
     };
     std::vector<uint64_t> unique;
     for (size_t i = 0; i < edges.size();) {
@@ -506,6 +585,7 @@ Surface Simplify(const Surface& in, size_t target, float crumb) {
         p.normal = p.normal * w;
         p.ao *= w;
         p.birth *= w;
+        for (float& c : p.clear) c *= w;
     };
     for (int i = 0; i < nv; ++i) scale(P[i], static_cast<float>(weight[i]));
 
@@ -564,6 +644,7 @@ Surface Simplify(const Surface& in, size_t target, float crumb) {
             P[a].normal = P[a].normal + P[b].normal;
             P[a].ao += P[b].ao;
             P[a].birth += P[b].birth;
+            for (int c = 0; c < kClear; ++c) P[a].clear[c] += P[b].clear[c];
             weight[a] += weight[b];
             K[a] += K[b];
             gone[b] = 1;
@@ -798,10 +879,27 @@ V3 AnchorOf(V3 p, const Heights& h, float x0, float x1, float radius) {
     return q;
 }
 
+// Metres from the part's surface out to p, negative inside it.
+float HeightOver(V3 p, V3 anchor, const Heights& h) {
+    const float u = Clamp((p.x - h.x0) / h.cell, 0, static_cast<float>(h.nx) - 1.001f), w = Clamp((p.z - h.z0) / h.cell, 0, static_cast<float>(h.nz) - 1.001f);
+    const int i = static_cast<int>(u), j = static_cast<int>(w);
+    const float f = u - static_cast<float>(i), g = w - static_cast<float>(j);
+    float high = 0, low = 0;
+    for (int k = 0; k < 4; ++k) {
+        const size_t c = h.At(i + (k & 1), j + (k >> 1));
+        if (!h.Hit(c)) return Length(anchor - p) - .003f;  // past the part's edge
+        const float share = (k & 1 ? f : 1 - f) * (k >> 1 ? g : 1 - g);
+        high += h.high[c] * share;
+        low += h.low[c] * share;
+    }
+    return std::max(p.y - high, low - p.y);
+}
+
 // Collects finished surfaces and writes them out with triangles sorted by when they appear.
 struct Part {
     Surface surface;
     std::vector<V3> anchors;
+    std::vector<float> heights;
     uint8_t bone = 0;
     float left = -9, right = 9, top = 9;  // beyond these is the room of a side skirt or a fender
 };
@@ -848,6 +946,8 @@ bool Append(Mesh& mesh, Range& range, const std::vector<Part>& parts, uint8_t se
             v.birth = static_cast<int8_t>(std::lround(Clamp(p.birth, 0, .75f) * 127));
             v.seed = seed;
             v.bone = part.bone;
+            for (int k = 0; k < kClear; ++k) v.clear[k] = static_cast<uint8_t>(Clamp(p.clear[k] / kClearReach * 255 + .5f, 0, 255));
+            v.height = static_cast<uint8_t>(Clamp(part.heights[i] * 2000 + 64.5f, 0, 255));
             v.beside = static_cast<uint8_t>(Clamp(std::ceil(std::max(part.left - p.pos.x, p.pos.x - part.right) * 1000) + 10, 0, 255));
             v.above = static_cast<uint8_t>(Clamp(std::ceil((p.pos.y - part.top) * 1000) + 10, 0, 255));
             mesh.vertices.push_back(v);
@@ -1043,7 +1143,10 @@ Mesh BuildLink(const uint8_t* vertices, size_t vertexCount, const uint16_t* indi
             part.right = x1;
             part.top = highest;
             DropHidden(part.surface, link);
-            for (const Point& p : part.surface.points) part.anchors.push_back(AnchorOf(p.pos, h, x0 + .006f, x1 - .006f, 0));
+            for (const Point& p : part.surface.points) {
+                part.anchors.push_back(AnchorOf(p.pos, h, x0 + .006f, x1 - .006f, 0));
+                part.heights.push_back(HeightOver(p.pos, part.anchors.back(), h));
+            }
             parts[l][v].push_back(std::move(part));
         }
     }
@@ -1257,6 +1360,7 @@ Mesh BuildWheels(const Chassis& chassis, Material material, const Tile& tile, Qu
             for (Point& p : part.surface.points) {
                 const V3 a = AnchorOf(p.pos, s.heights, 0, 0, s.wheel->radius - .01f);
                 const auto back = [&](V3 q) { return V3{s.sign * q.y, q.x + s.wheel->y, q.z + s.wheel->z}; };
+                part.heights.push_back(HeightOver(p.pos, a, s.heights));
                 part.anchors.push_back(back(a));
                 p.pos = back(p.pos);
                 p.normal = {s.sign * p.normal.y, p.normal.x, p.normal.z};

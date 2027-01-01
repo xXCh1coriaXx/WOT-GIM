@@ -16,14 +16,18 @@
 #include "query_polls.h"
 #include "scenery_detail.h"
 
+#include <cfloat>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 #include <cwchar>
+#include <malloc.h>
+#include <emmintrin.h>
 #include <share.h>
 
 #include "cinema.h"
@@ -3610,6 +3614,7 @@ int CheckCopies(PFN_D3D11CreateDevice pCreateDevice, const wchar_t* folder) {
 
 // ---- 3D track mud: a made-up track and four wheels, drawn with the game's constant buffer layout ----
 struct MudRig {
+    float mix[2][5] = {{1, 0, 0, 0, 0}, {1, 0, 0, 0, 0}};  // left and right: soil, grass, sand, rock, snow
     ID3D11Device* device = nullptr;
     ID3D11DeviceContext* ctx = nullptr;
     ID3D11VertexShader* vs[2] = {};
@@ -3618,6 +3623,7 @@ struct MudRig {
     ID3D11Buffer *vb[2] = {}, *ib[2] = {}, *instances = nullptr;
     ID3D11Buffer *globals[2] = {}, *frame = nullptr, *view = nullptr, *bones = nullptr;
     ID3D11RasterizerState* raster = nullptr;
+    ID3D11BlendState* blend = nullptr;
     ID3D11Texture2D *target[3] = {}, *staging = nullptr;
     ID3D11RenderTargetView* rtv[3] = {};
     HANDLE mapping = nullptr;
@@ -3674,6 +3680,7 @@ struct MudRig {
         SafeRelease(view);
         SafeRelease(bones);
         SafeRelease(raster);
+        SafeRelease(blend);
         SafeRelease(staging);
         SafeRelease(ctx);
         SafeRelease(device);
@@ -3692,6 +3699,8 @@ constexpr float kMudBar = .05f;            // the links' highest bar, below the 
 
 struct MudPicture {
     int stock = 0, clumps = 0, skirt = 0;
+    int faded = 0;    // clumps through which the game's magenta part shows
+    int rim[2] = {};  // solid and faded clumps that touch the game's part
     float dirt = -1;  // the game's own dirt amount as its shader saw it
     std::vector<uint8_t> albedo;  // alpha 0 where there is nothing
 
@@ -3707,6 +3716,13 @@ struct MudPicture {
             different += most > 24;
         }
         return shared;
+    }
+    // Average red minus green of the track: tells the grounds apart by hue.
+    float Redness() const {
+        double sum = 0, pixels = 0;
+        for (size_t i = 0; i < albedo.size(); i += 4)
+            if (albedo[i + 3]) sum += albedo[i] - albedo[i + 1], ++pixels;
+        return static_cast<float>(sum / std::max(pixels, 1.));
     }
 };
 
@@ -3792,7 +3808,7 @@ void MudPublish(MudRig& rig, float amount, uint32_t session, uint32_t ageMs = 0,
     volatile LONG* const seq = reinterpret_cast<volatile LONG*>(rig.shm + 12);
     InterlockedIncrement(seq);
     u[0] = 0x4D544757u;
-    u[1] = 1;
+    u[1] = 2;
     u[2] = GetCurrentProcessId();
     std::memcpy(rig.shm + 16, &ms, 8);
     u[6] = active;
@@ -3804,8 +3820,9 @@ void MudPublish(MudRig& rig, float amount, uint32_t session, uint32_t ageMs = 0,
     std::memcpy(rig.shm + 40, rest, sizeof(rest));
     u[20] = 7;
     u[21] = 1;  // own
-    const float vehicle[13] = {kMudAt[0], kMudAt[1], kMudAt[2] + rig.driven, 0, 0, speed, amount, amount, amount, amount, 0, 0, 0};
+    const float vehicle[12] = {kMudAt[0], kMudAt[1], kMudAt[2] + rig.driven, 0, 0, speed, amount, amount, amount, amount, 0, 0};
     std::memcpy(rig.shm + 88, vehicle, sizeof(vehicle));
+    std::memcpy(rig.shm + 136, rig.mix, sizeof(rig.mix));
     InterlockedIncrement(seq);
 }
 
@@ -3822,6 +3839,8 @@ int MudDraw(MudRig& rig, bool wheels, bool dissolve, bool colourPass, MudPicture
     const D3D11_VIEWPORT viewport = {0, 0, kMudSize, kMudSize, 0, 1};
     ctx->RSSetViewports(1, &viewport);
     ctx->RSSetState(rig.raster);
+    const float factor[4] = {.1f, .2f, .3f, .4f};
+    ctx->OMSetBlendState(rig.blend, factor, 0x0fu);
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     const UINT stride = wheels ? 40 : 32, instanceStride = 36, zero = 0;
     if (!wheels) {
@@ -3946,7 +3965,12 @@ int MudDraw(MudRig& rig, bool wheels, bool dissolve, bool colourPass, MudPicture
     ctx->PSGetShaderResources(20, 2, srv);
     ctx->PSGetSamplers(10, 1, &sampler);
     ctx->RSGetState(&raster);
-    const bool same = vs == rig.vs[k] && ps == rig.ps && layout == rig.layout[k] && vb == rig.vb[k] && gotStride == stride && ib == rig.ib[k] &&
+    ID3D11BlendState* blend = nullptr;
+    float gotFactor[4] = {};
+    UINT mask = 0;
+    ctx->OMGetBlendState(&blend, gotFactor, &mask);
+    const bool same = blend == rig.blend && !std::memcmp(gotFactor, factor, sizeof(factor)) && mask == 0x0fu &&
+                      vs == rig.vs[k] && ps == rig.ps && layout == rig.layout[k] && vb == rig.vb[k] && gotStride == stride && ib == rig.ib[k] &&
                       format == DXGI_FORMAT_R16_UINT && (wheels || (instances == rig.instances && gotInstanceStride == 36)) && !cb[0] && !cb[1] &&
                       !srv[0] && !srv[1] && !sampler && raster == rig.raster;
     SafeRelease(vs);
@@ -3961,6 +3985,7 @@ int MudDraw(MudRig& rig, bool wheels, bool dissolve, bool colourPass, MudPicture
     SafeRelease(srv[1]);
     SafeRelease(sampler);
     SafeRelease(raster);
+    SafeRelease(blend);
     CHECK(same, "Track mud left its own state bound");
 
     if (rig.skirt) {
@@ -3994,10 +4019,23 @@ int MudDraw(MudRig& rig, bool wheels, bool dissolve, bool colourPass, MudPicture
             out.dirt = material[0] / 255.f;
         } else if (material[3] || albedo[0] || albedo[1] || albedo[2]) {
             ++out.clumps;
+            out.faded += std::min(albedo[0], albedo[2]) > albedo[1] + 40;
         }
     }
     out.albedo = pixels[1];
     for (size_t i = 0; i < pixels[1].size(); i += 4) out.albedo[i + 3] = pixels[0][i + 3] || pixels[1][i] ? 255 : 0;
+    const auto at = [&](int x, int y) { return &pixels[1][(static_cast<size_t>(y) * kMudSize + x) * 4]; };
+    const auto stock = [&](int x, int y) { return at(x, y)[0] == 255 && at(x, y)[1] == 0 && at(x, y)[2] == 255; };
+    const int size = static_cast<int>(kMudSize);
+    for (int y = 1; y < size - 1; ++y) {
+        for (int x = 1; x < size - 1; ++x) {
+            const uint8_t* p = at(x, y);
+            if (stock(x, y) || !(p[0] || p[1] || p[2])) continue;
+            bool beside = false;
+            for (int k = 0; k < 9 && !beside; ++k) beside = stock(x + k % 3 - 1, y + k / 3 - 1);
+            out.rim[std::min(p[0], p[2]) > p[1] + 40] += beside;
+        }
+    }
     CHECK(out.stock > (rig.skirt ? -1 : rig.aside ? 50 : 1000), "The game's own track or wheels are missing");
     return 0;
 }
@@ -4445,7 +4483,7 @@ int CheckTrackMud(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompil
     CHECK_HR(pCreateDevice(TestAdapter(), kDriver, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &rig.device, nullptr, &rig.ctx),
              "D3D11CreateDevice(WARP) failed");
     // Binds shaders until the proxy's log ends with this status. The log is written at LogLevel=0 too.
-    const auto status = [&](const char* expect, uint32_t ageMs, uint32_t session, ID3D11VertexShader* shader, uint32_t version = 1, bool active = true) {
+    const auto status = [&](const char* expect, uint32_t ageMs, uint32_t session, ID3D11VertexShader* shader, uint32_t version = 2, bool active = true) {
         const std::string want = std::string("Track mud status: ") + expect;
         std::string last;
         const DWORD from = GetTickCount();
@@ -4469,8 +4507,8 @@ int CheckTrackMud(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompil
         return false;
     };
     const auto share = [&] {
-        rig.mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 2640, shmName);
-        if (rig.mapping) rig.shm = static_cast<uint8_t*>(MapViewOfFile(rig.mapping, FILE_MAP_WRITE, 0, 0, 2640));
+        rig.mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 3920, shmName);
+        if (rig.mapping) rig.shm = static_cast<uint8_t*>(MapViewOfFile(rig.mapping, FILE_MAP_WRITE, 0, 0, 3920));
         return rig.shm != nullptr;
     };
     if (expected == 3) {
@@ -4565,6 +4603,8 @@ int CheckTrackMud(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompil
     rd.CullMode = D3D11_CULL_NONE;
     rd.DepthClipEnable = TRUE;
     CHECK_HR(rig.device->CreateRasterizerState(&rd, &rig.raster), "Rasterizer state failed");
+    const CD3D11_BLEND_DESC opaque(D3D11_DEFAULT);
+    CHECK_HR(rig.device->CreateBlendState(&opaque, &rig.blend), "Blend state failed");
     D3D11_TEXTURE2D_DESC td = {kMudSize, kMudSize, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
     for (int i = 0; i < 3; ++i) {
         CHECK_HR(rig.device->CreateTexture2D(&td, nullptr, &rig.target[i]), "Target failed");
@@ -4597,8 +4637,8 @@ int CheckTrackMud(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompil
 
     CHECK(share(), "Shared memory failed");
     if (expected) {
-        CHECK(status("wrong-data", 0, 1, nullptr, 2), "The log does not tell that the mod is another version");
-        CHECK(status("waiting", 0, 1, nullptr, 1, false), "The log does not tell that it waits for a battle");
+        CHECK(status("wrong-data", 0, 1, nullptr, 1), "The log does not tell that the mod is another version");
+        CHECK(status("waiting", 0, 1, nullptr, 2, false), "The log does not tell that it waits for a battle");
         CHECK(status("stale", 60000, 1, nullptr), "The log does not tell that the data is old");
         CHECK(status("no-draw", 0, 2, nullptr), "The log does not tell that no track was drawn");
         CHECK(status("no-tank", 0, 3, rig.vs[0]), "The log does not tell that no tank was found");
@@ -4649,12 +4689,20 @@ int CheckTrackMud(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompil
     CHECK(MudLastStatus() == "Track mud status: drawing", "The log does not tell that mud is drawn");
     CHECK(now[0].dirt == 1 && now[1].dirt == 1, "Dirty tracks lost the game's dirt");
     const int full = now[0].clumps;
+    std::printf("Track mud: %d of %d link and %d of %d wheel pixels fade at full amount\n", now[0].faded, now[0].clumps, now[1].faded, now[1].clumps);
+    for (const MudPicture& picture : now) CHECK(picture.faded < picture.clumps / 2, "Thick mud is see-through");
     if (CheckMudSkirt(rig) || CheckMudVelocity(rig)) return 1;
 
     Sleep(40);  // ticks last up to 16 ms
     MudPublish(rig, .4f, 1);
     if (draw()) return 1;
     CHECK(now[0].clumps < full && now[0].clumps > 0, "Less mud did not draw less");
+    std::printf("Track mud: %d of %d link and %d of %d wheel pixels fade into the metal\n", now[0].faded, now[0].clumps, now[1].faded, now[1].clumps);
+    for (const MudPicture& picture : now) {
+        const float faded = static_cast<float>(picture.rim[1]) / std::max(picture.faded, 1), solid = static_cast<float>(picture.rim[0]) / std::max(picture.clumps - picture.faded, 1);
+        std::printf("Track mud: %.0f %% of the faded and %.0f %% of the solid pixels lie beside the metal\n", faded * 100, solid * 100);
+        CHECK(picture.faded > picture.clumps / 50 && faded > solid * 1.5f, "Clumps do not fade out where they meet the metal");
+    }
     CHECK(std::fabs(now[0].dirt - .4f) < .01f && std::fabs(now[1].dirt - .4f) < .01f, "The game's dirt does not follow the amount");
     if (draw(true)) return 1;
     CHECK(now[0].clumps == 0 && now[1].clumps == 0, "A dissolving tank kept its clumps");
@@ -4665,6 +4713,57 @@ int CheckTrackMud(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompil
     MudPublish(rig, .4f, 1);
     if (draw()) return 1;
     CHECK(now[0].clumps > 0 && now[1].clumps > 0, "The clumps did not come back after unusual writes");
+
+    // Each side shows the ground it picked up. The wheels are seen from the right, where little of the left ones shows.
+    Sleep(40);  // ticks last up to 16 ms, and the proxy reads the mod's data once per tick
+    if (draw()) return 1;
+    const MudPicture soil[2] = {now[0], now[1]};
+    int changed[2][2] = {};
+    for (int side = 0; side < 2; ++side) {
+        rig.mix[side][0] = 0;
+        rig.mix[side][4] = 1;  // snow
+        MudPublish(rig, .4f, 1);
+        Sleep(40);
+        if (draw()) return 1;
+        CHECK(now[0].clumps == soil[0].clumps && now[1].clumps == soil[1].clumps, "Another ground changed the shape of the clumps");
+        for (int k = 0; k < 2; ++k) now[k].Shared(soil[k], changed[side][k]);
+        rig.mix[side][0] = 1;
+        rig.mix[side][4] = 0;
+    }
+    std::printf("Track mud: snow instead of soil on the left changes %d link and %d wheel pixels, on the right %d and %d\n",
+                changed[0][0], changed[0][1], changed[1][0], changed[1][1]);
+    CHECK((changed[0][0] > 1000) != (changed[1][0] > 1000) && changed[1][1] > soil[1].clumps / 2 && changed[0][1] * 5 < changed[1][1], "Clumps do not show the ground of their own side");
+    MudPicture grounds[5];
+    for (int ground = 0; ground < 5; ++ground) {
+        for (auto& mix : rig.mix) std::fill_n(mix, 5, 0.f), mix[ground] = 1;
+        MudPublish(rig, .4f, 1);
+        Sleep(40);
+        if (draw()) return 1;
+        grounds[ground] = now[0];
+        for (int other = 0; other < ground; ++other) {
+            int different = 0;
+            now[0].Shared(grounds[other], different);
+            std::printf("Track mud: ground %d looks different from ground %d in %d of %d link pixels\n", ground, other, different, now[0].clumps);
+            CHECK(different * 4 > now[0].clumps, "Two grounds look the same");
+        }
+    }
+    // Swapped grounds would still all differ, so check which is which: sand is the reddest, then soil, grass, stones and snow.
+    const float redness[5] = {grounds[2].Redness(), grounds[0].Redness(), grounds[1].Redness(), grounds[3].Redness(), grounds[4].Redness()};
+    std::printf("Track mud: red minus green of sand %.2f, soil %.2f, grass %.2f, stones %.2f, snow %.2f\n", redness[0], redness[1], redness[2], redness[3], redness[4]);
+    for (int i = 1; i < 5; ++i) CHECK(redness[i - 1] > redness[i] + .3f, "The grounds are mixed up");
+    int fewer = 0;
+    for (float stones : {.25f, .5f, .75f, 1.f}) {
+        for (auto& mix : rig.mix) std::fill_n(mix, 5, 0.f), mix[2] = 1 - stones, mix[3] = stones;
+        MudPublish(rig, .4f, 1);
+        Sleep(40);
+        if (draw()) return 1;
+        int different = 0;
+        now[0].Shared(grounds[2], different);
+        std::printf("Track mud: %.0f %% stones in sand change %d of %d link pixels\n", stones * 100, different, now[0].clumps);
+        CHECK(different - fewer > now[0].clumps / 20, "More stones in the sand do not show");
+        fewer = different;
+    }
+    for (auto& mix : rig.mix) std::fill_n(mix, 5, 0.f), mix[0] = 1;
 
     // The tank drives over its track: links on the ground keep their place in the world, and so must their mud.
     // The camera follows the tank and then looks from `eye` links ahead of the start.
@@ -5110,6 +5209,639 @@ int CheckOwnTankSss(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DComp
     return 0;
 }
 
+// A runnable copy of a mapped image. Nothing is relocated or imported: only for code that needs neither.
+static uint8_t* ExecutableCopy(const uint8_t* base) {
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+    uint8_t* copy = static_cast<uint8_t*>(VirtualAlloc(nullptr, nt->OptionalHeader.SizeOfImage, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+    if (copy) {
+        for (uint32_t at = 0; at < nt->OptionalHeader.SizeOfImage;) {
+            MEMORY_BASIC_INFORMATION mbi{};
+            if (!VirtualQuery(base + at, &mbi, sizeof(mbi))) {
+                break;
+            }
+            const uint32_t n = static_cast<uint32_t>(reinterpret_cast<uint8_t*>(mbi.BaseAddress) + mbi.RegionSize - (base + at));
+            if (mbi.State == MEM_COMMIT && !(mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+                std::memcpy(copy + at, base + at, n);
+            }
+            at += n;
+        }
+    }
+    return copy;
+}
+
+template <typename T>
+static void Put(uint8_t* p, size_t offset, T v) { std::memcpy(p + offset, &v, sizeof(v)); }
+
+// Stand-ins for the engine's render context and the index textures, as the engine's upload uses them.
+struct FakeTexture {
+    uint8_t* data;
+    int width, mips;
+};
+struct FakeContext {
+    void* const* calls;
+    int updates, copies, badCalls;
+    size_t bytes;
+};
+static size_t MipStart(int width, int mip) {
+    size_t at = 0;
+    for (int i = 0; i < mip; ++i) {
+        at += static_cast<size_t>(width >> i) * static_cast<size_t>(width >> i) * 16;
+    }
+    return at;
+}
+static void FakeCopy(FakeContext* ctx, const FakeTexture* from, FakeTexture* to) {
+    ++ctx->copies;
+    std::memcpy(to->data, from->data, MipStart(from->width, from->mips));
+}
+// Fills a tight buffer through the std::function, then copies it into the box; the rest of the texture stays.
+static void FakeUpdate(FakeContext* ctx, void* const* to, const int* box, uint8_t* function, int mapType) {
+    struct {
+        uint8_t* data;
+        int bytes, pitch, slice, rows;
+    } mapped{};
+    auto* texture = static_cast<FakeTexture*>(to[0]);
+    int mip = 0, slice = 0;
+    std::memcpy(&mip, to + 1, 4);
+    std::memcpy(&slice, reinterpret_cast<const uint8_t*>(to) + 12, 4);
+    const int width = texture->width >> mip;
+    const int whole[6] = {0, 0, 0, width, width, 1};
+    const int* b = box ? box : whole;
+    ++ctx->updates;
+    if (mapType != 1 || slice != 0 || b[0] < 0 || b[1] < 0 || b[3] > width || b[4] > width || b[0] >= b[3] || b[1] >= b[4] ||
+        b[2] != 0 || b[5] != 1) {
+        ++ctx->badCalls;
+        return;
+    }
+    mapped.pitch = (b[3] - b[0]) * 16;
+    mapped.rows = b[4] - b[1];
+    mapped.bytes = mapped.slice = mapped.pitch * mapped.rows;
+    mapped.data = static_cast<uint8_t*>(std::malloc(static_cast<size_t>(mapped.bytes)));
+    std::memset(mapped.data, 0xEE, static_cast<size_t>(mapped.bytes));
+    void* target = nullptr;
+    std::memcpy(&target, function + 0x38, 8);
+    using Call = void (*)(void*, const void*, const void*);
+    (*static_cast<const Call* const*>(target))[2](target, to, &mapped);
+    for (int y = 0; y < mapped.rows; ++y) {
+        std::memcpy(texture->data + MipStart(texture->width, mip) + (static_cast<size_t>(b[1] + y) * static_cast<size_t>(width) + static_cast<size_t>(b[0])) * 16,
+                    mapped.data + y * mapped.pitch, static_cast<size_t>(mapped.pitch));
+    }
+    ctx->bytes += static_cast<size_t>(mapped.bytes);
+    std::free(mapped.data);
+}
+
+// The engine's whole index build and upload, run from a stock and a patched copy on the same node trees. Most rounds
+// change a few nodes of the previous tree and reuse its table, like consecutive frames; others start a new tree.
+static int CheckIndexBuild(uint8_t* stock, const uint8_t* patchedImage) {
+    uint8_t* patched = ExecutableCopy(patchedImage);
+    CHECK(patched != nullptr, "VirtualAlloc failed");
+    constexpr uint32_t kBuild = RVA_ASM_INDEX_FILL - 0x900, kMemsetCall = RVA_ASM_INDEX_FILL - 0x8B4;
+    using Build = void (*)(uint8_t* obj, uint8_t* dest, uint8_t flag);
+    using Upload = void (*)(uint8_t* obj, FakeContext* ctx, void** ring, uint8_t* src);
+    const HMODULE crt = LoadLibraryW(L"msvcrt.dll");
+    void* const realMemset = reinterpret_cast<void*>(GetProcAddress(crt, "memset"));
+    void* const realMemcpy = reinterpret_cast<void*>(GetProcAddress(crt, "memcpy"));
+    CHECK(realMemset != nullptr && realMemcpy != nullptr, "no memset");
+    for (uint8_t* image : {stock, patched}) {
+        int32_t rel = 0;
+        std::memcpy(&rel, image + kMemsetCall + 1, 4);
+        uint8_t* thunk = image + kMemsetCall + 5 + rel;  // jmp [rip+slot]
+        CHECK(image[kMemsetCall] == 0xE8 && thunk[0] == 0xFF && thunk[1] == 0x25, "unexpected memset call");
+        std::memcpy(&rel, thunk + 2, 4);
+        Put(thunk + 6 + rel, 0, realMemset);
+    }
+    // The stock upload's own std::function: lea rbp, [rip+table]; entry 2 copies the rows through the memcpy thunk.
+    {
+        int32_t rel = 0;
+        std::memcpy(&rel, stock + RVA_ASM_INDEX_UPLOAD + 0x5D, 4);
+        uint8_t* table = stock + RVA_ASM_INDEX_UPLOAD + 0x61 + rel;
+        uint64_t preferred = 0;
+        std::memcpy(&preferred, table + 0x10, 8);
+        const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(stock + reinterpret_cast<const IMAGE_DOS_HEADER*>(stock)->e_lfanew);
+        // An image mapped as a resource keeps the addresses of its preferred base.
+        const uint64_t base = nt->OptionalHeader.ImageBase;
+        for (size_t i = 0; i < 6; ++i) {
+            uint64_t at = 0;
+            std::memcpy(&at, table + 8 * i, 8);
+            CHECK(at > base && at < base + nt->OptionalHeader.SizeOfImage, "unexpected upload function table");
+            Put(table, 8 * i, stock + (at - base));
+        }
+        uint8_t* call = stock + (preferred - base) + 0x4A;
+        CHECK(call[0] == 0xE8, "unexpected memcpy call");
+        std::memcpy(&rel, call + 1, 4);
+        uint8_t* thunk = call + 5 + rel;
+        CHECK(thunk[0] == 0xFF && thunk[1] == 0x25, "unexpected memcpy thunk");
+        std::memcpy(&rel, thunk + 2, 4);
+        Put(thunk + 6 + rel, 0, realMemcpy);
+    }
+    void* contextCalls[8]{};
+    contextCalls[1] = reinterpret_cast<void*>(&FakeCopy);
+    contextCalls[6] = reinterpret_cast<void*>(&FakeUpdate);
+
+    constexpr int kMaxNodes = 8192;
+    constexpr size_t kGuard = 64;
+    uint8_t* nodes = static_cast<uint8_t*>(std::calloc(kMaxNodes, 0x70));
+    uint8_t* tiles = static_cast<uint8_t*>(std::calloc(kMaxNodes, 0x100));
+    void** list = static_cast<void**>(std::calloc(kMaxNodes, sizeof(void*)));
+    CHECK(nodes && tiles && list, "calloc failed");
+    uint32_t seed = 1;
+    auto rnd = [&](uint32_t n) { seed = seed * 1664525u + 1013904223u; return (seed >> 8) % n; };
+    LARGE_INTEGER freq, t0, t1, t2;
+    QueryPerformanceFrequency(&freq);
+    double ms[2][2] = {};
+    int timed[2] = {};
+    size_t written = 0;
+    // width, levels: the patched near index, the stock one, the distant ones, and a layout that must fall back
+    const int layouts[][2] = {{256, 3}, {64, 3}, {72, 3}, {160, 4}, {128, 3}, {32, 0}, {100, 3}};
+    const scenery_detail::Counters before = scenery_detail::UploadCounters();
+    int count = 0, roots = 0;
+    for (int tree = 0; tree < 420; ++tree) {
+        const int width = layouts[tree % 7][0], levels = layouts[tree % 7][1];
+        size_t size = 0;
+        for (int i = 0, texels = width * width; i <= levels; ++i, texels /= 4) {
+            size += static_cast<size_t>(texels) * 16;
+        }
+        size += tree % 5 == 0 ? 48 : 0;  // bytes past the last mip stay zero
+        uint8_t* out[2];
+        for (uint8_t*& o : out) {
+            o = static_cast<uint8_t*>(std::malloc(size + kGuard));
+            CHECK(o != nullptr, "malloc failed");
+            std::memset(o, 0xCD, size + kGuard);
+        }
+        // [stock, patched] x [staging, GPU]; the third GPU texture stands for a recreated one
+        FakeTexture textures[2][3];
+        void* wrappers[2][3][2];
+        for (int v = 0; v < 2; ++v) {
+            for (int k = 0; k < 3; ++k) {
+                textures[v][k] = {static_cast<uint8_t*>(std::malloc(size)), width, levels + 1};
+                CHECK(textures[v][k].data != nullptr, "malloc failed");
+                std::memset(textures[v][k].data, 0xAA, size);
+                wrappers[v][k][0] = nullptr;
+                wrappers[v][k][1] = &textures[v][k];
+            }
+        }
+        FakeContext ctx[2] = {{contextCalls, 0, 0, 0, 0}, {contextCalls, 0, 0, 0, 0}};
+        uint8_t cfg[0x100]{};
+        Put<int>(cfg, 0xC4, 16384);
+        Put<int>(cfg, 0xC8, 12288);
+        uint8_t obj[0x300]{};
+        for (size_t i = 0; i < 4; ++i) {
+            Put(obj, 0x4C + 20 * i, 1.0f);
+            Put(obj, 0xE0 + 20 * i, 1.0f);
+        }
+        Put(obj, 0x1F0, list);
+        Put(obj, 0x200, list + kMaxNodes);
+        Put<int>(obj, 0x218, levels);
+        Put<int>(obj, 0x224, 1);
+        Put<int>(obj, 0x228, width);
+        Put<int>(obj, 0x22C, static_cast<int>(size));
+        Put(obj, 0x2B0, static_cast<uint8_t*>(cfg));
+
+        int gpuTexture = 1;
+        bool uploaded = true;
+        const int frames = tree == 0 ? 500 : 12;
+        for (int frame = 0; frame < frames; ++frame) {
+            auto vary = [&](uint8_t* t) {
+                for (size_t i = 0; i < 4; ++i) {
+                    Put<int>(t, 0x80 + 4 * i, static_cast<int>(rnd(4096)));
+                }
+                Put(t, 0xA8, static_cast<float>(rnd(1000)) * 0.001f);
+                Put(t, 0x9C, static_cast<float>(rnd(1000)) * 0.001f);
+                t[0x90] = static_cast<uint8_t>(rnd(4));
+                Put(t, 0xCC, static_cast<float>(rnd(1000)));
+                Put<int>(t, 0xE4, rnd(8) == 0 ? -1 : 1);
+            };
+            auto node = [&](int level, int x, int y, int cells) {
+                uint8_t* n = nodes + 0x70 * count;
+                uint8_t* t = tiles + 0x100 * count;
+                ++count;
+                std::memset(n, 0, 0x70);
+                std::memset(t, 0, 0x100);
+                const int span = cells << level;
+                const bool bad = rnd(400) == 0;  // off the grid: the engine gives up on the rest of this level
+                Put(n, 0x48, t);
+                Put<int>(n, 0x5C, static_cast<int>(rnd(3)));
+                for (int i = 0; i < 4; ++i) {
+                    Put(t, 20 * static_cast<size_t>(i), 1.0f + static_cast<float>(rnd(100)) * 0.001f);
+                }
+                Put(t, 0xA0, 2.0f * static_cast<float>(x + (bad ? 1 : 0)) / static_cast<float>(width) - 1.0f);
+                Put(t, 0xA4, 1.0f - 2.0f * static_cast<float>(y) / static_cast<float>(width));
+                Put(t, 0x94, 2.0f * static_cast<float>(x + span) / static_cast<float>(width) - 1.0f);
+                Put(t, 0x98, 1.0f - 2.0f * static_cast<float>(y + span) / static_cast<float>(width));
+                vary(t);
+                return n;
+            };
+            const uint32_t kind = frame == 0 ? 0 : rnd(8);  // 0: new tree; 1-2: same again; 3-6: a few nodes; 7: no nodes
+            if (kind == 0) {
+                count = roots = 0;
+                struct Cell { uint8_t* node; int level, x, y; };
+                static Cell queue[kMaxNodes];
+                int queued = 0;
+                const int rootSpan = 1 << levels;
+                const uint32_t hole = rnd(3) == 0 ? 2 : 50;
+                for (int y = 0; y + rootSpan <= width; y += rootSpan) {
+                    for (int x = 0; x + rootSpan <= width; x += rootSpan) {
+                        if (rnd(hole) == 0) {
+                            continue;
+                        }
+                        const int cells = tree % 7 != 0 && rnd(40) == 0 && x + 2 * rootSpan <= width && y + 2 * rootSpan <= width ? 2 : 1;
+                        uint8_t* n = node(levels, x, y, cells);
+                        list[roots++] = n;
+                        queue[queued++] = {n, levels, x, y};
+                    }
+                }
+                for (int i = 0; i < queued; ++i) {
+                    const Cell c = queue[i];
+                    if (c.level == 0 || rnd(3) == 0) {
+                        continue;
+                    }
+                    const int half = 1 << (c.level - 1);
+                    for (int k = 0; k < 4; ++k) {
+                        if (count == kMaxNodes || rnd(6) == 0) {
+                            continue;
+                        }
+                        const int x = c.x + (k & 1) * half, y = c.y + (k >> 1) * half;
+                        uint8_t* n = node(c.level - 1, x, y, 1);
+                        Put(c.node, 0x28 + 8 * static_cast<size_t>(k), n);
+                        queue[queued++] = {n, c.level - 1, x, y};
+                    }
+                }
+            } else if (kind >= 3 && kind < 7 && count > 0) {
+                for (uint32_t i = 0, n = 1 + rnd(rnd(4) == 0 ? 200 : 4); i < n; ++i) {
+                    vary(tiles + 0x100 * rnd(static_cast<uint32_t>(count)));
+                }
+                if (roots > 1 && rnd(3) == 0) {
+                    std::swap(list[rnd(static_cast<uint32_t>(roots))], list[roots - 1]);
+                    roots -= static_cast<int>(rnd(2));
+                }
+            }
+            const int used = kind == 7 ? 0 : roots;
+            // Rarely the engine skips the build, or has just cleared the table and recreated the texture.
+            const uint32_t special = frame == 0 ? 1 : uploaded ? rnd(25) : 2;
+            Put<int>(obj, 0xC0, special == 0 ? 0 : 1);
+            if (special == 1) {
+                gpuTexture = 3 - gpuTexture;
+                for (int v = 0; v < 2; ++v) {
+                    std::memset(out[v], 0, size);
+                }
+            }
+            double took[2] = {};
+            if (special != 1) {
+                void** end[2] = {};
+                for (int v = 0; v < 2; ++v) {
+                    Put(obj, 0x1F8, list + used);
+                    QueryPerformanceCounter(&t0);
+                    reinterpret_cast<Build>((v ? patched : stock) + kBuild)(obj, out[v], 0);
+                    QueryPerformanceCounter(&t1);
+                    std::memcpy(&end[v], obj + 0x1F8, 8);
+                    took[v] += static_cast<double>(t1.QuadPart - t0.QuadPart);
+                }
+                CHECK(end[0] == end[1], "node list differs");
+            }
+            CHECK(std::memcmp(out[0], out[1], size + kGuard) == 0, "index bytes differ");
+            CHECK(out[1][size] == 0xCD && out[1][size + kGuard - 1] == 0xCD, "wrote past the index");
+            // Rarely two builds without an upload between them. (The engine's copy needs whole mip widths.)
+            uploaded = special == 1 || rnd(30) != 0;
+            if (width % (1 << levels) == 0 && uploaded) {
+                for (int v = 0; v < 2; ++v) {
+                    void* ring[3] = {wrappers[v][0], wrappers[v][gpuTexture], nullptr};
+                    Put<int>(reinterpret_cast<uint8_t*>(ring), 0x14, 77);
+                    QueryPerformanceCounter(&t1);
+                    reinterpret_cast<Upload>((v ? patched : stock) + RVA_ASM_INDEX_UPLOAD)(obj, &ctx[v], ring, out[v]);
+                    QueryPerformanceCounter(&t2);
+                    took[v] += static_cast<double>(t2.QuadPart - t1.QuadPart);
+                    CHECK(ring[0] == wrappers[v][0] && ring[2] == reinterpret_cast<void*>(77ull << 32), "ring differs");
+                }
+                CHECK(ctx[0].badCalls == 0 && ctx[1].badCalls == 0, "bad upload call");
+                const size_t used16 = MipStart(width, levels + 1);
+                CHECK(std::memcmp(textures[0][0].data, out[0], used16) == 0, "the stock upload is not modelled right");
+                CHECK(std::memcmp(textures[0][gpuTexture].data, textures[1][gpuTexture].data, used16) == 0, "index texture differs");
+            }
+            const int same = kind == 1 || kind == 2;
+            if (tree % 7 == 0 && special > 1 && (same || kind == 3 || kind == 4)) {
+                for (int v = 0; v < 2; ++v) {
+                    ms[!same][v] += took[v] * 1000.0 / static_cast<double>(freq.QuadPart);
+                }
+                ++timed[!same];
+            }
+            for (size_t i = 0; i < size; i += 16) {
+                uint64_t v[2];
+                std::memcpy(v, out[1] + i, 16);
+                written += (v[0] | v[1]) != 0;
+            }
+        }
+        for (int v = 0; v < 2; ++v) {
+            std::free(out[v]);
+            for (int k = 0; k < 3; ++k) {
+                std::free(textures[v][k].data);
+            }
+        }
+    }
+    CHECK(written > 1000000, "the test trees left the index empty");
+    const scenery_detail::Counters& after = scenery_detail::UploadCounters();
+    const uint32_t full = after.full - before.full, partial = after.partial - before.partial, skipped = after.skipped - before.skipped;
+    CHECK(full > 100 && partial > 100 && skipped > 100, "an upload path was not exercised");
+    std::printf("Index build + upload, 256x256: same tree: engine %.3f ms, patched %.3f ms; a few nodes changed: %.3f, %.3f\n",
+                ms[0][0] / timed[0], ms[0][1] / timed[0], ms[1][0] / timed[1], ms[1][1] / timed[1]);
+    std::printf("Uploads: %u full, %u partial, %u skipped\n", full, partial, skipped);
+    std::free(nodes);
+    std::free(tiles);
+    std::free(list);
+    VirtualFree(patched, 0, MEM_RELEASE);
+    return 0;
+}
+
+// The engine's polygon/box test and its replacement on random and degenerate input.
+static int CheckBoxTest(uint8_t* stock, const uint8_t* patchedImage) {
+    uint8_t* patched = ExecutableCopy(patchedImage);
+    CHECK(patched != nullptr, "VirtualAlloc failed");
+    // The engine builds its plane table on first use, per thread-local epoch: fill it in and say it is done.
+    const float planes[12] = {1, 0, 0, 0, 1, 0, -1, 0, 0, 0, -1, 0};
+    int32_t rel = 0;
+    std::memcpy(&rel, stock + RVA_ASM_BOX_TEST + 0xBE + 3, 4);  // lea rbp, [rip+table+4]
+    std::memcpy(stock + RVA_ASM_BOX_TEST + 0xC5 + rel - 4, planes, sizeof(planes));
+    const uint8_t guard[6] = {0x0F, 0x8F, 0xF0, 0x04, 0x00, 0x00};  // jg: build the table
+    CHECK(std::memcmp(stock + RVA_ASM_BOX_TEST + 0x6A, guard, sizeof(guard)) == 0, "unexpected table guard");
+    // mov rax, gs:[0x58]; mov rax, [rax+rcx*8]; mov ecx, [rdx+rax]; cmp [guard], ecx; jg -> leave only the register moves
+    std::memset(stock + RVA_ASM_BOX_TEST + 0x43, 0x90, 9);
+    std::memset(stock + RVA_ASM_BOX_TEST + 0x5D, 0x90, 0x70 - 0x5D);
+    using Test = bool (*)(const float* polygon, const float* box);
+    const Test engine = reinterpret_cast<Test>(stock + RVA_ASM_BOX_TEST), ours = reinterpret_cast<Test>(patched + RVA_ASM_BOX_TEST);
+    uint32_t seed = 7;
+    auto rnd = [&](uint32_t n) { seed = seed * 1664525u + 1013904223u; return (seed >> 8) % n; };
+    int hits = 0, special = 0;
+    constexpr int kRounds = 3000000;
+    for (int round = 0; round < kRounds; ++round) {
+        alignas(8) float polygon[16]{};
+        float box[6];
+        const int count = 3 + static_cast<int>(rnd(3));
+        const bool grid = rnd(2) == 0;  // small whole numbers: many points exactly on the box's sides
+        const float scale = grid ? 1.0f : 0.37f;
+        const uint32_t range = grid ? 12 : 4000;
+        auto number = [&] { return (static_cast<float>(rnd(range)) - static_cast<float>(range / 2)) * scale; };
+        const float cx = number(), cy = number(), radius = static_cast<float>(1 + rnd(range)) * scale;
+        for (int i = 0; i < count; ++i) {
+            if (round % 3 == 0) {
+                polygon[2 * i] = number();
+                polygon[2 * i + 1] = number();
+            } else {  // convex, like a view footprint
+                const float angle = (static_cast<float>(i) + static_cast<float>(rnd(90)) * 0.01f) * 6.2831853f / static_cast<float>(count);
+                polygon[2 * i] = cx + radius * std::cos(angle);
+                polygon[2 * i + 1] = cy + radius * std::sin(angle);
+            }
+        }
+        std::memcpy(reinterpret_cast<uint8_t*>(polygon) + 0x28, &count, 4);
+        for (int i = 0; i < 3; ++i) {
+            box[i] = number();
+            box[i + 3] = box[i] + static_cast<float>(rnd(range / 2)) * scale;
+        }
+        if (round % 50 == 0) {
+            const float odd[] = {std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(),
+                                 std::numeric_limits<float>::quiet_NaN(), FLT_MAX, FLT_MIN, 1e-42f, -0.0f};
+            (rnd(2) ? polygon[rnd(static_cast<uint32_t>(2 * count))] : box[rnd(6)]) = odd[rnd(7)];
+            ++special;
+        }
+        const bool want = engine(polygon, box);
+        CHECK(ours(polygon, box) == want, "box test differs");
+        hits += want;
+    }
+    CHECK(hits > kRounds / 10 && hits < kRounds / 10 * 9 && special > 1000, "box test input is one-sided");
+    alignas(8) float quad[16] = {-300, -200, 310, -180, 290, 400, -280, 390};
+    const int four = 4;
+    std::memcpy(reinterpret_cast<uint8_t*>(quad) + 0x28, &four, 4);
+    LARGE_INTEGER freq, t0, t1, t2;
+    QueryPerformanceFrequency(&freq);
+    int sum = 0;
+    const auto run = [&](Test test) {
+        for (int i = 0; i < 1000000; ++i) {
+            const float x = static_cast<float>(i % 700 - 350), y = static_cast<float>(i % 613 - 250);
+            const float box[6] = {x, y, 0, x + 20, y + 20, 5};
+            sum += test(quad, box);
+        }
+    };
+    QueryPerformanceCounter(&t0);
+    run(engine);
+    QueryPerformanceCounter(&t1);
+    const int engineSum = sum;
+    run(ours);
+    QueryPerformanceCounter(&t2);
+    CHECK(sum == 2 * engineSum, "box test differs");
+    std::printf("Box test: engine %.1f ns, patched %.1f ns\n", static_cast<double>(t1.QuadPart - t0.QuadPart) * 1000.0 / static_cast<double>(freq.QuadPart),
+                static_cast<double>(t2.QuadPart - t1.QuadPart) * 1000.0 / static_cast<double>(freq.QuadPart));
+    VirtualFree(patched, 0, MEM_RELEASE);
+    return 0;
+}
+
+// The engine's walk over the quadtree and its replacement, with the engine's "remove node" replaced by a recorder.
+struct WalkNode {
+    float min[3], max[3];
+    uint32_t visited, pad;
+    WalkNode* parent;
+    WalkNode* child[4];
+    void* tiles[2];
+    uint8_t level, children;
+    uint32_t inUse;
+    WalkNode*** list;
+    int place;
+};
+static WalkNode* g_removed[8192];
+static int g_removedCount = 0;
+static void RecordRemove(WalkNode* node, int flag) {
+    g_removed[g_removedCount++] = flag == 1 ? node : nullptr;
+    if (node->parent) {
+        for (WalkNode*& child : node->parent->child) {
+            if (child == node) {
+                child = nullptr;
+                --node->parent->children;
+                break;
+            }
+        }
+    } else {
+        WalkNode* last = node->list[1][-1];
+        last->place = node->place;
+        node->list[0][node->place] = last;
+        --node->list[1];
+    }
+}
+
+static int CheckRootWalk(uint8_t* stock, const uint8_t* stockCode) {
+    static_assert(sizeof(WalkNode) == 0x70, "node layout");
+    uint8_t* patched = ExecutableCopy(stockCode);
+    CHECK(patched != nullptr && scenery_detail::Apply(patched) == scenery_detail::Result::Applied, "could not patch a copy");
+    constexpr uint32_t kWalk = RVA_ASM_ROOT_WALK, kFrame = 0xC7, kRemove = 0x148;
+    uint32_t* frame[2];
+    uint8_t* images[2] = {stock, patched};
+    for (int v = 0; v < 2; ++v) {
+        uint8_t* code = images[v] + kWalk;
+        int32_t rel = 0;
+        std::memcpy(&rel, code + kFrame + 2, 4);
+        frame[v] = reinterpret_cast<uint32_t*>(code + kFrame + 6 + rel);
+        std::memcpy(&rel, code + kRemove + 1, 4);
+        uint8_t* remove = code + kRemove + 5 + rel;
+        const uint8_t jump[2] = {0x48, 0xB8}, go[2] = {0xFF, 0xE0};
+        std::memcpy(remove, jump, 2);
+        Put(remove, 2, reinterpret_cast<void*>(&RecordRemove));
+        std::memcpy(remove + 10, go, 2);
+    }
+    constexpr int kMax = 4096;
+    auto* nodes = static_cast<WalkNode*>(_aligned_malloc(sizeof(WalkNode) * kMax, 64));
+    auto* saved = static_cast<WalkNode*>(std::malloc(sizeof(WalkNode) * kMax));
+    auto* want = static_cast<WalkNode*>(std::malloc(sizeof(WalkNode) * kMax));
+    static WalkNode *roots[kMax], *savedRoots[kMax], *wantRoots[kMax], *wantRemoved[8192];
+    CHECK(nodes && saved && want, "malloc failed");
+    uint32_t seed = 3;
+    auto rnd = [&](uint32_t n) { seed = seed * 1664525u + 1013904223u; return (seed >> 8) % n; };
+    using Run = void (*)(WalkNode*** list, const float* polygon, const float* focus, const float* ranges);
+    LARGE_INTEGER freq, t0, t1;
+    QueryPerformanceFrequency(&freq);
+    double ticks[2] = {};
+    int removals = 0, kept = 0, rounds = 0;
+    for (; rounds < 3000; ++rounds) {
+        WalkNode** list[3] = {roots, roots, roots + kMax};
+        int count = 0;
+        const int side = 1 + static_cast<int>(rnd(12));
+        std::memset(nodes, 0, sizeof(WalkNode) * kMax);
+        static int order[kMax];
+        for (int i = 0; i < kMax; ++i) {
+            order[i] = i;
+        }
+        for (int i = kMax - 1; i > 0; --i) {
+            std::swap(order[i], order[rnd(static_cast<uint32_t>(i + 1))]);
+        }
+        const uint32_t now = 100 + static_cast<uint32_t>(rounds);
+        struct Cell { WalkNode* node; float size; };
+        static Cell queue[kMax];
+        auto add = [&](WalkNode* parent, float x, float y, float size) {
+            WalkNode* n = nodes + order[count];
+            const float box[6] = {x, y, 0, x + size, y + size, 0};
+            std::memcpy(n->min, box, 12);
+            std::memcpy(n->max, box + 3, 12);
+            n->visited = rnd(20) == 0 ? now : now - 1;
+            n->parent = parent;
+            n->level = parent ? static_cast<uint8_t>(parent->level + 1) : 0;
+            n->list = list;
+            n->place = -1;
+            queue[count++] = {n, size};
+            return n;
+        };
+        for (int y = 0; y < side; ++y) {
+            for (int x = 0; x < side; ++x) {
+                WalkNode* n = add(nullptr, static_cast<float>(x * 20 - side * 10), static_cast<float>(y * 20 - side * 10), 20);
+                n->place = static_cast<int>(list[1] - list[0]);
+                *list[1]++ = n;
+            }
+        }
+        for (int i = 0; i < count; ++i) {
+            const Cell c = queue[i];
+            for (int k = 0; k < 4 && c.node->level < 4 && count < kMax; ++k) {
+                if (rnd(5) < 2) {
+                    c.node->child[k] = add(c.node, c.node->min[0] + static_cast<float>(k & 1) * c.size * 0.5f,
+                                           c.node->min[1] + static_cast<float>(k >> 1) * c.size * 0.5f, c.size * 0.5f);
+                    ++c.node->children;
+                }
+            }
+        }
+        alignas(8) float polygon[16]{};
+        const float focus[2] = {static_cast<float>(rnd(100)) - 50, static_cast<float>(rnd(100)) - 50};
+        for (int i = 0; i < 3; ++i) {
+            polygon[2 * i] = focus[0] + static_cast<float>(rnd(300)) - 150;
+            polygon[2 * i + 1] = focus[1] + static_cast<float>(rnd(300)) - 150;
+        }
+        const int corners = 3;
+        std::memcpy(reinterpret_cast<uint8_t*>(polygon) + 0x28, &corners, 4);
+        const float ranges[5] = {FLT_MAX, 16384, 4096, 256, 16};
+        const int rootCount = static_cast<int>(list[1] - list[0]);
+        std::memcpy(saved, nodes, sizeof(WalkNode) * kMax);
+        std::memcpy(savedRoots, roots, sizeof(roots));
+        int wantCount = 0;
+        ptrdiff_t wantLeft = 0;
+        for (int v = 0; v < 2; ++v) {
+            std::memcpy(nodes, saved, sizeof(WalkNode) * kMax);
+            std::memcpy(roots, savedRoots, sizeof(roots));
+            list[1] = roots + rootCount;
+            g_removedCount = 0;
+            *frame[v] = now;
+            for (int i = 0; i < kMax; ++i) {
+                _mm_clflush(reinterpret_cast<const uint8_t*>(nodes + i));
+                _mm_clflush(reinterpret_cast<const uint8_t*>(nodes + i) + 0x6F);
+            }
+            _mm_mfence();
+            QueryPerformanceCounter(&t0);
+            reinterpret_cast<Run>(images[v] + kWalk)(list, polygon, focus, ranges);
+            QueryPerformanceCounter(&t1);
+            ticks[v] += static_cast<double>(t1.QuadPart - t0.QuadPart);
+            if (v == 0) {
+                wantCount = g_removedCount;
+                wantLeft = list[1] - list[0];
+                std::memcpy(wantRemoved, g_removed, sizeof(wantRemoved));
+                std::memcpy(want, nodes, sizeof(WalkNode) * kMax);
+                std::memcpy(wantRoots, roots, sizeof(roots));
+            }
+        }
+        CHECK(g_removedCount == wantCount && list[1] - list[0] == wantLeft &&
+                  std::memcmp(g_removed, wantRemoved, sizeof(wantRemoved[0]) * static_cast<size_t>(wantCount)) == 0 &&
+                  std::memcmp(nodes, want, sizeof(WalkNode) * kMax) == 0 && std::memcmp(roots, wantRoots, sizeof(roots)) == 0,
+              "the walk differs");
+        removals += wantCount;
+        kept += count - wantCount;
+    }
+    CHECK(removals > 10000 && kept > 10000, "walk input is one-sided");
+    std::printf("Root walk, cold: engine %.1f us, patched %.1f us\n", ticks[0] * 1e6 / static_cast<double>(freq.QuadPart) / rounds,
+                ticks[1] * 1e6 / static_cast<double>(freq.QuadPart) / rounds);
+
+    // The search for a grid cell's root runs in the middle of a function: enter it with the same stack layout
+    // (box at rsp+0x70, list in r14, rbp = rsp+0x100) and leave at its two exits.
+    const uint8_t exitFound[19] = {0x48, 0x89, 0xD8, 0x48, 0x81, 0xC4, 0x00, 0x02, 0x00, 0x00, 0x41, 0x5E, 0x5D, 0x5B, 0xC3, 0xCC, 0xCC, 0xCC, 0xCC};
+    const uint8_t enter[49] = {0x53, 0x55, 0x41, 0x56, 0x48, 0x81, 0xEC, 0x00, 0x02, 0x00, 0x00, 0x49, 0x89, 0xCE,
+                               0x48, 0x8D, 0xAC, 0x24, 0x00, 0x01, 0x00, 0x00, 0x0F, 0x10, 0x02, 0x0F, 0x11, 0x44, 0x24, 0x70,
+                               0xF2, 0x0F, 0x10, 0x4A, 0x10, 0xF2, 0x0F, 0x11, 0x8C, 0x24, 0x80, 0x00, 0x00, 0x00, 0x90, 0x90, 0x90, 0x48, 0xB8};
+    using Find = WalkNode* (*)(WalkNode*** list, const float* box);
+    Find find[2];
+    for (int v = 0; v < 2; ++v) {
+        uint8_t* code = images[v] + RVA_ASM_ROOT_SEARCH;
+        std::memcpy(code + 0x13A, exitFound, sizeof(exitFound));
+        const uint8_t none[7] = {0x31, 0xDB, 0xE9, 0xCA, 0x00, 0x00, 0x00};  // xor ebx, ebx; jmp the other exit
+        std::memcpy(code + 0x69, none, sizeof(none));
+        uint8_t* start = images[v] + kWalk + 0x40;  // not needed any more
+        std::memcpy(start, enter, sizeof(enter));
+        Put(start, sizeof(enter), code);
+        const uint8_t go[2] = {0xFF, 0xE0};
+        std::memcpy(start + sizeof(enter) + 8, go, 2);
+        find[v] = reinterpret_cast<Find>(start);
+    }
+    WalkNode** list[3] = {roots, roots, roots + kMax};
+    int found = 0, missed = 0;
+    for (int round = 0; round < 200000; ++round) {
+        const float x = static_cast<float>(rnd(20)) * 20 - 200, y = static_cast<float>(rnd(20)) * 20 - 200;
+        const float box[6] = {x, y, 0, x + 20, y + 20, 0};
+        WalkNode* node = find[0](list, box);
+        CHECK(find[1](list, box) == node, "the root search differs");
+        found += node != nullptr;
+        missed += node == nullptr;
+        if (!node) {
+            node = nodes + (list[1] - list[0]);
+            for (WalkNode** it = list[0]; it != list[1]; ++it) {  // a free one
+                if (*it == node) {
+                    node = nodes + (node - nodes + 401) % kMax;
+                    it = list[0] - 1;
+                }
+            }
+            std::memcpy(node->min, box, 12);
+            std::memcpy(node->max, box + 3, 12);
+            *list[1]++ = node;
+        } else if (rnd(3) == 0) {
+            *std::find(list[0], list[1], node) = list[1][-1];
+            --list[1];
+        }
+    }
+    CHECK(found > 10000 && missed > 10000, "root search input is one-sided");
+    _aligned_free(nodes);
+    std::free(saved);
+    std::free(want);
+    VirtualFree(patched, 0, MEM_RELEASE);
+    return 0;
+}
+
 // The scenery detail patch on the real WorldOfTanks.exe, mapped as an image (copy-on-write).
 static int CheckSceneryDetail(const char* exeArg) {
     using scenery_detail::Result;
@@ -5131,6 +5863,10 @@ static int CheckSceneryDetail(const char* exeArg) {
     auto f32 = [&](uint32_t rva) { float v; std::memcpy(&v, base + rva, 4); return v; };
     CHECK(scenery_detail::Check(base) == Result::Stock, "stock WorldOfTanks.exe does not match the scenery detail sites");
 
+    uint8_t* stockImage = ExecutableCopy(base);
+    uint8_t* stockCode = ExecutableCopy(base);
+    CHECK(stockImage != nullptr && stockCode != nullptr, "VirtualAlloc failed");
+
     // One foreign value: nothing is written.
     const float foreign = 1.0f, padding = 0.0f;
     const uint32_t farSlot3 = RVA_ASM_SPLIT_TABLES[1] + 12;
@@ -5151,31 +5887,11 @@ static int CheckSceneryDetail(const char* exeArg) {
     int32_t disp = 0;
     std::memcpy(&disp, base + RVA_ASM_RADIUS_LOAD + 4, 4);
     CHECK(f32(static_cast<uint32_t>(RVA_ASM_RADIUS_LOAD + 8 + disp)) == 1.0f, "near radius still doubles");
-    {
-        // Run the patched index fill from the mapped image: texels first..last of a row, nothing outside them.
-        uint8_t* code = static_cast<uint8_t*>(VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
-        CHECK(code != nullptr, "VirtualAlloc failed");
-        // push rsi; mov rax, rcx; xchg rdx, r8 (last, row); movups xmm0, [r9]; <fill>; pop rsi; ret
-        const uint8_t head[] = {0x56, 0x48, 0x8B, 0xC1, 0x49, 0x87, 0xD0, 0x41, 0x0F, 0x10, 0x01};
-        const uint8_t tail[] = {0x5E, 0xC3};
-        std::memcpy(code, head, sizeof(head));
-        std::memcpy(code + sizeof(head), base + RVA_ASM_INDEX_FILL, 43);
-        std::memcpy(code + sizeof(head) + 43, tail, sizeof(tail));
-        auto fill = reinterpret_cast<void (*)(int64_t first, int64_t last, void* row, const void* texel)>(code);
-        const uint32_t texel[4] = {1, 2, 3, 4};
-        for (int64_t first = 0; first < 12; ++first) {
-            for (int64_t last = first - 2; last < 12; ++last) {
-                uint32_t row[16][4] = {};
-                fill(first, last, row + 2, texel);
-                for (int64_t x = -2; x < 14; ++x) {
-                    const uint32_t zero[4] = {};
-                    CHECK(std::memcmp(row[x + 2], x >= first && x <= last ? texel : zero, 16) == 0,
-                          "index fill wrote the wrong texels");
-                }
-            }
-        }
-        VirtualFree(code, 0, MEM_RELEASE);
-    }
+    CHECK(CheckIndexBuild(stockImage, base) == 0, "the patched index build differs from the engine's");
+    CHECK(CheckBoxTest(stockImage, base) == 0, "the patched box test differs from the engine's");
+    CHECK(CheckRootWalk(stockImage, stockCode) == 0, "the patched tree walk differs from the engine's");
+    VirtualFree(stockCode, 0, MEM_RELEASE);
+    VirtualFree(stockImage, 0, MEM_RELEASE);
     CHECK(scenery_detail::Check(base) == Result::AlreadyApplied && scenery_detail::Apply(base) == Result::AlreadyApplied,
           "a second scenery detail patch must change nothing");
     FreeLibrary(image);

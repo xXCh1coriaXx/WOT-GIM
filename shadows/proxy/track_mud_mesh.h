@@ -14,7 +14,11 @@ constexpr int kLods = 3;
 constexpr int kBuckets = 5;   // triangles are sorted by the amount at which they appear
 // Amounts from which each bucket can show. Hard ground settles at .10, medium at .55, soft at 1.
 constexpr float kBucketStart[kBuckets] = {0.0f, 0.1f, 0.3f, 0.56f, 0.66f};
-constexpr float kGrowSpan = 0.25f;  // a chunk is fully grown this much after it appears
+constexpr float kGrowSpan = 0.16f;  // a chunk is fully grown this much after it appears
+
+constexpr int kClear = 3;           // amounts at which a vertex knows its distance to bare metal
+constexpr float kClearAt[kClear] = {.1f, .55f, 1.f};  // evenly spaced, matches track_mud.hlsl
+constexpr float kClearReach = .030f;  // metres, the farthest it measures
 
 struct Vertex {
     float pos[3];
@@ -25,8 +29,10 @@ struct Vertex {
     uint8_t seed, bone;
     uint8_t beside;     // 10 + millimetres past the end of the link or the outer face of the wheel, where a side skirt may hang
     uint8_t above;      // 10 + millimetres above the highest bar of the link, where a fender may sit
+    uint8_t clear[kClear];  // distance to bare metal, in shares of kClearReach
+    uint8_t height;     // 64 + half millimetres above the metal when fully grown, less than 64 under it
 };
-static_assert(sizeof(Vertex) == 24, "input layout");
+static_assert(sizeof(Vertex) == 28, "input layout");
 
 struct Range {
     uint32_t first = 0;

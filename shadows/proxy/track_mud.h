@@ -22,10 +22,13 @@ class Pass;
 namespace track_mud {
 
 constexpr uint32_t kShmMagic = 0x4D544757u;  // "WGTM" little-endian
-constexpr uint32_t kShmVersion = 1u;
+constexpr uint32_t kShmVersion = 2u;
 constexpr uint32_t kMaxVehicles = 40u;
 constexpr uint32_t kFlagActive = 1u;  // in a battle
 constexpr uint32_t kVehicleOwn = 1u;
+
+// What a deposit is made of. Neighbours in this order can blend into each other.
+enum Ground { kSoil, kGrass, kSand, kRock, kSnow, kGrounds };
 
 struct Vehicle {
     uint32_t id;
@@ -35,10 +38,9 @@ struct Vehicle {
     float links[2];     // amount on the left and right track, 0..1
     float wheels[2];
     float wet[2];
-    float soil;         // share of soil in the snow
-    uint32_t pad;
+    float mix[2][kGrounds];  // shares of each ground on the left and right side, together 1
 };
-static_assert(sizeof(Vehicle) == 64, "Vehicle must be 64 bytes");
+static_assert(sizeof(Vehicle) == 96, "Vehicle must be 96 bytes");
 
 struct Shm {
     uint32_t magic, version, pid;
@@ -53,7 +55,7 @@ struct Shm {
     uint32_t pad[3];
     Vehicle vehicles[kMaxVehicles];
 };
-static_assert(sizeof(Shm) == 80 + 64 * kMaxVehicles, "Shm layout");
+static_assert(sizeof(Shm) == 80 + 96 * kMaxVehicles, "Shm layout");
 static_assert(offsetof(Shm, timestampMs) == 16 && offsetof(Shm, vehicles) == 80, "Shm layout");
 
 enum class Kind : uint8_t { None, Link, Wheel };

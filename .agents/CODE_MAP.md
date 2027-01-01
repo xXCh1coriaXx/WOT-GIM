@@ -13,10 +13,10 @@ core/storage.py: migrate_storage_folders:71,finalize_storage_migration_cleanup:2
 core_recipe.py: texture_rules:33,engine_settings:72,+1
 diagnostics.py: sanitizer:33,sanitize_config:60,+1
 game_data_cache.py: installed_override:17,is_stale:57,+3
-garage_sync/attachments.py: clear_attachment_discovery_cache:389,resolve_attachment_assets:402
+garage_sync/attachments.py: clear_attachment_discovery_cache:408,resolve_attachment_assets:421
 garage_sync/mod_wotgim_garage.py: init:312,fini:325
-garage_sync/mod_wotgim_own_tank.py: shm_mapping_name:78,merge_bounds:106,+6
-garage_sync/mod_wotgim_track_mud.py: shm_mapping_name:90,map_material:99,+7
+garage_sync/mod_wotgim_own_tank.py: shm_mapping_name:79,merge_bounds:107,+7
+garage_sync/mod_wotgim_track_mud.py: shm_mapping_name:113,map_material:122,+6
 garage_sync/py27_pyc.py: check_py27_source_syntax:18,build_py27_exec_pyc:85
 garage_sync/reader.py: parse_account_identity:37,load_garage_snapshot_status:108,+4
 inspector/capture_api.py: capture_folder:21,picture:64,+2
@@ -84,7 +84,7 @@ proxy_config.py: ProxySettings:50,load_ini:85,+1
 resource_probe.py: compile_resource_probe:43
 shadow_kernel.py: FilterRegisters:41,StockLayout:62,+3
 trace_analyze.py: fnv1a64:7,dxbc_blobs:14
-track_mud_tiles.py: make_tiles:87,file_header:94,+1
+track_mud_tiles.py: make_tiles:89,file_header:96,+1
 validate_shader.py: check_bindings:31,shader_validator:37
 wet_shading.py: is_wet:330,patch_wet_dxbc:345
 wet_tanks.py: soak_preset:31,make_wet_tank_presets:61
@@ -121,7 +121,7 @@ js/shell.js: historyPayload:24,replaceHistoryState:34,+37
 js/state.js: escapeHtml:77,formatBytes:85,+2
 js/tanks.js: romanTier:18,nationLabel:23,+11
 js/vehicles.js: -
-js/workspaces.js: showFeature:28,bindFeatures:68,+2
+js/workspaces.js: showFeature:29,bindFeatures:69,+2
 
 ## rust/crates/
 wotgim-core/src/accounts.rs: unix_now:36,accounts_state_path:43,+30

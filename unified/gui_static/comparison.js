@@ -196,8 +196,8 @@ const GALLERIES = {
     labels: ["Stock", "3D mud and snow"],
     files: ["Stock", "New"],
     scenes: [
-      { file: "Field", name: "Plowed field · Mud", note: "Captured frame, amount set by hand to a long drive on soft ground, enlarged" },
-      { file: "Ice", name: "Frozen coast · Snow mixed with dirt", note: "Captured frame, amount set by hand to a long drive on soft ground, enlarged" },
+      { file: "Field", name: "Plowed field · Mud", note: "Captured frame, heavy amount set by hand, enlarged" },
+      { file: "Ice", name: "Frozen coast · Snow mixed with dirt", note: "Captured frame, heavy amount set by hand, enlarged" },
     ],
     note: "Offline preview · Colors differ slightly from the game",
   },
