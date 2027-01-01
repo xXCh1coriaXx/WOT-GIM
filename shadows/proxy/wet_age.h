@@ -37,12 +37,16 @@ class Clock {
 public:
     // depth and level: shares of the tank's height. Returns what the shader reads, 0 for a tank that came into view already wet.
     uint32_t Tick(float depth, float level, double now);
+    // The depth that Tick got last, without the game's steps.
+    float Depth() const { return m_depth; }
     // How the hull of the tank that Tick returned the time of tilted, for its turret and gun. Kept here, null if Tick returned 0.
     PackedWay* Tilt() { return m_ticked ? &m_ticked->way : nullptr; }
 
 private:
     struct Tank {
         float depth, level;
+        float shown, from;    // the depth without steps, and what it was when the last step came
+        double stepped;
         float high;       // where the water stood highest
         double highAt;    // when it last stood there
         double seen, changed;
@@ -52,6 +56,7 @@ private:
     };
     static constexpr int kMaxTanks = 40;
     Tank* m_ticked = nullptr;   // until the next Tick
+    float m_depth = 0;
     Tank m_tanks[kMaxTanks] = {};
     int m_count = 0;
 };

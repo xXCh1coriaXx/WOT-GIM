@@ -2,8 +2,8 @@
 
 ## Unreleased (2.0.0-beta.6)
 
-- **Realistic wet tanks:** thin, broken froth clings to the hull near the waterline. When the tank comes out, streams carry it down and it is gone after about 2 seconds. Only on tanks close to the camera. About 0.02 ms more GPU time at the usual distance and 0.05 ms close up, in captured frames (RX 9070 XT, 1440p).
-- **New wake and foam:** small bubbles rise, float and pop in the water that a moving tank stirs up. About 0.05 ms more GPU time with a wake close to the camera.
+- **Realistic wet tanks:** thin, broken froth clings to the hull near the waterline. When the tank comes out, streams carry it down and it fades within about 3 seconds. It no longer vanishes in one frame, and wet lines follow the water without steps. Only on tanks close to the camera. About 0.05 ms more GPU time at the usual distance and 0.1 ms close up, in captured frames (RX 9070 XT, 1440p).
+- **New wake and foam:** bubbles rise, float and pop in the water that a moving tank stirs up. About 0.05 ms more GPU time with a wake close to the camera.
   Both options stay experimental and off by default. Checked on captured frames only, not yet in the game.
 
 ## 2.0.0-beta.5

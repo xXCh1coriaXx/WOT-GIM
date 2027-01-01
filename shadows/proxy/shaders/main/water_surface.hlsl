@@ -16,10 +16,10 @@
 #define WAKE_RINGS .7        // rings on tank wakes: slope, and turns each time the height halves
 #define WAKE_RING_COUNT 7
 #define FROTH .8             // froth around a tank
-#define BUBBLE_CELL .045     // metres between bubbles, and how many of the places hold one where the water is stirred most
+#define BUBBLE_CELL .09      // metres between bubbles, and how many of the places hold one where the water is stirred most
 #define BUBBLE_SHARE .9
 #define BUBBLE_TILT .9
-#define BUBBLE_RIM .30
+#define BUBBLE_RIM .38
 #define CHURNED float3(.066,.06,.046) // stirred-up mud and air below the froth
 #endif
 #define SLOT_S(n) register(S_##n)
@@ -317,8 +317,8 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
         // Bubbles in loose groups, small ones and a few larger ones, gone before they get smaller than a pixel.
         [branch] if(churn>.05&&pixelSize<BUBBLE_CELL*.3){
             float2 drift=low.xz+.10*sin(low.zx*2.3+time*float2(.28,.23));
-            float dense=saturate(churn*1.4)*BUBBLE_SHARE*smooth01(saturate(noise(drift*2.1+7)*2.4-.6));
-            air=bubblesIn(drift,BUBBLE_CELL,dense,pixelSize)+bubblesIn(drift.yx+.37,BUBBLE_CELL*2.3,dense*.35,pixelSize).yxzw;
+            float dense=saturate(churn*1.4)*BUBBLE_SHARE*smooth01(saturate(noise(drift*2.1+7)*2.4-.45));
+            air=bubblesIn(drift,BUBBLE_CELL,dense,pixelSize)+bubblesIn(drift.yx+.37,BUBBLE_CELL*1.7,dense*.5,pixelSize).yxzw;
             N.xz+=air.xy*(BUBBLE_TILT*length(N));
         }
 #else

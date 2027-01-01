@@ -4576,6 +4576,18 @@ int CheckWetAge() {
     CHECK(about(before.since, 7.9, .35) && about(before.high, .87, .02), "Time after a way out in steps");
     CHECK(WetAge(ford).since == 0 && about(WetAge(ford).high, .22, .02), "The tank in the ford lost its own time");
 
+    // What is drawn follows those steps evenly, on the way in and out: at most .25 in .3 s.
+    clock = {};
+    float shown = 0;
+    for (int i = 0; i < 5 * 60; ++i, now += 1 / 60.0) {
+        const double t = i / 60.0;
+        clock.Tick(steps(t), smooth(t), now);
+        CHECK(about(clock.Depth(), shown, .25 / .3 / 60 + .001), "The water line jumped");
+        CHECK(t < 4.4 || clock.Depth() == 0, "The water line stays behind");
+        shown = clock.Depth();
+    }
+    CHECK(clock.Tick(.22f, .24f, now + 30) && clock.Depth() == .22f, "A tank that comes into view in the water starts dry");
+
     // How a hull tilted that drives at 5 m/s on level ground, then climbs a slope of .2 for 12 s. Another one drives across it.
     wet_age::Ways ways;
     wet_age::Way hull, other, earlier;

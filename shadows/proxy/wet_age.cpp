@@ -14,6 +14,8 @@ constexpr float kDry = 0.004f;
 constexpr float kOut = 0.01f;        // depth below which the tank counts as out of the water
 constexpr double kForget = 20;       // seconds out of view
 constexpr double kPause = 0.1;
+constexpr double kEven = 0.3;        // seconds that a step of the depth is spread over, a little longer than they are apart
+constexpr float kEntering = 0.2f;    // less wet than this, a new tank is taken to drive in: the first step is up to .15
 
 constexpr uint32_t kMark = 7717;     // WAY_MARK of the shader
 constexpr double kPartForget = 2;
@@ -61,6 +63,7 @@ bool FindPlace(const void* code, SIZE_T size, Place* place) {
 
 uint32_t Clock::Tick(float depth, float level, double now) {
     m_ticked = nullptr;
+    m_depth = depth;
     if (!(level > kDry) || !(level <= 1.5f) || !(depth >= 0) || !(depth <= 1.5f)) return 0;
     Tank* tank = nullptr;
     float nearest = 1;
@@ -85,9 +88,15 @@ uint32_t Clock::Tick(float depth, float level, double now) {
     if (!tank) {
         if (m_count == kMaxTanks) return 0;
         tank = &m_tanks[m_count++];
-        *tank = {depth, level, depth > level ? depth : level, now, now, now, 0, 0, in, {}};
+        const float shown = level < kEntering ? 0 : depth;
+        *tank = {depth, level, shown, shown, now, depth > level ? depth : level, now, now, now, 0, 0, in, {}};
     }
     Tank& t = *tank;
+    if (depth != t.depth) {
+        t.from = t.shown;
+        t.stepped = now;
+    }
+    t.shown = m_depth = t.from + (depth - t.from) * static_cast<float>(fmin((now - t.stepped) / kEven, 1));
     if (in) {
         if (depth >= t.high - .01f || !t.known) {
             t.high = depth > t.high || !t.known ? depth : t.high;
@@ -273,6 +282,11 @@ void Pass::Write() {
     const double now = wet[1] > kDry ? Seconds() : 0;
     const uint32_t clock = wet[1] > kDry ? m_clock.Tick(wet[0], wet[1], now) : 0;
     memcpy(at, &clock, sizeof(clock));
+    // Wet lines and froth would jump with the game's steps.
+    if (clock) {
+        const float depth = m_clock.Depth();
+        memcpy(at - kDirtWet + 8, &depth, sizeof(depth));
+    }
     PackedWay none, *const tilt = clock ? m_clock.Tilt() : &none;
     if (clock && m_place->world) {
         float world[16];

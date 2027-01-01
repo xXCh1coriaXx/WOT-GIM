@@ -97,7 +97,12 @@
 #define FROTH_HIGH 1.20         // metres above the lake at rest: the wake laps that high
 #define FROTH_SIZE 0.80         // metres that the pattern covers before it repeats
 #define FROTH_SLIDES 0.30       // metres per second, once out of the water
-#define FROTH_ENDS 2.3          // seconds after a place came out
+#define FROTH_ENDS 2.5          // seconds after a place came out
+#define FROTH_SOFT 0.38
+// At the camera's usual distance the same shreds are too fine to see: there they are larger, denser and stay longer.
+#define USUAL_FROTH_SIZE 1.6
+#define USUAL_FROTH_ENDS 6.0
+#define USUAL_FROTH_MORE 0.31
 #define FROTH_COVERS 0.72       // paint shows through the thickest
 #define FROTH_WHITE 0.62
 #define FROTH_GLOSS 0.38
@@ -343,7 +348,7 @@ float froths(float2 place, float amount, float footprint) {
     float fine = waterMap.SampleLevel(wrap, place.yx * (6.7 / FROTH_SIZE) + .37, max(0, lod + 2.75)).z;
     float2 turned = float2(.8 * place.x - .6 * place.y, .6 * place.x + .8 * place.y) / FROTH_SIZE;
     float broad = .40 * waterMap.SampleLevel(wrap, turned * .41, max(0, lod - 1.3)).z + .28 * waterMap.SampleLevel(wrap, turned * 2.3 + .19, max(0, lod + 1.2)).z;
-    return smoothstep(0, .28, amount - broad - .32 * fine) * (.45 + .55 * fine);
+    return smoothstep(0, FROTH_SOFT, amount + .03 - broad - .32 * fine) * (.5 + .5 * fine);
 }
 
 // Water that stays on level plates: puddles that shrink, with slow ripples while the tank still drips. x: depth, yz: slope.
@@ -463,11 +468,17 @@ void addWater(Input i, inout Output o) {
     // Froth gathers in a ragged line along the water. What comes out takes some along, mostly on fronts, on streams and in hollows,
     // until it runs off.
     float froth = 0;
-    [branch] if (reach * damp * close > 0 && age < FROTH_ENDS) {
-        float afloat = saturate(dirtWet.z * 50), ragged = saturate(1 - (i.world.y - waterLevel.x) / (FROTH_HIGH * (.5 + blots)));
-        float fresh = saturate(1 - age * age / (FROTH_ENDS * FROTH_ENDS));
-        float amount = fresh * max(afloat * (min(1.25 * ragged, .72) + .3 * hollow * saturate(ragged * 3)), (.48 * fresh * (.55 + .6 * blots) + .25 * thick + .30 * run + .25 * track + .35 * hollow) * low);
-        [branch] if (amount > .05) froth = froths(up > .75 ? plan : float2(plate.x, plate.y * .7 + FROTH_SLIDES * age), amount, footprint) * close * lake * damp * flat * saturate(amount * 4);
+    [branch] if (reach * damp * close > 0 && age < USUAL_FROTH_ENDS) {
+        float wide = smoothstep(.0035, .0085, footprint), afloat = saturate(dirtWet.z * 10), ragged = saturate(1 - (i.world.y - waterLevel.x) / (FROTH_HIGH * (.5 + blots)));
+        float fresh = age / lerp(FROTH_ENDS, USUAL_FROTH_ENDS, wide);
+        fresh = saturate(1 - fresh * fresh);
+        float amount = fresh * max(afloat * (min(1.25 * ragged, .72) + .3 * hollow * saturate(ragged * 3)), (.48 * fresh * (.55 + .6 * blots) + .12 * thick + .30 * run + .25 * track + .35 * hollow) * low);
+        [branch] if (amount > .05) {
+            float2 from = up > .75 ? plan : float2(plate.x, plate.y * .7 + FROTH_SLIDES * age);
+            [branch] if (wide < 1) froth = froths(from, amount, footprint) * (1 - wide);
+            [branch] if (wide > 0) froth += froths(from / USUAL_FROTH_SIZE, amount + USUAL_FROTH_MORE * fresh, footprint / USUAL_FROTH_SIZE) * wide;
+            froth *= close * lake * damp * flat * saturate(amount * 4);
+        }
     }
 
     float2 tiltPaint = 0;
