@@ -518,7 +518,7 @@ def manifest_header(data: dict) -> str:
     rdata, data_section = data["preset_rva_delta"], data["data_rva_delta"]
     for key in ("LEGACY_A2", "PATCH_A1", "PATCH_A2_HOOK", "PATCH_A2_CAVE", "PATCH_B", "PATCH_C",
                 "SNIPER_CORNER_CALL", "SNIPER_RANGE_CALL", "FIT_CORNERS",
-                "PATCH_E_ASM", "ASM_RADIUS_LOAD", "ASM_INDEX_FILL", "ASM_CULL_CLEAR",
+                "PATCH_E_ASM", "ASM_RADIUS_LOAD", "ASM_INDEX_FILL", "ASM_INDEX_UPLOAD", "ASM_ROOT_WALK", "ASM_ROOT_SEARCH", "ASM_BOX_TEST",
                 "ASM_ONE_CONST", "ASM_ATLAS_SIZE", "ASM_SPLIT_TABLES"):
         offsets = data["OFF_" + key]
         delta = {"PATCH_C": rdata, "ASM_ONE_CONST": rdata, "ASM_SPLIT_TABLES": rdata,
