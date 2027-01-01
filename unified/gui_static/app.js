@@ -154,9 +154,11 @@ import { bindComparisonDialog } from "/static/comparison.js";
     bindComparisonDialog();
     bindEvents();
     if (isLite) {
-      // Graphics is the first tab: the saved default "tanks" means it here.
+      // Graphics is the first tab: a saved Garage page means it here, and stays saved for the full app.
       document.getElementById("tab-tanks").hidden = true;
-      document.getElementById("cfgStartupTab").options[0].textContent = "Graphics";
+      for (const option of document.getElementById("cfgStartupTab").options) {
+        if (option.value !== "replays") option.textContent = "Graphics";
+      }
       showPage("shadows", { restoring: true, skipApplyRender: true });
     }
     bindAccountsAndAutomation();

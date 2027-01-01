@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 APPLIED_CLIENTS_NAME = "applied_clients.json"  # in the data folder, written by Apply
+APPLIED_CONFIG_NAME = "applied_config.json"  # the same: what automatic install adds to
 CONFIG_UNREADABLE = 4  # exit code: no settings and no recorded client; installer/wot-gim.iss offers to continue without restoring
 
 
@@ -20,7 +21,7 @@ def read_applied_clients(data_dir: Path) -> list[str]:
 
 
 def drop_undo_files(client: Path) -> None:
-    """Delete the undo copies of the game program (about 160 MB): only the app being removed can use them."""
+    """Delete the undo copies of the game program (about 160 MB): the restored game no longer needs them."""
     state = client.resolve() / ".shadow-port"
     for name in ("previous.zip", "WorldOfTanks.exe.bak"):
         for path in state.glob(f"*/{name}"):
@@ -94,6 +95,9 @@ def main(app_dir: Path) -> int:
             status = 1
         elif present:
             drop_undo_files(Path(client))
+    if status == 0:
+        # The other edition shares this folder and must not add to mods that are gone from the game.
+        (data_dir / APPLIED_CONFIG_NAME).unlink(missing_ok=True)
     return status
 
 

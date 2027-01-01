@@ -1076,7 +1076,7 @@
               <section class="card" aria-labelledby="storageTitle">
                 <div class="storage-head">
                   <h3 class="card-title" id="storageTitle">What WOT G.I.M keeps on this PC</h3>
-                  <button type="button" class="btn btn-secondary btn-sm" id="btnMoveStorage" title="Move everything to another folder or drive">Move…</button>
+                  <button type="button" class="btn btn-secondary btn-sm full-only" id="btnMoveStorage" title="Move everything to another folder or drive">Move…</button>
                 </div>
                 <div class="storage-bar" id="storageBar" role="img" aria-label="Storage used"></div>
                 <table class="check-table storage-table"><caption class="sr-only">Storage usage by folder</caption><tbody id="storageUsageList">
@@ -1223,7 +1223,7 @@
                 </tbody></table>
               </section>
 
-              <details class="fold" id="foldersFold">
+              <details class="fold full-only" id="foldersFold">
                 <summary>Folders</summary>
                 <div class="fold-body">
                   <p class="muted">Changing a folder here doesn't move files that are already made. To move everything, use Move… under Storage.</p>
@@ -1239,7 +1239,7 @@
                   </div>
                   <label class="toggle-row"><input type="checkbox" role="switch" id="cfgCustomFolders"> Choose each folder separately</label>
                   <div class="custom-folders-group" id="customFoldersGroup" hidden>
-                    <div class="form-group full-only">
+                    <div class="form-group">
                       <label for="cfgCacheDir">Finished upscales</label>
                       <div class="path-input-row">
                         <input type="text" id="cfgCacheDir" class="input" placeholder="Default (in the storage folder)" />
@@ -1471,7 +1471,7 @@
         <p><strong>Building shadows</strong> · Sharper building shadows uses less CPU time.</p>
         <p><strong>Two CPU switches</strong> · New and experimental, off by default: Smoother tank animation uploads and Faster render-state lookup. Same picture. Find them on Graphics, Experimental.</p>
         <p><strong>Faster bushes</strong> · Removed. It had no effect in the game, so the picture does not change.</p>
-        <p><strong>New Lite edition</strong> · A second installer with no Garage, no AI downloads and little disk space. Everything else is the same.</p>
+        <p><strong>New Lite edition</strong> · A second installer with no Garage, no AI downloads and little disk space. Everything else is the same, and both share your graphics settings.</p>
         <p>After updating, click <strong>Apply to game</strong>.</p>
       </div>
       <div class="modal-footer">

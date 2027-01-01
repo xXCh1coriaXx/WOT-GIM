@@ -41,7 +41,7 @@ running_instances.py: running_process_names:85,is_process_running:104,+4
 setup_assistant.py: directml_version:55,webview2_version:77,+5
 types.py: ShadowsConfig:6,Config:36,+2
 unified_core.py: main:110
-uninstall_restore.py: read_applied_clients:11,drop_undo_files:22,+1
+uninstall_restore.py: read_applied_clients:12,drop_undo_files:23,+1
 verify_unified.py: get_git_info:94,get_unified_status:658,+2
 worker.py: build_parser:1104,main:1181
 
@@ -126,7 +126,7 @@ js/workspaces.js: showFeature:32,bindFeatures:72,+3
 
 ## rust/crates/
 wotgim-core/src/accounts.rs: unix_now:36,accounts_state_path:43,+30
-wotgim-core/src/config.rs: config_io_lock:43,fixed_models_json:47,+30
+wotgim-core/src/config.rs: config_io_lock:43,fixed_models_json:47,+31
 wotgim-core/src/cpu_topology.rs: CpuTopology:3,hybrid:10,+2
 wotgim-core/src/dds.rs: DdsHeader:15,encoding_name:28,+22
 wotgim-core/src/error.rs: ErrorCode:9,as_str:26,+13

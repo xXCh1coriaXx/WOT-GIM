@@ -367,6 +367,25 @@ class UninstallTests(ClientFixture):
         self.assertEqual(uninstall_restore.main(self.app), 0)
         self.assertEqual([path.name for path in state.iterdir()], ["other.txt"])
 
+    def test_shared_data_stays_for_the_other_edition(self):
+        (self.win64 / "WorldOfTanks.exe").write_bytes(STOCK)
+        self.configure(self.game)
+        for name in ("gui_state.json", "cache_upscaled/a.png", "MOD/zz_tank.wotmod"):
+            path = self.data / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(b"x")
+        before = {path: path.read_bytes() for path in self.data.rglob("*") if path.is_file()}
+        applied = self.data / uninstall_restore.APPLIED_CONFIG_NAME
+        applied.write_text("{}", encoding="utf-8")
+        fake = self.fake_core()
+        fake.restore_stock.return_value = {"ok": False, "errors": ["busy"]}
+        self.assertEqual(uninstall_restore.main(self.app), 1)
+        self.assertTrue(applied.is_file())
+        fake.restore_stock.return_value = {"ok": True, "errors": []}
+        self.assertEqual(uninstall_restore.main(self.app), 0)
+        after = {path: path.read_bytes() for path in self.data.rglob("*") if path.is_file()}
+        self.assertEqual(after, before)
+
     def test_apply_records_the_client_before_writing(self):
         deployment = core.ClientDeploymentTarget(str(self.game), str(self.mods), (), "1")
         with mock.patch.object(deployer, "record_applied_client") as record, \

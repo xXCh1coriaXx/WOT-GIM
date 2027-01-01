@@ -453,6 +453,18 @@ function syncSettingsFormToDraft() {
   const prevDefs = defaultScalesFor(state.draft);
   state.draft.game_dir = $("cfgGameDir").value.trim();
   state.draft.profile = radioValue("cfgProfile") || state.draft.profile;
+  state.draft.ui = {
+    ...(state.draft.ui || {}),
+    startup_tab: $("cfgStartupTab").value || "tanks",
+    minimize_to_tray: $("cfgMinimizeToTray").checked,
+    remember_window: $("cfgRememberWindow").checked,
+  };
+  if (isLite) { // the other settings belong to the full app, which can share this file
+    renderGameFolderStatus();
+    applyShadowDeps(false);
+    updateApplyArea();
+    return;
+  }
   const gpuVal = parseInt($("cfgGpuId").value, 10);
   state.draft.gpu_id = Number.isFinite(gpuVal) ? Math.max(0, gpuVal) : 0;
   // gpu_pinned only matters for card 0, which otherwise means automatic.
@@ -472,12 +484,6 @@ function syncSettingsFormToDraft() {
   if (attachmentScale !== 2 || state.savedConfig?.defaults?.attachment_scale != null) {
     state.draft.defaults.attachment_scale = attachmentScale;
   }
-  state.draft.ui = {
-    ...(state.draft.ui || {}),
-    startup_tab: $("cfgStartupTab").value || "tanks",
-    minimize_to_tray: $("cfgMinimizeToTray").checked,
-    remember_window: $("cfgRememberWindow").checked,
-  };
   if (storagePathsChanged() || state.draft.paths) {
     state.draft.paths = collectStoragePaths();
   }
@@ -619,7 +625,7 @@ async function moveStorage() {
     if (picked.cancelled || !picked.path) return;
     const ok = await confirmDialog({
       title: "Move your files?",
-      text: `${isLite ? "Built packages" : "Finished upscales, built packages and the AI model cache"} are copied to ${picked.path}, then the old copies are deleted. `
+      text: `Finished upscales, built packages and the AI model cache are copied to ${picked.path}, then the old copies are deleted. `
         + "A big cache can take a while, and the new drive needs enough free space. A folder that is a link keeps its original files. "
         + "Keep the app open until it's done.",
       action: "Move", danger: true,

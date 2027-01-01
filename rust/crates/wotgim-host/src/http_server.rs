@@ -27,7 +27,7 @@ use wotgim_core::config::{
     config_io_lock, config_revision, effective_camo_scale, effective_tank_am_scale,
     effective_tank_anm_scale, fixed_models_json, hex_lower, list_installed_models,
     load_canonical_config, load_canonical_config_result, merge_config_patch, normalize_tank_wotmod,
-    save_config_atomic, selected_camo_paths, tank_key_for, validate_and_normalize_config,
+    save_config_atomic, save_edition_config, selected_camo_paths, tank_key_for, validate_and_normalize_config,
     ATTACHMENT_WOTMOD, CAMOS_WOTMOD, DEFAULT_AM_MODEL,
 };
 use wotgim_core::dds::{
@@ -38,7 +38,7 @@ use wotgim_core::dds::{
 use wotgim_core::error::AppError;
 use wotgim_core::packed_xml::vehicle_facts;
 use wotgim_core::paths::{
-    detect_client_paths, expand_env_vars, is_lite, load_gui_state, normcase, resolve_storage_paths,
+    detect_client_paths, edition_config, expand_env_vars, is_lite, load_gui_state, normcase, resolve_storage_paths,
     update_gui_state, valid_ui_tab,
 };
 use wotgim_core::pkg_index::{
@@ -691,16 +691,17 @@ fn mime_for_path(path: &Path) -> &'static str {
 fn lite_index(html: &str) -> String {
     html.replacen("<html ", "<html data-edition=\"lite\" ", 1)
         .replace("WOT G.I.M", "WOT G.I.M Lite")
-        .replace(r"Default (%LOCALAPPDATA%\WOT-GIM)", r"Default (%LOCALAPPDATA%\WOT-GIM-Lite)")
 }
 
-/// Garage and upscaling requests, which WOT G.I.M Lite does not ship the code for.
+/// Garage and upscaling requests, which WOT G.I.M Lite does not ship the code for, and moving the
+/// storage folder, which holds the full app's finished upscales too.
 fn needs_full_edition(path: &str, payload: &Value) -> bool {
     match path {
         "/api/catalog" | "/api/tank-textures" | "/api/camo-textures" | "/api/texture-image"
         | "/api/preview" | "/api/garage" | "/api/accounts" | "/api/automation"
         | "/api/actions/cache-check" | "/api/maintenance/unused-cache"
-        | "/api/maintenance/prune-unused-cache" | "/api/storage/tanks" | "/api/storage/tanks/clear" => true,
+        | "/api/maintenance/prune-unused-cache" | "/api/storage/tanks" | "/api/storage/tanks/clear"
+        | "/api/storage/migrate" => true,
         "/api/actions/build" => !matches!(payload["target"].as_str(), None | Some("all" | "core" | "replay_studio")),
         "/api/setup/run" => matches!(payload["action"].as_str(), Some("tools" | "directml" | "models")),
         _ => path.starts_with("/api/accounts/") || path.starts_with("/api/automation/"),
@@ -939,8 +940,14 @@ fn emit_notification(state: &ServerState, level: &str, title: &str, message: &st
     }
 }
 
-/// An Apply installs every prepared vehicle, so their jobs no longer wait for one.
-fn finish_prepared(state: &ServerState) {
+/// Record what is in the game after an Apply. It installs every prepared vehicle, so their jobs no
+/// longer wait for one. Lite installs no vehicles: the record has none, so automatic install in the
+/// full app cannot bring old ones back, and prepared vehicles keep waiting.
+fn record_applied(state: &ServerState, cfg: &Value) {
+    let _ = save_applied_config(&state.data_root, &edition_config(cfg, &state.app_root));
+    if is_lite(&state.app_root) {
+        return;
+    }
     for job in finish_prepared_jobs(&state.data_root) {
         state.job_mgr.emit("automation", &job);
     }
@@ -2282,7 +2289,7 @@ fn handle_mutating(
             if let Err(e) = validate_and_normalize_config(&mut merged.candidate, &disk) {
                 return send_json(stream, 400, &json!({"error": e}), false, close);
             }
-            if let Err(e) = save_config_atomic(&state.config_path, &merged.candidate) {
+            if let Err(e) = save_edition_config(&state.config_path, &merged.candidate, &state.app_root) {
                 return send_json(stream, 400, &json!({"error": e}), false, close);
             }
             let saved = load_canonical_config(&state.config_path).unwrap_or(merged.candidate);
@@ -2328,7 +2335,7 @@ fn handle_mutating(
             if let Err(e) = validate_and_normalize_config(&mut cfg_data, &current) {
                 return send_json(stream, 400, &json!({"error": e}), false, close);
             }
-            if let Err(e) = save_config_atomic(&state.config_path, &cfg_data) {
+            if let Err(e) = save_edition_config(&state.config_path, &cfg_data, &state.app_root) {
                 return send_json(stream, 400, &json!({"error": e}), false, close);
             }
             let saved = load_canonical_config(&state.config_path).unwrap_or(cfg_data);
@@ -2503,8 +2510,7 @@ fn handle_mutating(
                 let total = st["sync_plan"]["total_actions"].as_u64().unwrap_or(1);
                 let force = payload.get("force").and_then(|v| v.as_bool()).unwrap_or(false);
                 if total == 0 && !force {
-                    let _ = save_applied_config(&state.data_root, cfg);
-                    finish_prepared(state);
+                    record_applied(state, cfg);
                     return send_json(stream, 200, &json!({"ok": true, "already_synced": true}), false, close);
                 }
             }
@@ -2526,9 +2532,8 @@ fn handle_mutating(
                 Some(Arc::new(move |ok: bool, cancelled: bool, msg: &str| {
                     if ok {
                         if let Some(ref c) = hook_cfg {
-                            let _ = save_applied_config(&hook_state.data_root, c);
+                            record_applied(&hook_state, c);
                         }
-                        finish_prepared(&hook_state);
                         emit_notification(&hook_state, "ok", "Apply finished", "Your changes are now in World of Tanks.", notify_on);
                     } else if !cancelled {
                         emit_notification(&hook_state, "err", "Apply failed", msg, notify_on);
@@ -3355,7 +3360,7 @@ mod tests {
     #[test]
     fn lite_refuses_only_garage_and_upscaling_requests() {
         let none = Value::Null;
-        for path in ["/api/garage", "/api/catalog", "/api/accounts/sync", "/api/automation", "/api/storage/tanks"] {
+        for path in ["/api/garage", "/api/catalog", "/api/accounts/sync", "/api/automation", "/api/storage/tanks", "/api/storage/migrate"] {
             assert!(needs_full_edition(path, &none), "{path}");
         }
         for path in ["/api/bootstrap", "/api/config", "/api/actions/apply-core", "/api/actions/build", "/api/setup"] {
@@ -3453,6 +3458,42 @@ mod tests {
         assert_eq!(*recorder.calls.lock().unwrap(), ["ask", "confirmed", "tray"]);
         srv.shutdown();
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn lite_apply_records_no_tanks_and_leaves_prepared_ones_waiting() {
+        let tmp = std::env::temp_dir().join(format!("wotgim_applied_{}", std::process::id()));
+        fs::create_dir_all(&tmp).unwrap();
+        fs::write(
+            tmp.join("automation_state.json"),
+            r#"{"version": 1, "jobs": [{"id": "a", "status": "ready_to_apply"}], "notifications": []}"#,
+        )
+        .unwrap();
+        let cfg = json!({"game_dir": "C:\\WoT", "tanks": [{"key": "a_tank"}], "shadows": {"cpu_opt": true}});
+        let srv = LoopbackServer::start(
+            18790,
+            tmp.clone(),
+            tmp.clone(),
+            tmp.join("config.json"),
+            JobManager::new(tmp.clone()),
+            Arc::new(HeadlessCallbacks::new(Arc::new(AtomicBool::new(false)))),
+        )
+        .unwrap();
+        let apply = || {
+            record_applied(&srv.state, &cfg);
+            let applied = load_applied_config(&tmp).unwrap();
+            assert_eq!(applied["shadows"], cfg["shadows"]);
+            let job = load_automation_state(&tmp)["jobs"][0]["status"].clone();
+            (applied["tanks"].as_array().unwrap().len(), job)
+        };
+        fs::write(tmp.join("EDITION"), "lite").unwrap();
+        let lite = apply();
+        fs::remove_file(tmp.join("EDITION")).unwrap();
+        let full = apply();
+        srv.shutdown();
+        let _ = fs::remove_dir_all(&tmp);
+        assert_eq!(lite, (0, json!("ready_to_apply")));
+        assert_eq!(full, (1, json!("done")));
     }
 
     #[test]

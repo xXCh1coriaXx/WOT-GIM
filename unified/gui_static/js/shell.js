@@ -507,6 +507,7 @@ const PAGE_NAV_ACTIONS = {
 };
 
 function hasActiveTextures() {
+  if (isLite) return false;
   if ((state.draft?.tanks || []).some((t) => t.enabled !== false)) return true;
   if ((state.status?.tanks || []).some((t) => t.enabled !== false && (t.synced || t.installed || t.built))) return true;
   const camosEnabled = state.draft ? state.draft.include_camos !== false : Boolean(state.status?.camos?.enabled);

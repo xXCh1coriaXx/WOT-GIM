@@ -87,10 +87,12 @@ If the new game version is not supported yet, **Game program** options pause unt
 
 Lite is the same app without the Garage and without texture upscaling. Use this guide without steps 2 and 3: check the game folder, pick your graphics options and press **Apply to game**. It has no AI downloads and uses little disk space, and **Texture Quality** can stay as it is.
 
-Lite keeps its settings in its own folder, `%LOCALAPPDATA%\WOT-GIM-Lite`, and can be installed next to the full app. Both change the same game files, so use one at a time:
+You can have both apps installed, or move from one to the other. They share one data folder, `%LOCALAPPDATA%\WOT-GIM`, so your game folder, graphics options and app settings are the same in both. Lite never changes the tanks, camouflages, upscaling settings or finished upscales of the full app.
 
-- The last **Apply to game** wins. Applying with Lite removes the tank textures of the full app from the game. Applying with the full app puts them back.
-- Removing either app puts the original game files back. If you keep the other one, press **Apply to game** in it again.
+- Only one can be open at a time. Quit the first one, also from its tray icon, before you open the other.
+- The last **Apply to game** wins. Applying with Lite removes the tank textures of the full app from the game, after asking. Your tank list stays, and **Apply to game** in the full app puts the textures back.
+- Removing either app puts the original game files back and keeps the shared data folder. If you keep the other app, press **Apply to game** in it again.
+- Lite can't move the data folder. Use **Move…** in the Settings of the full app, or choose the folder when you install.
 
 ## Remove the mod
 

@@ -39,7 +39,7 @@ Everything is built on your PC from your own game files, and one button removes 
 | Installer | `WOT-GIM-Setup-<version>.exe` | `WOT-GIM-Lite-Setup-<version>.exe` |
 | Extra downloads and disk space | AI files, about 20 GB free | No AI files, little space |
 
-Use one at a time: both change the same game files, and the last **Apply to game** wins. [More about Lite](docs/GUIDE.md#wot-gim-lite)
+Both share your graphics settings, so you can switch at any time. Use one at a time: the last **Apply to game** wins. [More about Lite](docs/GUIDE.md#wot-gim-lite)
 
 ## Before and after
 

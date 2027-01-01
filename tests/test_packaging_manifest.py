@@ -180,9 +180,14 @@ class PackagingManifestTests(unittest.TestCase):
     def test_editions_install_side_by_side(self):
         iss = (REPO_ROOT / "installer" / "wot-gim.iss").read_text(encoding="utf-8")
         lite, full = iss.split("#ifdef Lite", 1)[1].split("#endif", 1)[0].split("#else")
-        for name in ("AppName", "AppUserModelID", "AppGuid", "DataFolder"):
-            values = [re.search(rf'#define {name} "(.+)"', part)[1] for part in (lite, full)]
-            self.assertNotEqual(*values)
+        value = {name: [re.search(rf'#define {name} "(.+)"', part)[1] for part in (lite, full)]
+                 for name in ("AppName", "AppUserModelID", "AppGuid", "OtherAppGuid")}
+        for pair in value.values():
+            self.assertNotEqual(*pair)
+        # Each one finds the other's data folder, and both start from the same default.
+        self.assertEqual(value["OtherAppGuid"], value["AppGuid"][::-1])
+        self.assertIn(r"{localappdata}\WOT-GIM'", iss)
+        self.assertNotIn("WOT-GIM-Lite", iss)
         # Changing this one would stop an update from finding the installed app.
         self.assertIn("{6F0B8C7A-3D52-4E1B-9A47-5C2E8D1F7B93}", full)
 

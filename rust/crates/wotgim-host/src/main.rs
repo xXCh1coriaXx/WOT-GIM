@@ -501,10 +501,6 @@ fn main() {
     let data_root = resolve_data_root(&app_root);
     if is_lite(&app_root) {
         let _ = APP_TITLE.set("WOT G.I.M Lite — WoT 3.0");
-        // Window and welcome state stay apart from the full app's, which Lite can sit next to.
-        if std::env::var_os("WOT_GIM_GUI_STATE_PATH").is_none() {
-            std::env::set_var("WOT_GIM_GUI_STATE_PATH", data_root.join("gui_state.json"));
-        }
     }
     let config_path = cli
         .config_path

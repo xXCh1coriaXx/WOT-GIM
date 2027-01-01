@@ -29,7 +29,7 @@ test("the full app keeps every page", () => {
 
 test("the Garage tab and upscaling settings are marked full-only, the rest is not", () => {
   const tag = (re) => html.match(re)?.[0] ?? assert.fail(String(re));
-  for (const id of ["tab-tanks", "panel-tanks", "btnCacheCheck", "hardwareRecCard"]) {
+  for (const id of ["tab-tanks", "panel-tanks", "btnCacheCheck", "hardwareRecCard", "btnMoveStorage", "foldersFold"]) {
     assert.match(tag(new RegExp(`<[^>]*id="${id}"[^>]*>`)), /full-only/, id);
   }
   for (const title of ["cfgUpscaleModeTitle", "cfgDefCamoScaleTitle", "computeTitle", "modelsTitle", "appAutomationTitle"]) {
@@ -41,4 +41,21 @@ test("the Garage tab and upscaling settings are marked full-only, the rest is no
   // Video memory also sets the game's texture budget in the graphics pack, so Lite keeps it.
   assert.doesNotMatch(tag(/<section[^>]*aria-labelledby="cfgProfileTitle"[^>]*>/), /full-only/);
   assert.match(read("css/base.css"), /\[data-edition="lite"\] \.full-only/);
+});
+
+test("Lite edits its own settings and leaves the full app's in the shared draft", () => {
+  const sync = read("js/settings.js").match(/function syncSettingsFormToDraft[\s\S]*?\n\}\n/)[0];
+  const full = {
+    gpu_id: 1, gpu_pinned: true, upscale_mode: "light", compute_mode: "max", tanks: [{ key: "a_tank" }],
+    camo_textures: ["a.dds"], attachment_ids: [3], defaults: { tank_am_scale: 2 }, paths: { cache_dir: "E:\\cache" },
+  };
+  const state = { draft: { ...structuredClone(full), game_dir: "C:\\old", profile: "high", ui: { developer_mode: false } } };
+  const fields = { cfgGameDir: { value: " C:\\WoT " }, cfgStartupTab: { value: "vehicles" }, cfgMinimizeToTray: { checked: true }, cfgRememberWindow: { checked: false } };
+  const none = () => {};
+  new Function("state", "isLite", "$", "radioValue", "defaultScalesFor", "renderGameFolderStatus", "applyShadowDeps", "updateApplyArea",
+    `${sync}\nsyncSettingsFormToDraft();`)(state, true, (id) => fields[id] ?? assert.fail(id), () => "enthusiast", none, none, none, none);
+  assert.deepEqual(state.draft, {
+    ...full, game_dir: "C:\\WoT", profile: "enthusiast",
+    ui: { developer_mode: false, startup_tab: "vehicles", minimize_to_tray: true, remember_window: false },
+  });
 });

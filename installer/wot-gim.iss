@@ -1,8 +1,9 @@
 ; Inno Setup 6 script for WOT G.I.M. Built by installer/build_installer.py, which passes
 ; AppVersion, StageDir, OutputDir and OutputBase with /D, and Lite for the edition without the
-; garage and texture upscaling. Lite has its own AppId, program folder and data folder, so both
-; editions can be installed side by side. They write the same mod files into the game: the last
-; "Apply to game" wins, and uninstalling either one puts the original game files back.
+; garage and texture upscaling. Lite has its own AppId and program folder, so both editions can be
+; installed side by side. They share the data folder, and so the graphics settings; Lite leaves the
+; full app's own settings and files in it alone. They write the same mod files into the game: the
+; last "Apply to game" wins, and uninstalling either one puts the original game files back.
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
@@ -21,12 +22,12 @@
   #define AppName "WOT G.I.M Lite"
   #define AppUserModelID "WOT.GIM.Lite.Desktop"
   #define AppGuid "{B2E4C1D9-7A06-4F38-8C5D-91E3A60F2D74}"
-  #define DataFolder "WOT-GIM-Lite"
+  #define OtherAppGuid "{6F0B8C7A-3D52-4E1B-9A47-5C2E8D1F7B93}"
 #else
   #define AppName "WOT G.I.M"
   #define AppUserModelID "WOT.GIM.Desktop"
   #define AppGuid "{6F0B8C7A-3D52-4E1B-9A47-5C2E8D1F7B93}"
-  #define DataFolder "WOT-GIM"
+  #define OtherAppGuid "{B2E4C1D9-7A06-4F38-8C5D-91E3A60F2D74}"
 #endif
 
 [Setup]
@@ -288,7 +289,7 @@ begin
     'Where should {#AppName} keep your data?',
 #ifdef Lite
     'This folder holds your settings and the mods you build. ' +
-    'If you also have the full WOT G.I.M, give Lite a folder of its own.' + #13#10#13#10 +
+    'If you also have the full WOT G.I.M, keep its folder here: both then share your graphics settings.' + #13#10#13#10 +
 #else
     'This folder holds your settings, the mods you build and the upscaled-texture cache. ' +
     'The cache can grow to 10 GB or more, so choose a drive with plenty of free space.' + #13#10#13#10 +
@@ -297,11 +298,15 @@ begin
     False, '');
   DataPage.Add('Data folder:');
 
-  DefaultData := ExpandConstant('{localappdata}\{#DataFolder}');
+  DefaultData := ExpandConstant('{localappdata}\WOT-GIM');
   FromCmd := ExpandConstant('{param:DATADIR|}');
   Previous := GetPreviousData('DataDir', '');
   if Previous = '' then
     Previous := ReadDataDirFromJson(AddBackslash(WizardDirValue) + 'install.json');
+  { The other edition is installed: use its folder. Setup stores SetPreviousData values under this name. }
+  if Previous = '' then
+    RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#OtherAppGuid}_is1',
+      'Inno Setup CodeFile: DataDir', Previous);
   if FromCmd <> '' then
     DataPage.Values[0] := FromCmd
   else if Previous <> '' then

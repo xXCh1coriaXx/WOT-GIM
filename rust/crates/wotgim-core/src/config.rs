@@ -2,7 +2,7 @@
 //! validation, and stateless 3-way merge for PATCH /api/config.
 
 use crate::error::AppResult;
-use crate::paths::{normalize_paths_value, normalize_ui_prefs_value};
+use crate::paths::{is_lite, normalize_paths_value, normalize_ui_prefs_value};
 use crate::schema::{
     config_texture_schema, current_schema_version, default_shadows_map as schema_default_shadows_map, graphics_schema,
     native_feature_keys, repair_shadows, reserved_wotmods_lower,
@@ -419,6 +419,26 @@ pub fn save_config_atomic(config_path: &Path, cfg: &Value) -> Result<(), String>
     write_then_rename(&tmp, config_path, serialized.as_bytes())
         .map_err(|e| format!("Could not save config to {}: {e}", config_path.display()))?;
     Ok(())
+}
+
+/// The settings WOT G.I.M Lite has controls for. Both editions use the same config.json.
+const LITE_KEYS: &[&str] = &["game_dir", "profile", "replay_cam_enabled", "shadows", "ui"];
+
+/// Save settings changed in the app. Lite writes only `LITE_KEYS` and leaves everything else as the
+/// file has it: the full app's tanks, camouflages, upscaling and folders, and keys it doesn't know.
+pub fn save_edition_config(config_path: &Path, cfg: &Value, app_root: &Path) -> Result<(), String> {
+    if !is_lite(app_root) || !config_path.is_file() {
+        return save_config_atomic(config_path, cfg);
+    }
+    let raw = fs::read_to_string(config_path).map_err(|e| format!("Could not read config: {e}"))?;
+    let mut kept: Map<String, Value> = serde_json::from_str(raw.trim_start_matches('\u{feff}'))
+        .map_err(|e| format!("Could not read config: {e}"))?;
+    for key in LITE_KEYS {
+        if let Some(value) = cfg.get(*key) {
+            kept.insert((*key).into(), value.clone());
+        }
+    }
+    save_config_atomic(config_path, &Value::Object(kept))
 }
 
 pub fn effective_tank_am_scale(tank: &Map<String, Value>, cfg: &Value) -> i64 {
@@ -1224,6 +1244,60 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(&dir);
         assert!(result.is_err(), "a failed write must be reported");
         assert_eq!(kept.unwrap(), "old");
+    }
+
+    #[test]
+    fn lite_saves_graphics_and_leaves_the_full_apps_settings_alone() {
+        let dir = std::env::temp_dir().join(format!("wotgim-shared-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        let marker = dir.join("EDITION");
+
+        // Written by the full app, with values a normal save would tidy up or drop.
+        let mut full = default_config();
+        full["game_dir"] = json!("C:\\Games\\WoT");
+        full["tanks"] = json!([{"key": "b_tank", "am_scale": null, "note": 1}, {"key": "a_tank", "enabled": false}]);
+        full["camo_textures"] = json!(["z.dds", "a.dds", "a.dds"]);
+        full["attachment_ids"] = json!([9, 3]);
+        full["defaults"]["tank_am_scale"] = json!(2);
+        full["upscale_mode"] = json!("light");
+        full["paths"]["cache_dir"] = json!("E:\\cache");
+        full["from_a_newer_version"] = json!({"keep": [1, 2]});
+        save_config_atomic(&path, &full).unwrap();
+        let before = fs::read_to_string(&path).unwrap();
+        assert!(before.contains("\"dynamic_shadows\": true"));
+
+        let save = |patch: Value| {
+            let disk = load_canonical_config(&path).unwrap();
+            let mut payload = patch;
+            payload["base"] = disk.clone();
+            payload["base_revision"] = json!(config_revision(&disk));
+            let mut merged = merge_config_patch(&disk, &payload).unwrap();
+            assert!(merged.conflicts.is_empty());
+            validate_and_normalize_config(&mut merged.candidate, &disk).unwrap();
+            save_edition_config(&path, &merged.candidate, &dir).unwrap();
+            fs::read_to_string(&path).unwrap()
+        };
+
+        fs::write(&marker, "lite\n").unwrap();
+        let expected = before.replace("\"dynamic_shadows\": true", "\"dynamic_shadows\": false");
+        assert_eq!(save(json!({"patch": {"shadows": {"dynamic_shadows": false}}})), expected);
+        // Even a request that names the full app's settings cannot change them from Lite.
+        assert_eq!(save(json!({
+            "patch": {"upscale_mode": "fast", "camo_textures": [], "include_camos": false,
+                      "defaults": {"tank_am_scale": 4}, "paths": {"cache_dir": ""}},
+            "tanks_remove": ["a_tank"],
+        })), expected);
+
+        fs::remove_file(&marker).unwrap();
+        let read_back = load_canonical_config(&path).unwrap();
+        assert_eq!(read_back["shadows"]["dynamic_shadows"], false);
+        assert_eq!(read_back["tanks"], full["tanks"]);
+        assert_eq!(read_back["camo_textures"], full["camo_textures"]);
+        let saved_by_full = save(json!({"patch": {"upscale_mode": "ai"}}));
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(saved_by_full.contains("\"upscale_mode\": \"ai\""));
+        assert!(saved_by_full.contains("\"dynamic_shadows\": false"));
     }
 
     #[test]
