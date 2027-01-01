@@ -27,17 +27,17 @@ public:
             if (m_shaders[i].shader == shader) m_kind = m_shaders[i].kind;
         }
     }
-    void AfterDraw(ID3D11Device* device, ID3D11DeviceContext* ctx, UINT indexCount, UINT instances, UINT start, INT base, UINT startInstance) {
-        if (m_kind != track_mud::Kind::None) AfterDrawSlow(device, ctx, indexCount, instances, start, base, startInstance);
+    void AfterDraw(ID3D11DeviceContext* ctx, UINT indexCount, UINT instances, UINT start, INT base, UINT startInstance) {
+        if (m_kind != track_mud::Kind::None) AfterDrawSlow(ctx, indexCount, instances, start, base, startInstance);
     }
     // For the mud's own draws, with everything but the shaders and targets still bound. True: draw once more, then call EndMud.
     bool BeginMud(ID3D11DeviceContext* ctx);
     void EndMud(ID3D11DeviceContext* ctx);
     // The game has written the finished picture to the first target.
-    void AfterGrading(ID3D11DeviceContext* ctx);
+    void AfterGrading(ID3D11Device* device, ID3D11DeviceContext* ctx);
 
 private:
-    void AfterDrawSlow(ID3D11Device* device, ID3D11DeviceContext* ctx, UINT indexCount, UINT instances, UINT start, INT base, UINT startInstance);
+    void AfterDrawSlow(ID3D11DeviceContext* ctx, UINT indexCount, UINT instances, UINT start, INT base, UINT startInstance);
 
     static constexpr LONG kMaxShaders = 8;
     struct Shader {

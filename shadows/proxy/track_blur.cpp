@@ -145,7 +145,7 @@ struct State {
     explicit State(ID3D11Device* d) : device(d) {}
 
     ID3D11Device* device;
-    bool broken = false, made = false, logged = false, loggedTime = false;
+    bool broken = false, logged = false, loggedTime = false;
     ID3D11VertexShader *linkVs = nullptr, *wheelVs = nullptr, *linkClumpVs = nullptr, *wheelClumpVs = nullptr, *wholeVs = nullptr, *tileVs = nullptr;
     ID3D11PixelShader *movingPs = nullptr, *cellsPs = nullptr, *tilesPs = nullptr, *aroundPs = nullptr, *blurPs = nullptr;
     ID3D11InputLayout *linkLayout = nullptr, *wheelLayout = nullptr;
@@ -198,9 +198,7 @@ struct State {
         ProxyLog(0, "Track blur: off, %s", why);
     }
 
-    bool EnsurePipeline() {
-        if (broken || made) return !broken;
-        made = true;
+    void MakePipeline() {
         const D3D11_INPUT_ELEMENT_DESC link[] = {
             {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
             {"TEXCOORD", 7, DXGI_FORMAT_R32G32B32_FLOAT, kInstanceSlot, 0, D3D11_INPUT_PER_INSTANCE_DATA, 1},
@@ -239,7 +237,6 @@ struct State {
         state.DepthFunc = D3D11_COMPARISON_GREATER_EQUAL;
         ok = ok && SUCCEEDED(device->CreateDepthStencilState(&state, &greater));
         if (!ok) Fail("its shaders cannot be made");
-        return ok;
     }
 
     // The first track or wheel since the last blur.
@@ -670,13 +667,12 @@ void Pass::Release() {
     m_kind = Kind::None;
 }
 
-void Pass::AfterDrawSlow(ID3D11Device* device, ID3D11DeviceContext* ctx, UINT indexCount, UINT instances, UINT start, INT base, UINT startInstance) {
+void Pass::AfterDrawSlow(ID3D11DeviceContext* ctx, UINT indexCount, UINT instances, UINT start, INT base, UINT startInstance) {
     if (m_state) m_state->mud = false;
     const bool link = m_kind == Kind::Link;
     if (!m_gradingMs || GetTickCount() - m_gradingMs > kGradingGapMs || !indexCount || indexCount % 3 || !instances || (!link && instances != 1)) return;
-    if (!m_state) m_state = new State(device);
+    if (!m_state || m_state->broken) return;
     State& state = *m_state;
-    if (!state.EnsurePipeline()) return;
 
     // The colour pass has a third target. Shadows and the like do not.
     ID3D11RenderTargetView* targets[3] = {};
@@ -733,11 +729,15 @@ bool Pass::BeginMud(ID3D11DeviceContext* ctx) {
 
 void Pass::EndMud(ID3D11DeviceContext* ctx) { m_state->saved.Set(ctx); }
 
-void Pass::AfterGrading(ID3D11DeviceContext* ctx) {
+void Pass::AfterGrading(ID3D11Device* device, ID3D11DeviceContext* ctx) {
     const uint32_t now = GetTickCount();
     m_gradingMs = now ? now : 1;
     ++m_frame;
-    if (!m_state || !m_state->fresh) return;
+    if (!m_state) {
+        m_state = new State(device);
+        m_state->MakePipeline();  // ahead of the first tank in battle
+    }
+    if (!m_state->fresh) return;
     m_state->fresh = false;
     if (!m_state->broken) m_state->Blur(ctx);
 }

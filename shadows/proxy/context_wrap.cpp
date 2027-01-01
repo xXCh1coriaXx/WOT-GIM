@@ -441,7 +441,7 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexedInstanced(
             IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
     });
     if (m_trackBlur) {
-        m_trackBlur->AfterDraw(m_device->Real(), m_real, IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
+        m_trackBlur->AfterDraw(m_real, IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
     }
     if (m_trackMud) {
         m_trackMud->AfterDraw(m_real, IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation, m_trackBlur);
