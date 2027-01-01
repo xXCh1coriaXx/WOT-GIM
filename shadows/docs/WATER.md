@@ -31,6 +31,14 @@ Shipped to new, water pixels only. Flicker: frame-to-frame change after TAA over
 - `ssr_v34_resolve.hlsl`, water only: history alpha was never compared, so a moving tank left holes ahead of its reflection and a ghost behind. History is dropped when it lies more than 0.35 outside the range of the five current hits. In burst B, history lag fell 11% (18% around the tank) and frame-to-frame change rose 8%, because about 0.5% of water pixels also drop good history. Solid surfaces keep the old rule; what leaves the screen cannot be reflected.
 - Cost, 40 interleaved runs: water, resolve and filter together -0.6% (8285) and -0.5% (17100), water alone -0.6% (16492). All within noise: no slower.
 
+## Froth and wakes around tanks
+
+- The game keeps a height (x, metres) and foam (y) field of the wakes, in three cascades. y was 0 in both captures: no foam of its own around the tank. `churn` comes from the height instead, up or down, so froth, stirred-up mud and ripples fade with the wake.
+- Froth is procedural: large patches, lace, bubbles. It lies still on the water. Faster drift flickers; cell borders as foam look like cracked glass, even bubbles like leopard spots. Diffuse light is about pi times bright here: an albedo above .3 clips to snow.
+- Away from a wake every pixel is the same as before. Cost with a wake in view: +0.039 ms over 0.28 (DASX, tank close) and +0.021 over 0.19 (FDASX), 1440p, RX 9070 XT.
+- With only the water moving, pixels that jump between frames (1/20 s, no TAA) rose 12% in the first frame and from 93 to 237 of 691,200 in the second.
+- Only two variants were drawn (DASX and FDASX): one tank in the shallows, the other leaving the river. The wake itself stands still in a capture.
+
 ## Wet hulls
 
 - The client keeps one wet level per tank (function RVA `0x2265240`) and `PBS_tank*` draws it. It reads `maps/dirt_presets/*.xml`: `matkinds` 0 = driving through water, 1 = standing in water, **2 = standing on land**, then ground kinds. Raising 2 wets every parked tank.
