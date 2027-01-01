@@ -65,6 +65,7 @@ The file is `<game>\win64\wot_cpu_opt.ini`, next to `version.dll`. The app write
 | `Enabled` | `1` | `0` turns the optimizer off |
 | `LogLevel` | `1` | `0` turns its log off |
 | `RecordFrames` | `0` | `1` records frame times |
+| `IoTrace` | `0` | Diagnostic, with `RecordFrames=1`: adds file, unpack and allocation columns. The log lists the files of frames over 12 ms. Read it with `scripts/dev/io_spikes.py`. |
 | `Profile` | `0` | `1` runs the spike profiler |
 | `SpikeThresholdMs` | `8.5` | Length from which the profiler keeps a frame, 1 to 100 ms |
 | `ProfileStartMs` | `0` | Start sampling this far into a frame. `0` starts at `SpikeThresholdMs`. |

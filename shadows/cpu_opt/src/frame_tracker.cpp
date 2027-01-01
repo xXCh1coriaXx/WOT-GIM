@@ -2,6 +2,7 @@
 #include "config.h"
 #include "exe_opt.h"
 #include "hook_utils.h"
+#include "io_trace.h"
 #include "os_sched.h"
 
 #include <intrin.h>
@@ -45,6 +46,8 @@ static uint64_t g_tsc0 = 0, g_qpc0 = 0;  // for cycles to ms
 static HANDLE g_writerThread = nullptr;
 static HANDLE g_stopEvent = nullptr;
 static FILE* g_csvFile = nullptr;
+static bool g_ioTrace = false;
+static constexpr double kIoTraceLogMs = 12.0;  // the file names of longer frames go to the log
 
 using PFN_GetProcAddress = FARPROC(WINAPI*)(HMODULE, LPCSTR);
 using PFN_CreateDXGIFactory = HRESULT(WINAPI*)(REFIID, void**);
@@ -106,6 +109,7 @@ static void RecordFramePresent(uint64_t enterQpc, uint64_t exitQpc) {
     const uint64_t renderUsed = g_prevRenderCycles ? renderCycles - g_prevRenderCycles : 0;
     g_prevMainCycles = mainCycles;
     g_prevRenderCycles = renderCycles;
+    if (g_ioTrace) IoTraceFrame(prevEnter == 0 ? SIZE_MAX : static_cast<size_t>(g_writeIdx));
     if (prevEnter == 0) return;
 
     LONG64 idx = g_writeIdx;
@@ -339,13 +343,23 @@ static void FlushFramesToCsv() {
     const double msPerCycle = elapsedMs > 0 ? elapsedMs / static_cast<double>(__rdtsc() - g_tsc0) : 0.0;
     while (g_flushIdx < target) {
         const FrameRecord& r = g_frames[g_flushIdx];
-        fprintf(g_csvFile, "%llu,%llu,%.4f,%.4f,%.4f,%lu,%.4f,%.4f,%d\n",
+        fprintf(g_csvFile, "%llu,%llu,%.4f,%.4f,%.4f,%lu,%.4f,%.4f,%d",
                 static_cast<unsigned long long>(r.idx),
                 static_cast<unsigned long long>(r.qpcStart),
                 r.frameMs, r.workMs, r.presentMs,
                 static_cast<unsigned long>(r.tid),
                 static_cast<double>(r.mainCycles) * msPerCycle, static_cast<double>(r.renderCycles) * msPerCycle,
                 r.mainCore);
+        if (g_ioTrace) {
+            IoTraceCsvRow(g_csvFile, static_cast<size_t>(r.idx), msPerCycle);
+            if (r.frameMs > kIoTraceLogMs) {
+                // From the end of the last Present to the end of this one, like the cycles and the IoTrace columns.
+                const double enter = static_cast<double>(r.qpcStart - g_qpc0) + r.frameMs / g_invFreqMs;
+                IoTraceLogFrame(r.idx, g_qpc0 + static_cast<uint64_t>(enter - r.workMs / g_invFreqMs),
+                                g_qpc0 + static_cast<uint64_t>(enter + r.presentMs / g_invFreqMs), r.frameMs, msPerCycle);
+            }
+        }
+        fputc('\n', g_csvFile);
         ++g_flushIdx;
     }
     fflush(g_csvFile);
@@ -377,12 +391,17 @@ void InitFrameTracker(DWORD mainThreadId) {
         g_qpc0 = static_cast<uint64_t>(t0.QuadPart);
         g_tsc0 = __rdtsc();
         g_mainThread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, mainThreadId);
+        g_ioTrace = GetCpuOptConfig().ioTrace && InitIoTrace(mainThreadId, kMaxFrames);
         if (g_csvFile) {
-            fprintf(g_csvFile, "frame_idx,qpc_start,frame_ms,work_ms,present_ms,tid,main_cpu_ms,render_cpu_ms,main_core\n");
+            fprintf(g_csvFile, "frame_idx,qpc_start,frame_ms,work_ms,present_ms,tid,main_cpu_ms,render_cpu_ms,main_core");
+            if (g_ioTrace) IoTraceCsvHeader(g_csvFile);
+            fputc('\n', g_csvFile);
             fflush(g_csvFile);
         }
         g_stopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         g_writerThread = CreateThread(nullptr, 0, FrameWriterThread, nullptr, 0, nullptr);
+    } else if (GetCpuOptConfig().ioTrace) {
+        OptLog(0, "WARNING: IoTrace needs RecordFrames=1");
     }
 
     HMODULE hExe = GetModuleHandleW(nullptr);

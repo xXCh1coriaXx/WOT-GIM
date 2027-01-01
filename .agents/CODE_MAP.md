@@ -16,7 +16,7 @@ game_data_cache.py: installed_override:17,is_stale:57,+3
 garage_sync/attachments.py: clear_attachment_discovery_cache:408,resolve_attachment_assets:421
 garage_sync/mod_wotgim_garage.py: init:312,fini:325
 garage_sync/mod_wotgim_own_tank.py: shm_mapping_name:79,merge_bounds:107,+7
-garage_sync/mod_wotgim_track_mud.py: shm_mapping_name:113,map_material:122,+6
+garage_sync/mod_wotgim_track_mud.py: shm_mapping_name:116,map_material:125,+6
 garage_sync/py27_pyc.py: check_py27_source_syntax:18,build_py27_exec_pyc:85
 garage_sync/reader.py: parse_account_identity:37,load_garage_snapshot_status:108,+4
 inspector/capture_api.py: capture_folder:21,picture:64,+2
@@ -71,7 +71,7 @@ wot_lock.py: mutation_lock:14,remove_stale_build_temp_files:43
 ## shadows/
 asm_kernel.py: patch_asm_dxbc:122,patch_dynamic_dxbc:151,+2
 build.py: package_recipe:61,EffectSpec:75,+15
-cpu_opt/build_cpu_opt.py: verify_cpu_opt_pe:36,build_artifacts:61,+7
+cpu_opt/build_cpu_opt.py: verify_cpu_opt_pe:36,build_artifacts:61,+8
 effect.py: extract_stages:87,replace_stages:92
 exe_patches.py: split_lambdas:79,BinaryInspection:164,+3
 foam_textures.py: sharpen_foam:38,make_foam_textures:67

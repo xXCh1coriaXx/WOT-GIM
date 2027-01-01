@@ -12,6 +12,7 @@ struct CpuOptConfig {
     bool enabled = true;
     int logLevel = 1;
     bool recordFrames = false;
+    bool ioTrace = false;  // with recordFrames: file, unpack and allocation columns (see io_trace.h)
     bool profile = false;
     double spikeThresholdMs = 7.0;
     double profileStartMs = 0.0;  // 0: start at spikeThresholdMs

@@ -74,6 +74,7 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         SRC_DIR / "py_opt.cpp",
         SRC_DIR / "py_patch.cpp",
         SRC_DIR / "frame_tracker.cpp",
+        SRC_DIR / "io_trace.cpp",
         SRC_DIR / "profiler.cpp",
         SRC_DIR / "exports_fwd.S",
         SRC_DIR / "version.def",
@@ -373,11 +374,14 @@ def main() -> None:
         if not args.skip_tests:
             run_smoke_tests(out_dll, out_ini, out_test, client, python27=args.python27)
             with TemporaryDirectory(prefix="wot_cpu_tests_") as tmp:
-                for name in ("test_playlist", "test_frame_clock", "test_ui_pacer", "test_hidden_ui", "test_sched"):
+                for name in ("test_playlist", "test_frame_clock", "test_ui_pacer", "test_hidden_ui", "test_sched",
+                             "test_io_trace"):
                     binary = Path(tmp) / (name + ".exe")
                     sources = [TESTS_DIR / (name + ".cpp")]
                     if name == "test_frame_clock":
-                        sources.extend(SRC_DIR / f"{unit}.cpp" for unit in ("config", "hook_utils", "os_sched"))
+                        sources.extend(SRC_DIR / f"{unit}.cpp" for unit in ("config", "hook_utils", "os_sched", "io_trace"))
+                    if name == "test_io_trace":
+                        sources.extend(SRC_DIR / f"{unit}.cpp" for unit in ("config", "hook_utils"))
                     if name == "test_sched":
                         sources.append(SRC_DIR / "config.cpp")
                     run_cmd([str(zig), "c++", "-target", "x86_64-windows-gnu", "-O2", "-UNDEBUG",

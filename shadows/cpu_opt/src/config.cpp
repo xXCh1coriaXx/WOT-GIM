@@ -83,6 +83,7 @@ static void ParseIniFileImpl(const wchar_t* iniPath) {
         if (_stricmp(key, "Enabled") == 0) g_cfg.enabled = ParseBoolVal(val);
         else if (_stricmp(key, "LogLevel") == 0) g_cfg.logLevel = atoi(val);
         else if (_stricmp(key, "RecordFrames") == 0) g_cfg.recordFrames = ParseBoolVal(val);
+        else if (_stricmp(key, "IoTrace") == 0) g_cfg.ioTrace = ParseBoolVal(val);
         else if (_stricmp(key, "Profile") == 0) g_cfg.profile = ParseBoolVal(val);
         else if (_stricmp(key, "SpikeThresholdMs") == 0) {
             double d = atof(val);
@@ -157,7 +158,7 @@ void InitCpuOptConfigAndLog(HMODULE selfModule) {
     ParseIniFileImpl(iniPath);
 
     _snwprintf_s(g_logPath, MAX_PATH, _TRUNCATE, L"%s\\wot_cpu_opt.log", g_win64Dir);
-    if (g_cfg.logLevel > 0) {
+    if (g_cfg.logLevel > 0 || g_cfg.ioTrace) {  // IoTrace lists file names there
         g_logFile = _wfopen(g_logPath, L"wb");
     }
 

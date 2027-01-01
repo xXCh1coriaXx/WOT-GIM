@@ -23,4 +23,26 @@ int main() {
     g_writeIdx = 0;
     RecordFramePresent(3612100, 3613100);
     assert(row.renderCycles > 0);  // this thread, known as the render thread since the last frame
+
+    // With IoTrace each row has as many values as the header; without it nothing is added.
+    g_csvFile = fopen("frames.csv", "wb");
+    FlushFramesToCsv();
+    assert(ftell(g_csvFile) > 0 && InitIoTrace(GetCurrentThreadId(), 4));
+    g_ioTrace = true;
+    IoTraceCsvHeader(g_csvFile);
+    fputc('\n', g_csvFile);
+    FrameRecord rows[2] = {row};
+    g_frames = rows;
+    RecordFramePresent(3632100, 3633100);  // 20 ms: also takes the way to the log
+    assert(g_writeIdx == 2 && rows[1].frameMs == 20);
+    FlushFramesToCsv();
+    fclose(g_csvFile);
+    FILE* csv = fopen("frames.csv", "rb");
+    int commas[3] = {}, line = 0;
+    for (int c; (c = fgetc(csv)) != EOF;) {
+        if (c == '\n') ++line;
+        else if (c == ',' && line < 3) ++commas[line];
+    }
+    fclose(csv);
+    assert(line == 3 && commas[0] == 8 && commas[2] == commas[0] + commas[1] && commas[1] == 51);
 }
