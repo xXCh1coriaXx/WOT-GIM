@@ -28,8 +28,9 @@ struct Constants {
     float area[4];
     float size[2];
     float shutter, longest;
+    float pace, unused[3];
 };
-static_assert(sizeof(Constants) == 32, "cbuffer Blur");
+static_assert(sizeof(Constants) == 48, "cbuffer Blur");
 
 // The vertices of a wheel draw, read once on a thread of the system's pool. Whoever lets go last deletes it.
 struct Job {
@@ -189,6 +190,8 @@ struct State {
     double realTime = 0;
     float gameStep = 0, realStep = 0;
     uint32_t steps = 0;
+    ID3D11Buffer* clocks[2] = {};  // the game's own clock in this frame and the last one, for the shaders
+    UINT clock = 0;
 
     void Fail(const char* why) {
         broken = true;
@@ -225,6 +228,8 @@ struct State {
         ok = ok && SUCCEEDED(device->CreateBuffer(&cb, nullptr, &constants));
         cb.ByteWidth = kViewSize;
         ok = ok && SUCCEEDED(device->CreateBuffer(&cb, nullptr, &view));
+        cb.ByteWidth = kFrameSize;
+        for (ID3D11Buffer*& b : clocks) ok = ok && SUCCEEDED(device->CreateBuffer(&cb, nullptr, &b));
         D3D11_DEPTH_STENCIL_DESC state = {};
         state.DepthFunc = D3D11_COMPARISON_ALWAYS;
         ok = ok && SUCCEEDED(device->CreateDepthStencilState(&state, &noDepth));
@@ -322,7 +327,10 @@ struct State {
         D3D11_BUFFER_DESC desc = {};
         if (perFrame) perFrame->GetDesc(&desc);
         Sample& s = samples[nextSample];
-        if (desc.ByteWidth != kFrameSize || s.waiting) return;
+        if (desc.ByteWidth != kFrameSize) return;
+        clock ^= 1;
+        ctx->CopyResource(clocks[clock], perFrame);
+        if (s.waiting) return;
         if (!s.staging) {
             const D3D11_BUFFER_DESC staging = {kFrameSize, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0, 0};
             if (FAILED(device->CreateBuffer(&staging, nullptr, &s.staging))) return;
@@ -536,6 +544,7 @@ struct State {
         c.shutter = static_cast<float>(GetProxyConfig().trackBlurStrength) * .1f * kLongestShutter / step;
         if (c.shutter > kMostFrames) c.shutter = kMostFrames;
         c.longest = longest;
+        c.pace = 1 / step;
         ctx->UpdateSubresource(constants, 0, nullptr, &c, 0, 0);
         const D3D11_BOX box = {0, 0, 0, w, h, 1};
         ctx->CopySubresourceRegion(picture.texture, 0, 0, 0, 0, target, 0, &box);
@@ -547,7 +556,7 @@ struct State {
         ID3D11DomainShader* ds = nullptr;
         ID3D11GeometryShader* gs = nullptr;
         ID3D11ShaderResourceView* views[5] = {};
-        ID3D11Buffer* buffers[3] = {};
+        ID3D11Buffer* buffers[4] = {};
         ctx->IAGetInputLayout(&layout);
         ctx->IAGetPrimitiveTopology(&topology);
         ctx->HSGetShader(&hs, nullptr, nullptr);
@@ -565,8 +574,8 @@ struct State {
         ctx->OMSetBlendState(nullptr, nullptr, 0xffffffffu);
         ctx->OMSetDepthStencilState(noDepth, 0);
         ctx->RSSetState(nullptr);
-        ID3D11Buffer* own[3] = {constants, buffers[1], view};
-        ctx->PSSetConstantBuffers(0, 3, own);
+        ID3D11Buffer* own[ARRAYSIZE(buffers)] = {constants, clocks[clock], view, clocks[clock ^ 1]};
+        ctx->PSSetConstantBuffers(0, ARRAYSIZE(own), own);
         auto pass = [&](ID3D11PixelShader* shader, ID3D11RenderTargetView* to, ID3D11ShaderResourceView* small, float across, float down) {
             // The targets first: they may still be bound as inputs or the other way round.
             ID3D11ShaderResourceView* empty = nullptr;
@@ -623,7 +632,7 @@ struct State {
 
     void Release() {
         IUnknown* all[] = {linkVs, wheelVs, linkClumpVs, wheelClumpVs, wholeVs, tileVs, movingPs, cellsPs, tilesPs, aroundPs, blurPs, linkLayout,
-                           wheelLayout, constants, view, less, greater, noDepth, scene, sceneView};
+                           wheelLayout, constants, view, clocks[0], clocks[1], less, greater, noDepth, scene, sceneView};
         for (IUnknown* each : all) SafeRelease(each);
         for (cinema::Target* t : {&moved, &depth, &picture, &cells, &tiles, &around}) t->Release();
         for (Raster& r : rasters) {

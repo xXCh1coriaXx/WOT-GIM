@@ -4347,15 +4347,28 @@ int CheckTrackBlur(MudRig& rig, PFN_D3DCompile pD3DCompile, bool on) {
                 if (!frame(wheels, Upright)) return 1;
                 change(onParts, elsewhere, anywhere);
                 CHECK(anywhere == 0, "Wheels that only go along with the tank are blurred");
+                // A stutter: 10 times the way in one frame, just under half a turn. The trails must follow the rim as before.
+                rig.step = 0;
+                float usual = 0;
+                for (const float slow : {1.f, 10.f}) {
+                    rig.spin = way * slow;
+                    pace = slow / 100;
+                    if (!frame(wheels, Upright)) return 1;
+                    change(onParts, elsewhere, anywhere);
+                    std::printf("track blur, %s, wheels, %.0f times the way: %.1f on the parts\n", kind, slow, onParts);
+                    if (slow == 1) usual = onParts;
+                }
+                CHECK(std::fabs(onParts - usual) < usual * .1f, "After a stutter the wheels' trails are different");
             } else {
                 if (!frame(wheels, Level)) return 1;
                 change(onParts, elsewhere, anywhere);
                 CHECK(anywhere <= 1, "The blur does not run along the motion");
 
-                for (const float slow : {1.f, .25f}) {  // and the same in a replay at a quarter of its speed
+                // And the same in a replay at a quarter of its speed, and in the one frame after a stutter.
+                for (const float slow : {1.f, .25f, 4.f}) {
                     rig.step = way * slow;
                     pace = slow / 100;
-                    for (int i = 0; i < 60; ++i) {
+                    for (int i = 0; i < (slow > 1 ? 1 : 60); ++i) {
                         if (!frame(wheels, Edge)) return 1;
                     }
                     // How far the edge spreads to each side, in the middle rows: 12 to 13 pixels per frame, for .625 frames of

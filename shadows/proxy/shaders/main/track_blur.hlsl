@@ -12,8 +12,8 @@ cbuffer Hubs : register(b12) { float4 hub[256]; };  // per bone: the middle of i
 
 struct Moving {
     float4 pos : SV_Position;
-    float4 now : NOW;  // clip space
-    float3 was : WAS;  // x, y, w
+    float4 now : NOW;      // clip space
+    float3 moved : MOVED;  // x, y, w
     float keep : SV_ClipDistance0;
 };
 
@@ -22,7 +22,7 @@ Moving place(float4 clip, float3 moved, bool keep) {
     if (!(dot(moved, moved) < 9)) moved = 0;  // over 3 m in a frame: placed anew, not driven
     o.pos = clip;
     o.now = clip;
-    o.was = clip.xyw - (moved.x * viewProj[0].xyw + moved.y * viewProj[1].xyw + moved.z * viewProj[2].xyw);
+    o.moved = moved.x * viewProj[0].xyw + moved.y * viewProj[1].xyw + moved.z * viewProj[2].xyw;
     o.keep = keep ? 1 : -1;
     return o;
 }
@@ -58,10 +58,13 @@ Moving vs_moving_clump(VsIn i) {
     return place(vs_link(i).pos, linkMoved(inTank(p, i.dir, i.centre), normalize(i.dir.xy)), trackOffset.y == 0);
 }
 #else
+// Along the rim, by the angle turned since the last frame. The straight way from there would cut through the wheel when it turns fast.
 float3 spun(uint a, float3 p) {
     const uint b = a + int(world[0].x);
-    const float3 arm = p - hub[a].xyz;
-    return float3(dot(bone[a].xyz - bone[b].xyz, arm), dot(bone[a + 1].xyz - bone[b + 1].xyz, arm), dot(bone[a + 2].xyz - bone[b + 2].xyz, arm));
+    const float3 arm = p - hub[a].xyz, axle = normalize(float3(bone[a].x, bone[a + 1].x, bone[a + 2].x));
+    const float3 now = float3(bone[a].y, bone[a + 1].y, bone[a + 2].y), was = float3(bone[b].y, bone[b + 1].y, bone[b + 2].y);
+    const float angle = atan2(dot(cross(was, now), axle), dot(was, now));
+    return angle * cross(axle, float3(dot(bone[a].xyz, arm), dot(bone[a + 1].xyz, arm), dot(bone[a + 2].xyz, arm)));
 }
 
 float3 boned(uint a, float4 p) { return float3(dot(bone[a], p), dot(bone[a + 1], p), dot(bone[a + 2], p)); }
@@ -83,7 +86,7 @@ Moving vs_moving_clump(VsIn i) {
 #endif
 
 void ps_moving(Moving i, out float2 moved : SV_Target0, out float depth : SV_Target1) {
-    moved = i.was.z > 0 ? (i.now.xy / i.now.w - i.was.xy / i.was.z) * float2(.5, -.5) : 0;  // share of the picture
+    moved = (i.moved.xy - i.now.xy / i.now.w * i.moved.z) / i.now.w * float2(.5, -.5);  // share of the picture
     depth = i.now.z / i.now.w;  // SV_Position has the depth bias in it
 }
 
@@ -94,7 +97,10 @@ cbuffer Blur : register(b0) {
     float2 size;     // of the finished picture
     float shutter;   // frames that one exposure lasts
     float longest;   // of half a trail, in pixels. Also the size of a tile
+    float pace;      // frames per second of the game's time, smoothed
 };
+cbuffer Now : register(b1) { float4 unused1[2]; float now; };  // the game's clock in this frame
+cbuffer Was : register(b3) { float4 unused3[2]; float was; };  // and in the one before
 cbuffer PerView : register(b2) {
     float4 unused[24];
     float4 viewProj[4];
@@ -125,6 +131,12 @@ float metres(float depth) {
     return m > 0 && m < 1e5 ? m : 1e5;  // the sky's depth can round to either side of the horizon
 }
 
+// Frames that this exposure lasts. After a stutter, one frame holds the way of many.
+float exposed() {
+    const float late = (now - was) * pace;
+    return late > 1.5 ? shutter / late : shutter;
+}
+
 // Half of the trail in pixels, for a part that nothing was drawn over later.
 bool moving(int2 at, out float2 trail) {
     trail = 0;
@@ -132,7 +144,7 @@ bool moving(int2 at, out float2 trail) {
     if (depth < 0) return false;
     const float m = metres(depth);
     if (abs(metres(sceneAt[at]) - m) > .002 + m * .0005) return false;
-    trail = movedAt[at] * size * (shutter * .5);
+    trail = movedAt[at] * size * (exposed() * .5);
     const float len = length(trail);
     // Close-ups: long trails are squeezed towards the limit, not cut off at it, so the faster part keeps the longer trail.
     if (len > longest * .5) trail *= longest * (1 - longest / (4 * len)) / len;
