@@ -16,7 +16,7 @@ Beta 4 was not published; its changes are part of this version.
 
 **WOT G.I.M Lite**
 
-- There are now two installers. **WOT G.I.M Lite** is the same app without the Garage and without texture upscaling: graphics options, CPU optimizer, Camera Studio and Settings are all there. It needs no AI downloads and little disk space.
+- There are now two installers. **WOT G.I.M Lite** is the same app with no Garage, no texture upscaling, no AI downloads and little disk space. Graphics options, CPU optimizer, Camera Studio and Settings are all there.
 - Lite has its own program folder, data folder and shortcuts, so it can be installed next to the full app. Both change the same game files: the last **Apply to game** wins, and removing either one puts the original game files back.
 
 **Water and wet tanks** (measured on captured frames; water checked in a battle on Lakeville)
