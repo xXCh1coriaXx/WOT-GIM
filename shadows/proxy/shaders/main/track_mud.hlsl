@@ -42,7 +42,7 @@ struct VsIn {
     float4 normalAo : NORMAL;
     float4 anchorBirth : ANCHOR;  // millimetres / 127, amount
     uint4 seedBone : SEED;  // z = 10 + millimetres past the end of the link or the outer face of the wheel, w = above the link
-    float4 clear : CLEAR;     // distance to bare metal at the amounts .1, .4, .7 and 1, 1 = 3 cm
+    float4 clear : CLEAR;     // distance to bare metal at the amounts .1, .55 and 1, 1 = 3 cm; height above the metal, 64 + half millimetres
 #ifdef LINK
     float3 dir : TEXCOORD7;
     float3 centre : TEXCOORD8;
@@ -54,7 +54,7 @@ struct VsOut {
     float3 local : LOCAL;
     float3 localNormal : NORMAL;
     float3 aoWetSeed : AO;
-    float clear : CLEAR;  // distance to bare metal, 1 = 3 cm
+    float2 clear : CLEAR;  // distance to bare metal, 1 = 3 cm; height above the metal now, in metres
     float3 prevClip : VELOCITY;
     float3x3 rotation : ROTATION;
     float3 eye : EYE;
@@ -76,14 +76,18 @@ float3 cameraPosition() {
 
 // Distance to bare metal at this amount, 1 = 3 cm.
 float clearance(VsIn i, float amount) {
-    const float at = saturate((amount - .1) / .9) * 3;
-    return dot(i.clear, saturate(1 - abs(at - float4(0, 1, 2, 3))));
+    const float at = saturate((amount - .1) / .9) * 2;
+    return dot(i.clear.xyz, saturate(1 - abs(at - float3(0, 1, 2))));
 }
 
 // A chunk grows out of its anchor under the surface, and gets thinner toward its edge. The growth curve matches kGrowSpan and
 // kBucketStart in track_mud_mesh.h.
+float growth(VsIn i, float amount) {
+    return pow(saturate((amount - i.anchorBirth.w) / 0.25), 0.6) * lerp(.15, 1, smoothstep(0, .7, clearance(i, amount)));
+}
+
 float3 grown(VsIn i, float3 normal, float amount) {
-    const float g = pow(saturate((amount - i.anchorBirth.w) / 0.25), 0.6) * lerp(.4, 1, smoothstep(0, .35, clearance(i, amount)));
+    const float g = growth(i, amount);
     return i.pos + i.anchorBirth.xyz * 0.127 * (1 - g) + normal * (shape.x * g);
 }
 
@@ -113,15 +117,18 @@ VsOut finish(VsIn i, float amount, float3 normal, float3 worldPos, float3 prevPo
     if (i.seedBone.w) cover = max(cover, pastTrack(o.eye, rotation[1], i.seedBone.w * .001 - .010 + at.y - i.pos.y));
     if (cover > 0) o.pos.z = behindCover(o.pos, o.eye, cover);
     o.rotation = rotation;
-    o.clear = min(clearance(i, amount), length(i.anchorBirth.xyz) * 12);
-    // The steep edge of a clump turns to the metal's own direction, or it would show as a dark outline.
+    // Interpolated, the height is zero where the clump sinks into the metal, so the fade follows that line.
+    const float g = growth(i, amount);
+    o.clear = float2(clearance(i, amount), (i.clear.w * 255 - 64) * .0005 - length(i.anchorBirth.xyz) * .127 * (1 - g) + shape.x * g);
 #ifdef LINK
     const float3 metal = -i.anchorBirth.xyz / max(length(i.anchorBirth.xyz), 1e-4);
 #else
     const float3 metal = float3(i.anchorBirth.x ? -sign(i.anchorBirth.x) : side, 0, 0);  // out of the disc, on either face
 #endif
-    o.localNormal = normalize(lerp(metal, normal, smoothstep(0, .8, o.clear)) + 1e-4);
-    o.local = i.pos;  // the full-grown place, so the pattern does not swim while a chunk grows
+    // Pressed flat, its sides lean back toward the metal's own direction.
+    const float up = dot(normal, metal);
+    o.localNormal = normalize((normal - metal * up) * g + metal * lerp(max(up, 0) + .4, up, g) + 1e-4);
+    o.local = at;
     o.aoWetSeed = float3(i.normalAo.w, wet, i.seedBone.x / 255.0);
     return o;
 }
@@ -235,13 +242,13 @@ Surface surface(uint index, Pick at, float4 texel, float detail, float patches, 
     return s;
 }
 
-// Mud thins out to a film where it meets the metal: its colour fades into the part below, and the last crumbs end along the tile's height.
+// Mud thins out to a film where it meets the metal: its colour fades into the part below, along the tile's height, and is gone at the metal.
 // The pixel shaders ask for the early depth test because clip alone turns it off, which doubled the cost of a close track. Clipped crumbs
 // still write their depth, a few millimetres above the metal.
 float hold(VsOut i, float detail) {
-    const float h = saturate(i.clear * 2.2 + (detail - .5) * .4);
-    clip(h - .12);
-    return smoothstep(.05, 1, h);
+    const float h = saturate(min(i.clear.x * 1.8, i.clear.y / .020) + (detail - .5) * .5);
+    clip(i.clear.y - .0004);
+    return max(smoothstep(.1, 1, h), .35 * saturate(i.clear.y / .003 + (detail - .5) * .8));
 }
 
 PsOut output(VsOut i, Surface a, Surface b, float mix, float3 normal, float ao, float hold) {
@@ -262,7 +269,8 @@ PsOut output(VsOut i, Surface a, Surface b, float mix, float3 normal, float ao, 
 // Close: parallax and slope from the tile's height.
 [earlydepthstencil]
 PsOut ps_near(VsOut i) {
-    const float3 ln = normalize(i.localNormal), view = normalize(mul(i.rotation, i.eye)), a = abs(ln);
+    const float3 ln = normalize(i.localNormal), view = normalize(mul(i.rotation, i.eye));
+    const float3 face = normalize(cross(ddx(i.local), ddy(i.local)) + 1e-12), a = abs(normalize(ln + face * (dot(face, ln) < 0 ? -1 : 1)));
     const float facing = saturate(-dot(ln, view));
     float3 p = i.local + i.aoWetSeed.z * 7;
     const float3 dx = ddx(p), dy = ddy(p);

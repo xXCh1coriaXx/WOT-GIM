@@ -4461,7 +4461,7 @@ int CheckTrackMud(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompil
     }
     std::printf("Track mud: snow instead of soil on the left changes %d link and %d wheel pixels, on the right %d and %d\n",
                 changed[0][0], changed[0][1], changed[1][0], changed[1][1]);
-    CHECK((changed[0][0] > 1000) != (changed[1][0] > 1000) && changed[1][1] > 1000 && changed[0][1] * 5 < changed[1][1], "Clumps do not show the ground of their own side");
+    CHECK((changed[0][0] > 1000) != (changed[1][0] > 1000) && changed[1][1] > soil[1].clumps / 2 && changed[0][1] * 5 < changed[1][1], "Clumps do not show the ground of their own side");
     MudPicture grounds[5];
     for (int ground = 0; ground < 5; ++ground) {
         for (auto& mix : rig.mix) std::fill_n(mix, 5, 0.f), mix[ground] = 1;
