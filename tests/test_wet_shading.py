@@ -238,31 +238,34 @@ class WetShadingTests(unittest.TestCase):
         every = {0, 1, 2, 3}  # finish and normal are copied whole, the patch stores only what it filled
         self.assertEqual(read, {0: every, 1: every, 2: every, 3: {0, 3}, 4: every, 5: {0, 1}})
 
-    def test_water_pours_off_only_while_the_tank_leaves_deep_water(self):
+    def test_water_pours_off_after_deep_water_and_thins_out_as_the_tank_dries(self):
         source = wet.SOURCE.read_text(encoding="utf-8")
         level, = re.findall(r"#define SHEET_LEVEL ([\d.]+)", source)
-        height, = re.findall(r"#define SHEET_HEIGHT ([\d.]+)", source)
         # Every line that sets it, and nothing between them and the branch
         self.assertEqual(len(re.findall(r"\bpour\s*(?:[-+*/]?=(?!=)|\+\+|--)", source)), 2)
         found = re.findall(r"float pour = (.+);\n +pour \*= (.+);\n +\[branch\] if \(pour > 0\) \{", source)
         self.assertEqual(len(found), 1)
         code = compile("({}) * ({})".format(*found[0]), "wet_shading.hlsl", "eval")
 
-        def pour(depth, lingering, lake=.3, run=1, footprint=.004, water=0):
+        def pour(depth, lingering, above=0, run=1, footprint=.004, water=0):
             return eval(code, {"saturate": lambda x: min(max(x, 0.0), 1.0), "dirtWet": SimpleNamespace(z=depth, w=lingering),
-                               "SHEET_LEVEL": float(level), "SHEET_HEIGHT": float(height),
-                               "lake": lake, "run": run, "footprint": footprint, "water": water})
+                               "SHEET_LEVEL": float(level), "above": above, "run": run, "footprint": footprint, "water": water})
 
         self.assertGreater(pour(.3, .7), .9)    # climbing out
-        self.assertGreater(pour(.2, .7), .7)
-        self.assertEqual(pour(0, .7), 0)        # out
-        for speed_bonus in (.026, .043, .069):  # 3, 5 and 8 m/s: ended before the depth jumps to 0
-            self.assertEqual(pour(speed_bonus, .7), 0)
+        self.assertGreater(pour(.2, .7), .9)
+        self.assertGreater(pour(0, .7), .9)     # out: it goes on
+        for speed_bonus in (.026, .043, .069):  # 3, 5 and 8 m/s: no step when the depth jumps to 0
+            self.assertEqual(pour(speed_bonus, .7), pour(0, .7))
+        self.assertGreater(pour(0, .7), pour(0, .6))    # 7 seconds later: trickles
+        self.assertGreater(pour(0, .6), pour(0, .52))
+        self.assertGreater(pour(0, .52), 0)
+        self.assertEqual(pour(0, .5), 0)        # 14 seconds later: over
         for depth in (.1, .2, .47, 1):
             self.assertEqual(pour(depth, depth), 0)  # standing in water
             self.assertEqual(pour(depth, .49), 0)    # dried a while, then into a ford
-        self.assertGreater(pour(.3, .7, lake=.3), pour(.3, .7, lake=.9))  # only just above the lake
-        self.assertEqual(pour(.3, .7, lake=1.3), 0)
+        self.assertEqual(pour(0, .3), 0)                    # after a ford
+        self.assertGreater(pour(.3, .7, above=.2), pour(.3, .7, above=.4))  # strongest low down
+        self.assertEqual(pour(.3, .7, above=.8), 0)
         self.assertEqual(pour(.3, .7, run=0), 0)           # not on level, rough or dry paint
         self.assertEqual(pour(.3, .7, footprint=.04), 0)   # nor from afar
         self.assertEqual(pour(.3, .7, water=1), 0)         # nor below a streak
