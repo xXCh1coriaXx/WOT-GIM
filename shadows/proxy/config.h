@@ -53,6 +53,7 @@ struct ProxyConfig {
     bool losslessGpuOpt;
     // 3D mud, snow and sand on tracks and road wheels (track_mud.cpp).
     bool trackMud;
+    bool constantShadow;
 };
 
 constexpr unsigned int FWD_EXPORT_COUNT = 49;

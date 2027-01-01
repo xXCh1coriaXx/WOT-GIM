@@ -21,6 +21,7 @@
 - **Faster first start:** after installing, after a game update and after **Rescan**, looking up equipped 3D attachments takes about a quarter of the time it did (20 s to 5 s on the PC it was measured on).
 - **Faster bushes** is removed. It never skipped a leaf in the game and still cost about 0.02 ms of GPU time per frame. A working version saved nothing and left holes in bushes. The picture does not change, and saved settings drop the option by themselves.
 - **TAA V8:** no more fine weave pattern in skies and other even areas, or blocky, flickering smoke, on maps with an unusual exposure setting. Other maps look the same. No GPU cost.
+- **Less waiting for the graphics driver:** the game rewrites many small data buffers every frame. With **High-resolution shadows** on, the driver now gets only those that changed. Same picture; how much CPU time it saves is not measured in the game yet (`ConstantShadow=0` in `eu_shadow_proxy.ini` turns it off).
 - **Crisp own-tank shadows** in replays no longer creates its working buffers again in every frame.
 - The small game script that follows your tank for **Crisp own-tank shadows** no longer runs every frame when that option is off.
 - **Better reflections** asks the graphics driver for the current target once per target, not before every draw.

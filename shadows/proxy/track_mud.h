@@ -8,6 +8,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+class ConstantShadow;
+
 // 3D mud, snow and sand on tank tracks and road wheels.
 //
 // After the game draws a track or a set of wheels into the G-buffer, this draws a second mesh with the clumps on top of it.
@@ -15,6 +17,7 @@
 // How much each vehicle carries comes from the in-game mod (mod_wotgim_track_mud.py) through shared memory
 // `Local\WotGimTrackMud_<pid>` (env WOTGIM_TRACK_MUD_SHM in tests). Without fresh data nothing is changed or drawn.
 // The game's painted-on track dirt is scaled by the same amount, so tracks start clean.
+
 namespace track_mud {
 
 constexpr uint32_t kShmMagic = 0x4D544757u;  // "WGTM" little-endian
@@ -69,6 +72,7 @@ public:
     void Release();
 
     // The rest runs on the immediate context's thread.
+    void UseConstants(ConstantShadow* constants) { m_constants = constants; }
     void BindShader(ID3D11Device* device, ID3D11DeviceContext* ctx, ID3D11VertexShader* shader);
     void Mapped(ID3D11Resource* resource, void* data) {
         if (resource == m_viewBuffer) {
@@ -121,6 +125,7 @@ private:
     uint8_t* m_viewData = nullptr;
     ID3D11Resource* m_held = nullptr;  // wheel constants whose unmap waits
     uint8_t* m_heldData = nullptr;
+    ConstantShadow* m_constants = nullptr;  // owned by the device; null when off
     const Vehicle* m_vehicle = nullptr;  // whose track or wheels the next draws are
     int m_side = 0;
     float m_place[3] = {}, m_forward[3] = {};  // of that track in the world

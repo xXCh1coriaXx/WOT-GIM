@@ -47,6 +47,7 @@ The file is `<game>\win64\eu_shadow_proxy.ini`. The app writes it for you, so yo
 | `OwnTankSSS` | `0` | `1` adds fine contact shadows on your own tank, and stronger ones on every close tank while a replay plays |
 | `TrackMud` | `0` | `1` draws 3D mud, grass, sand, stones and snow on tracks and wheels. Needs `eu_shadow_track_mud.bin`, which Apply makes from the game's ground textures, and the game script in the core package. |
 | `LosslessGpuOpt` | `1` | Same picture for less GPU work: skips passes with nothing to draw and texture reads that cannot matter |
+| `ConstantShadow` | `1` | Same picture for less CPU time in the graphics driver: constant buffers go to it only when their bytes changed. `LogLevel=1` logs the numbers every ten seconds |
 | `FastTAA`, `TAASharpness` | `0`, `0` | `1` replaces the game's TAA with TAA V8. Sharpness goes from 0 to 10. NVIDIA cards get their own version of the main shader; the log then says `Shader kFastTaaResolveCs: NVIDIA version`. |
 | `TAAJitter` | `4` | Camera positions Fast TAA averages. `16` gives finer still images; check other effects for flicker. |
 | `SSRv34` | `0` | `1` turns on SSR v3.5 reflections (water + glossy ice, fused mip filters, receiver-assisted water recovery). |
