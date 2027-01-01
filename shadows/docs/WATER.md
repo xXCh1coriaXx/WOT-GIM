@@ -34,9 +34,10 @@ Shipped to new, water pixels only. Flicker: frame-to-frame change after TAA over
 ## Froth and wakes around tanks
 
 - The game keeps a height (x, metres) and foam (y) field of the wakes, in three cascades. y was 0 in both captures: no foam of its own around the tank. `churn` comes from the height instead, up or down, so froth, stirred-up mud and ripples fade with the wake.
-- Froth is procedural: large patches, lace, bubbles. It lies still on the water. Faster drift flickers; cell borders as foam look like cracked glass, even bubbles like leopard spots. Diffuse light is about pi times bright here: an albedo above .3 clips to snow.
-- Away from a wake every pixel is the same as before. Cost with a wake in view: +0.039 ms over 0.28 (DASX, tank close) and +0.021 over 0.19 (FDASX), 1440p, RX 9070 XT.
-- With only the water moving, pixels that jump between frames (1/20 s, no TAA) rose 12% in the first frame and from 93 to 237 of 691,200 in the second.
+- Froth is procedural: noise drawn out along the wake, closed where there is much of it, threads where there is little. Most of it is next to whatever stands steeply out of the water (four depth probes) and on steep wakes. Cells as holes or bubbles always looked like leopard spots. Diffuse light is about pi times bright here: an albedo above .17 clips.
+- Rings follow the logarithm of the wake's height, so they stay evenly spaced, and run outward.
+- Away from a wake every pixel is the same as before. Cost with a wake in view: +0.034 ms over 0.28 (DASX, tank close) and +0.017 over 0.19 (FDASX), 1440p, RX 9070 XT.
+- With only the water moving (1/20 s, no TAA), jumping pixels: 7512 before, 7431 now (DASX); 93 and 272 (FDASX) of 691,200.
 - Only two variants were drawn (DASX and FDASX): one tank in the shallows, the other leaving the river. The wake itself stands still in a capture.
 
 ## Wet hulls

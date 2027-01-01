@@ -12,8 +12,8 @@
 #define SHALLOW_CLARITY .45  // share of the map's absorption that acts at the shoreline
 #define SLOPE_LIMIT .05      // longest reflection offset, in screens
 #define WAKE_SLOPE 1.7       // steepness of tank wakes
-#define WAKE_RIPPLES 75.0    // ripples on tank wakes: per metre of height, and strength
-#define WAKE_RIPPLE_STRENGTH 1.2
+#define WAKE_RINGS .7        // rings on tank wakes: slope, and turns each time the height halves
+#define WAKE_RING_COUNT 7
 #define FROTH .8             // froth around a tank
 #define CHURNED float3(.066,.06,.046) // stirred-up mud and air below the froth
 #endif
@@ -127,29 +127,25 @@ float2 wake(Field c,float3 p,float x,float z){
     return weight*tWake.SampleLevel(sWake,uv,0).xy;
 }
 
-// Distance to the nearest of slowly drifting points, one to a cell. No point of a cell left out is closer than .64.
-float cells(float2 p,float speed){
-    float2 c=floor(p-.5),f=p-c;float d=.4096;
-    [unroll] for(int i=0;i<4;i++){
-        float2 g=float2(i&1,i>>1);
-        float3 h=frac((c+g).xyx*float3(.1031,.1030,.0973));h+=dot(h,h.yzx+33.33);
-        g+=.5+.36*sin(frac((h.xx+h.yz)*h.zy)*6.2831853+time*speed)-f;
-        d=min(d,dot(g,g));
-    }
-    return sqrt(d);
+// Smooth value noise, 0 to 1.
+float noise(float2 p){
+    float2 c=floor(p),f=p-c;f*=f*(3-2*f);
+    float4 a=frac((c.x+float4(0,1,0,1))*.1031),b=frac((c.y+float4(0,0,1,1))*.1031),d=(a+b)*(a+33.33)+a*(b+33.33),h=frac((a+b+2*d)*(a+d));
+    return lerp(lerp(h.x,h.y,f.x),lerp(h.z,h.w,f.x),f.y);
 }
-// Froth of churned water: sheets that open into lace, a thin veil around them and loose bubbles. x: cover, y: brightness.
-// It lies still on the water, and each size leaves before it gets smaller than a pixel.
-float2 froth(float2 xz,float churn,float pixel){
-    float2 drift=xz+.22*sin(xz.yx*1.9+time*float2(.28,.23));
-    drift+=.045*sin(drift.yx*11+float2(1,3)+time*.35)+.02*sin(drift.yx*27);
-    float seenFine=saturate(1.6-pixel*60),seenLace=saturate(1.6-pixel*11);
-    float fine=cells(drift*16+.17*sin(drift.yx*43),.4),thick=churn*1.5-cells(drift*.62,.2)*.9;
-    float holes=lerp(.5,smoothstep(.1,.75,cells(drift*3.3,.3)),seenLace);
-    float foamy=lerp(.5,smoothstep(0,.8,fine*(1+.55*sin(drift.x*7+3*sin(drift.y*5)))),seenFine);
-    float body=thick+holes*.9+foamy*.5,sheet=smooth01(saturate((body-1.1)*1.25)),veil=saturate((body-.72)*1.1);
-    float ring=smoothstep(.17,.25,fine)*(1-smoothstep(.27,.36,fine))*seenFine*saturate(thick*3)*.16;
-    return float2(max(max(sheet,veil*veil*(.22+.3*foamy)),ring),lerp(.07,.30,foamy*.6+holes*.4));
+// Froth of churned water, drawn out along the wake: closed where there is much of it, breaking up into ever thinner threads.
+// x: cover, y: brightness. Each size leaves before it gets smaller than a pixel.
+float2 froth(float2 xz,float2 along,float amount,float pixel){
+    xz+=.10*sin(xz.yx*2.3+time*float2(.28,.23))+.025*sin(xz.yx*11+float2(1,3)+time*.35);
+    float wide=(noise(xz*2.7)-.5)*1.5;
+    float2 to=along*.08;
+    float lace=abs(noise((xz-to)*8+wide)+noise((xz+to)*8+wide)-1)*1.7;
+    float fine=abs(noise(xz*27+lace*2)-.5)*2,grain=noise(xz*70)-.5;
+    float2 seen=saturate(1.6-pixel*float2(22,60));
+    lace=lerp(.5,lace,seen.x)*.62+lerp(.45,fine,seen.x)*.38;
+    float a=saturate(amount*1.15+wide*.45-.1);
+    float cover=smoothstep(-.2,.16,a*.92-lace)*saturate(a*3);
+    return float2(cover*lerp(.45,1,a),lerp(.05,.17,saturate(.3+.55*a+grain*.8*seen.y-.6*lace)));
 }
 
 // Height, distance, zone and volumetric fog at p. rgb adds, a scales.
@@ -272,16 +268,19 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
     // Tank wakes bend the surface and leave foam.
     Field base=fieldAt(low);
     float2 trail=wake(base,low,0,0);
-    float pixelSize=sqrt(footprint),churn=0;
+    float pixelSize=sqrt(footprint),churn=0,crest=0;float2 along=0;
     [branch] if(abs(trail.x)>=1e-5){
         float r=max(length(eye-low)/focal/(screen*.125)*2,.1);
         float2 n=float2(wake(base,low,-r,0).x-wake(base,low,r,0).x,wake(base,low,0,-r).x-wake(base,low,0,r).x);
         float steep=length(n)/r,high=abs(trail.x);
+        float2 outward=n/max(length(n),1e-6);
+        along=float2(-outward.y,outward.x)*saturate(steep*8);
         churn=smooth01(saturate(high*5-.1))*(.72+.28*saturate(steep*2.5));
-        // Ripples run outward along the slope of the wake, closer together where it is steep.
-        float gap=steep*WAKE_RIPPLES,seen=saturate(steep*8)*saturate(high*25)*saturate(1.5-gap*pixelSize*.9);
-        n*=1+seen*WAKE_RIPPLE_STRENGTH*cos(high*WAKE_RIPPLES+time*4.2+dot(N.xz,float2(9,7)));
-        float3 m=normalize(float3(n*WAKE_SLOPE,r));
+        crest=smoothstep(.2,.6,steep)*saturate(high*5-.5);
+        // Rings run outward over the flank of the wake, evenly spaced as it falls off.
+        float seen=saturate(steep*9)*saturate(high*14-.15)*saturate(1.5-pixelSize*9);
+        n=n*WAKE_SLOPE+outward*(r*WAKE_RINGS*seen*cos(log2(high+.01)*WAKE_RING_COUNT+time*3+dot(N.xz,float2(5,4))+.5*sin(dot(low.xz,float2(1.7,1.1)))));
+        float3 m=normalize(float3(n,r));
         float slope=dot(m.xy,m.xy);
         N+=float3(m.x,m.z*(slope<.1?slope:1),m.y);
     }
@@ -311,10 +310,17 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
     // Churned water around a tank: froth on top, most in the shallows and along the tracks, where the wake is highest.
     float cloud=churn*above,dull=1;
     [branch] if(cloud>.01){
-        float shallow=1-smooth01(saturate(depth*2.2));
-        float amount=churn*(.3+.55*shallow)+.3*smooth01(saturate((abs(trail.x)-.2)*7));
-        float2 f=froth(low.xz,amount,pixelSize);
-        f.x*=above;
+        // Something standing steeply out of the water close by: the hull, the tracks, a rock.
+        float near=0;
+        [unroll] for(int i=0;i<4;i++){
+            float a=i*2.4,reachOut=.18+.2*i;
+            float2 at=mapOf(clipOf(low+float3(cos(a)*reachOut,.25,sin(a)*reachOut)));
+            float3 stands=worldAt(at-cb1[3].xy,at*texScale)-low;
+            float away=length(stands.xz);
+            near+=saturate((stands.y-.3*away-.02)*12)*saturate(1.7-away*1.3);
+        }
+        float2 f=froth(low.xz,along,max(saturate(near*.45),crest*.55)+churn*.2,pixelSize);
+        f.x*=above*smooth01(saturate(depth*9));
         bubbles=lerp(bubbles,f.y,f.x/max(f.x+foam,1e-3));
         foam=max(foam,f.x*FROTH);
         shore=max(shore,f.x*.8);
