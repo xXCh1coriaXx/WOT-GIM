@@ -612,7 +612,7 @@ def _run_apply_core(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_
         emitter.emit("error", message="Build cancelled", code="cancelled", cancelled=True)
         return 2
     if res["errors"]:
-        msg = res["errors"][0] if len(res["errors"]) == 1 else "Some steps failed. The log has the details."
+        msg = res["errors"][0] if len(set(res["errors"])) == 1 else "Some steps failed. The log has the details."
         emitter.emit("error", message=msg, code=_failure_code(res), cancelled=False)
         return 1
     emitter.emit("result", ok=True, already_synced=False, message="Applying to the game completed",
@@ -692,7 +692,7 @@ def _run_build(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_event
         emitter.emit("error", message="Build cancelled", code="cancelled", cancelled=True)
         return 2
     if res["errors"]:
-        msg = res["errors"][0] if len(res["errors"]) == 1 else "Some steps failed. The log has the details."
+        msg = res["errors"][0] if len(set(res["errors"])) == 1 else "Some steps failed. The log has the details."
         emitter.emit("error", message=msg, code=_failure_code(res), cancelled=False)
         return 1
     emitter.emit("result", ok=True, target=target, message=f"Build ({target}) completed",

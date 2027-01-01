@@ -33,3 +33,6 @@ def _upscale_rgb(rgb_im, model, *, scale=2, gpu_id=0, wrap=False, e_cores_only=T
             rgb_im, model, wrap=wrap, e_cores_only=e_cores_only, cancel_event=cancel_event)
     except InterruptedError as exc:
         raise BuildCancelled(str(exc)) from exc
+    except (ImportError, FileNotFoundError):
+        dml_upscaler.require_runtime(model)  # says what to do when that is why
+        raise

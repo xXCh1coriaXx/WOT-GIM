@@ -13,6 +13,7 @@ slow batches shrink tiles to stay clear of the 2 s Windows GPU timeout (TDR).
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import threading
@@ -21,6 +22,8 @@ import time
 import traceback
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+from unified.core.errors import ValidationError
 
 if TYPE_CHECKING:
     import numpy as np
@@ -77,6 +80,13 @@ def is_available() -> bool:
         return "DmlExecutionProvider" in ort.get_available_providers()
     except Exception:
         return False
+
+
+def require_runtime(model_name: str) -> None:
+    """Fail with what to do when a build needs AI inference that is not installed, e.g. after a reinstall."""
+    if importlib.util.find_spec("onnxruntime") is None or not has_onnx_model(model_name):
+        raise ValidationError("The AI texture runtime or its models are not installed. "
+                              "Press \"Install what's missing\", then Apply again.")
 
 
 def best_adapter(gpu_id=None):

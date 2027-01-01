@@ -275,6 +275,7 @@ SHADERS = {
     "own_tank_sss": (
         ("kOwnTankSssVs", "own_tank_sss.hlsl", "vs_main", "vs_5_0", ()),
         ("kOwnTankSssPs", "own_tank_sss.hlsl", "main", "ps_5_0", ()),
+        ("kOwnTankSssReplayVs", "own_tank_sss.hlsl", "vs_replay", "vs_5_0", ()),
         ("kOwnTankSssReplayPs", "own_tank_sss.hlsl", "replay_main", "ps_5_0", ()),
         ("kOwnTankSssReplayTilesCs", "own_tank_sss.hlsl", "cs_replay_tiles", "cs_5_0", ()),
         ("kOwnTankSssReplayDilateCs", "own_tank_sss.hlsl", "cs_dilate_2x2", "cs_5_0", ()),
@@ -838,6 +839,7 @@ def vendor_option(brand: str) -> list[str]:
 PICTURE_TESTS = {
     "fast_taa": lambda dll, test, client, brand: run_fast_taa_test(dll, test, client, ((5, brand),)),
     "fast_surfaces": lambda dll, test, client, brand: draw_fast_surfaces(dll, test, client, 1, brand),
+    "own_tank_sss": lambda dll, test, client, brand: draw_own_tank_sss(dll, test, brand),
 }
 
 
@@ -1554,6 +1556,18 @@ def run_track_blur_test(out_dll: Path, out_test: Path, client: Path) -> None:
         list(pool.map(run, ((0, 0, 4), (1, 0, 5), (1, 1, 6))))
 
 
+def draw_own_tank_sss(out_dll: Path, out_test: Path, brand: str = "") -> tuple[bytes, str]:
+    """Replay contact shadows on random tanks and suns, and the log, with the main shaders or one brand's."""
+    with TemporaryDirectory(prefix="eu_shadow_proxy_sss_") as tmp_dir:
+        tmp = Path(tmp_dir)
+        shutil.copy2(out_dll, tmp / "d3d11.dll")
+        shutil.copy2(out_test, tmp / "test_proxy.exe")
+        (tmp / "eu_shadow_proxy.ini").write_text("[ShadowProxy]\nEnabled=1\nOwnTankSSS=1\nLogLevel=2\n", encoding="ascii")
+        run_cmd([str(tmp / "test_proxy.exe"), "--check-own-tank-sss", "2", *vendor_option(brand)],
+                env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+        return (tmp / "result.bin").read_bytes(), (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
+
+
 def run_query_poll_test(out_dll: Path, out_test: Path) -> None:
     with TemporaryDirectory(prefix="eu_shadow_proxy_query_") as tmp_dir:
         tmp = Path(tmp_dir)
@@ -1598,7 +1612,10 @@ def run_hardware_tests(out_dll: Path, out_test: Path, client: Path, wanted: str)
         vendor, name = card.stdout.strip().split(" ", 1)
         print(f"--- Picture tests on {name} ---")
         errors = []
-        for test in (run_bone_uploads_test, run_empty_pass_test, run_fast_surfaces_test, run_patches_test, run_tank_probe_test, run_water_skip_test, run_sky_light_test, run_shading_upscale_test, run_copies_test, run_scenery_shadow_test, run_tank_shadow_test, lambda *a: run_vendor_picture_tests(*a, int(vendor))):
+        for test in (run_bone_uploads_test, run_empty_pass_test, run_fast_surfaces_test, run_patches_test, run_tank_probe_test, run_water_skip_test, run_sky_light_test, run_shading_upscale_test, run_copies_test, run_scenery_shadow_test, run_tank_shadow_test,
+                     run_cinema_test, lambda *a: run_cinema_test(*a, overrides=True),
+                     lambda dll, test, _client: run_own_tank_sss_test(dll, test),
+                     lambda *a: run_vendor_picture_tests(*a, int(vendor))):
             try:
                 test(out_dll, out_test, client)
             except RuntimeError as err:

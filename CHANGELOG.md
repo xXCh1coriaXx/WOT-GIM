@@ -2,7 +2,7 @@
 
 ## 2.0.0-beta.5
 
-Beta 4 was not published; its changes are part of this version.
+Everything in beta 4 is part of this version.
 
 ### Release note
 
@@ -42,7 +42,7 @@ Beta 4 was not published; its changes are part of this version.
 - Slow replays blur as much as normal speed. Works with any anti-aliasing setting. It cost 0.15 to 0.3 ms of GPU time in a replay (RX 9070 XT, 1440p). Needs **High-resolution shadows**.
 - Water spray, smoke and dust in front of the tracks stay sharp.
 
-**Performance and fixes** (not tried in the game yet)
+**Performance and fixes**
 
 - **Turn everything on:** after **Welcome** or **What's new**, a pop-up offers the **Everything stable** preset once, unless it is already on. It asks for the same confirmation as the preset button and changes nothing in the game until **Apply to game**.
 - **Faster first start:** after installing, after a game update and after **Rescan**, looking up equipped 3D attachments takes about a quarter of the time it did (20 s to 5 s on the PC it was measured on).
@@ -60,8 +60,11 @@ Beta 4 was not published; its changes are part of this version.
 - **CPU & frame-time optimizer** no longer remembers an outdated colour-blind setting.
 - **Intel graphics:** a shortcut that skips repeated texture uploads could leave the game with an out-of-date texture on Intel cards. It is now off there; NVIDIA and AMD cards keep it.
 - **Frame Inspector:** on a PC without earlier RenderDoc settings, RenderDoc no longer stops at an "Error loading config" window. A settings file left that way by beta 3 is repaired.
+- **Preview pictures:** camouflage, texture and attachment pictures show a loading ring until they load.
+- **After a reinstall,** **Apply to game** now says to press **Install what's missing** when the AI texture runtime is not there, instead of "No module named 'onnxruntime'".
+- **Uninstalling** also removes the app's browser cache (about 100 MB), which used to stay behind.
 
-**Tank shadows** (needs **High-resolution shadows** and **Adaptive sniper shadows**; not tried in the game yet)
+**Tank shadows** (needs **High-resolution shadows** and **Adaptive sniper shadows**)
 
 - **Zoomed and moving:** the sharp shadow area now stays still while a tank moves inside it, so shadow edges flicker much less.
 - **Large maps:** the sharp area was aimed at the wrong distance on maps with a longer view range. It now lands on the tank at every zoom level.
@@ -69,7 +72,7 @@ Beta 4 was not published; its changes are part of this version.
 - **First sniper zoom:** the shaders for the sharp shadow area are now made before you zoom, so the first zoom no longer waits for them.
 - **Backing the camera up:** a tank 20 to 40 m away no longer drops to the coarser shadow area as soon as it passes 20 m.
 - **Lit armour** no longer shows fine stripes where the shadow map is coarse.
-- **Crisp own-tank shadows** in replays now cover every tank near the camera, with longer and finer shadows. A two-pass compute tile cull and 8-step depth chunking cut replay contact-shadow GPU time by ~72–73% on an RX 9070 XT (median 0.469 to 0.125–0.130 ms, every capture faster) while a monotonic ray-end envelope stops multi-step tail hits from compounding back to solid black at the ray end.
+- **Crisp own-tank shadows** in replays now cover every tank near the camera, with longer and finer shadows. A two-pass compute tile cull and 8-step depth chunking cut replay contact-shadow GPU time by ~72–73% on an RX 9070 XT (median 0.469 to 0.125–0.130 ms, every capture faster) while a monotonic ray-end envelope stops multi-step tail hits from compounding back to solid black at the ray end. On NVIDIA cards the pass now draws only the parts of the screen near a tank: 14% less time for that pass on an RTX 2070, same picture. **Replay cost:** on that card at 1920x1080 a replay frame takes about 0.2 to 0.3 ms (3 to 4%) more GPU time than in beta.3, all of it from these shadows; turn **Crisp own-tank shadows** off to get it back. Live battles keep beta.3's own-tank shader.
 - **Smoother shadow joins:** vehicle shadow cascades now use a C2 quintic box fade and a smooth final-distance fade (97–100% of dynamic shadow distance, e.g. 582–600 m at 600 m) in `shadow_resolve.hlsl` with identical detail outside the join areas.
 - **Less overhead:** on AMD cards, scenery shadow filtering (`scenery_shadow_amd.hlsl`, −13.1%, 0 diff), parallel tree-reduction tank probing (`kTankProbeAmdCs`, 0.045 to 0.023 ms up to 1440p), and volumetric early-exit (`shadow_resolve.hlsl` #1, −3.7%, 0 diff) cut non-caster outside-replay shadow GPU time by ~11% (same pixels). Proxy shadow CPU overhead is roughly halved (probe readback 61.1 to 14.5 µs bit-identical over 120k steps; wrapper calls 43.5 to 38.5 µs).
 
