@@ -125,10 +125,30 @@ class TestGarageSync(unittest.TestCase):
             self.assertTrue(high['split'])
             self.assertEqual(high['low']['entry'], 'content/demo/a_AM.dds')
             self.assertEqual(high['width'], 32)
-            from unified.garage_sync.attachments import _resolve_item
+            from unified.garage_sync.attachments import _resolve_item, _scan_relevant_entries
             before = _resolve_item.cache_info().hits
             resolve_attachment_assets(str(root), [1005])
             self.assertGreater(_resolve_item.cache_info().hits, before)
+            # Real packages take ~0.1 s to open: once each per call, and closed afterwards.
+            opened = []
+
+            class Recording(zipfile.ZipFile):
+                def __init__(self, *args, **kwargs):
+                    super().__init__(*args, **kwargs)
+                    opened.append(self)
+
+            _resolve_item.cache_clear()
+            with mock.patch.object(zipfile, 'ZipFile', Recording):
+                self.assertEqual(resolve_attachment_assets(str(root), [1005])[1005], found[1005])
+            self.assertEqual(sorted(Path(a.filename).name for a in opened), ['misc.pkg', 'misc_hd.pkg'])
+            self.assertTrue(all(a.fp is None for a in opened))
+            # The index scan reopens a package only for a name it holds: misc_hd.pkg to list it, then for its texture.
+            opened.clear()
+            stamps = tuple((str(packages / n), 0, 0) for n in ('scripts.pkg', 'misc.pkg', 'misc_hd.pkg'))
+            with mock.patch.object(zipfile, 'ZipFile', Recording):
+                entries = _scan_relevant_entries(stamps)
+            self.assertIn('content/demo/a_am_hd.dds', entries)
+            self.assertEqual(sum(Path(a.filename).name == 'misc_hd.pkg' for a in opened), 2)
             clear_attachment_discovery_cache()
             self.assertEqual(_resolve_item.cache_info().currsize, 0)
             snap = root / 'snapshot.json'
