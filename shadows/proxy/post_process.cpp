@@ -197,6 +197,7 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
     }
     if (m_taaStage != fast_taa::Stage::None) {
         m_device->GradingCopy().Flush(m_real);
+        if (m_trackBlur && m_taaStage == fast_taa::Stage::Particles) m_trackBlur->BeforeParticles(m_real);
         if (!m_device->BeforeTaaDraw(m_real, m_taaStage)) {
             DrawUnlessEmpty([&] { m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation); });
         } else {
@@ -245,6 +246,7 @@ void STDMETHODCALLTYPE ProxyContext::Draw(UINT VertexCount, UINT StartVertexLoca
     }
     if (m_taaStage != fast_taa::Stage::None) {
         m_device->GradingCopy().Flush(m_real);
+        if (m_trackBlur && m_taaStage == fast_taa::Stage::Particles) m_trackBlur->BeforeParticles(m_real);
         if (!m_device->BeforeTaaDraw(m_real, m_taaStage)) {
             DrawUnlessEmpty([&] { m_real->Draw(VertexCount, StartVertexLocation); });
         } else {

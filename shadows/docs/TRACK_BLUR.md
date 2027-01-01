@@ -24,6 +24,7 @@ Blurs track links, road wheels, sprockets and the 3D mud on them along their mot
 - Only the smoothed time per frame is known to the CPU. The shader compares the game's clock of this and the last frame as well, or one frame after a stutter would get the trail of many. When that clock runs backwards (a replay jumped back), that one frame has no blur.
 - A camera cut needs no rule: both places of a part are seen from this frame's camera. A part that moved over 3 m in a frame was placed anew and gets no trail.
 - Wheels blur along the rim, by the angle turned since the last frame. The straight way between the two places made spirals at large angles. More than half a turn per frame counts as the rest of the turn, so the trail is then too short.
+- Spray, smoke and dust lie in the finished picture. The game keeps how much light its particles let through (`g_revealage` of `resolve_oit` #4) until the next frame, and the blur reads it: a pixel only takes colour from pixels that show about as much of them as itself. So drops and puffs stay as drawn, and the track behind even haze still blurs. Without that draw nothing is held back.
 - Links in the shader's second placement mode (`trackOffset.y` not 0) stay sharp.
 - The blur does not need `track_mud`. With both on, the mud is drawn into the motion target too, except on distant tanks.
 - Without a grading draw in the last second, the parts are not drawn again.
@@ -51,4 +52,4 @@ Lab client, replays only, mostly a Centurion Mk. 5/1:
 
 Not checked: live battles, other graphics cards, many tanks close by, and a rewind to an earlier moment (the jumps tried ended at the time they started from).
 
-Known: smoke, dust and thin grass in front of a track are part of the finished picture, so some of their light is blurred with it. Fine grain shows in long trails when the game's anti-aliasing is off.
+Known: where spray or smoke changes quickly from pixel to pixel, the track behind it blurs less. Transparent things that the game draws without its particle system, and thin grass, are still blurred with the track. Fine grain shows in long trails when the game's anti-aliasing is off.

@@ -110,6 +110,7 @@ Texture2D<float2> movedAt : register(t1);
 Texture2D<float> depthAt : register(t2);   // of the redrawn parts, -1 elsewhere
 Texture2D<float> sceneAt : register(t3);   // what the game's depth buffer holds in the end
 Texture2D<float2> tiles : register(t4);    // the longest trail in each cell or tile, from the pass before
+Texture2D<float2> coverAt : register(t5);   // x: optical depth of the particles over the picture. Unbound: none
 static const float CELL = 8;               // pixels of the finished picture. kCell in track_blur.cpp
 
 float4 vs_whole(uint id : SV_VertexID) : SV_Position { return float4(id == 1 ? 3 : -1, id == 2 ? -3 : 1, 0, 1); }
@@ -188,6 +189,9 @@ float2 ps_around(float4 pos : SV_Position) : SV_Target {
 // How much of the exposure a part with this trail spends `far` pixels away along `dir`.
 float reach(float2 trail, float2 dir, float far) { return saturate(abs(dot(trail, dir)) - far + .5); }
 
+// Share of the picture's light that gets through spray, smoke and dust.
+float through(int2 at) { return exp(-coverAt[at].x); }
+
 float4 ps_blur(float4 pos : SV_Position) : SV_Target {
     const float2 cell = floor(pos.xy);
     const float3 noise = frac(52.9829189 * frac(float3(dot(cell, float2(.06711056, .00583715)), dot(cell + 47, float2(.00583715, .06711056)),
@@ -200,6 +204,7 @@ float4 ps_blur(float4 pos : SV_Position) : SV_Target {
     const int2 here = texel(pos.xy);
     const bool mine = moving(here, trail);
     const float depth = metres(sceneAt[here]);
+    const float clear = through(here);
     const float len = length(trail), most = length(around);
     const float2 second = len > .5 ? trail : around;
     // A moving part mostly follows its own trail. Only what is slow next to something fast has to look out for that.
@@ -230,6 +235,8 @@ float4 ps_blur(float4 pos : SV_Position) : SV_Target {
         } else {
             share = reach(trail, dir, far) * saturate((-ahead - .02) * 20);  // moved away: what lies behind shows
         }
+        // Spray has its own way: only pixels that show as much of it as this one lend their colour.
+        share *= saturate(1.2 - abs(through(there) - clear) * 5);
         const float3 c = picture[int2(at)].rgb;
         sum += c * c * share;
         whole += share;

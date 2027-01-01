@@ -20,6 +20,7 @@ constexpr UINT kInstanceSlot = 9, kInstanceStride = 36, kLinkStride = 32, kWheel
 constexpr UINT kMaxCapture = 8u << 20;
 constexpr uint32_t kGradingGapMs = 1000;  // no finished picture for this long: nothing would use the motion
 constexpr UINT kCell = 8;                 // CELL in track_blur.hlsl
+constexpr UINT kCoverSlot = 3;            // g_revealage of gpu_particles/resolve_oit #4
 constexpr float kLongest = .03f;          // half of the longest trail, as a share of the picture's height
 constexpr float kLongestShutter = 1.0f / 80;  // seconds, at a strength of 100%
 constexpr float kMostFrames = 40;         // that one exposure can last
@@ -166,6 +167,7 @@ struct State {
     cinema::Target moved, depth;
     ID3D11Texture2D* scene = nullptr;  // the game's depth buffer
     ID3D11ShaderResourceView* sceneView = nullptr;
+    ID3D11ShaderResourceView* cover = nullptr;  // of this frame's particles; the game's own
     bool floatDepth = false;
     D3D11_VIEWPORT area = {};
 
@@ -503,6 +505,26 @@ struct State {
         return ok;
     }
 
+    // The game lays its particles over the scene. What they cover it with stays readable until the next frame.
+    void Cover(ID3D11DeviceContext* ctx) {
+        SafeRelease(cover);
+        ctx->PSGetShaderResources(kCoverSlot, 1, &cover);
+        if (!cover) return;
+        ID3D11Resource* resource = nullptr;
+        cover->GetResource(&resource);
+        D3D11_SHADER_RESOURCE_VIEW_DESC srv = {};
+        cover->GetDesc(&srv);
+        bool fits = false;
+        if (srv.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2D) {
+            D3D11_TEXTURE2D_DESC a = {}, b = {};
+            static_cast<ID3D11Texture2D*>(resource)->GetDesc(&a);
+            scene->GetDesc(&b);
+            fits = a.Width == b.Width && a.Height == b.Height;
+        }
+        resource->Release();
+        if (!fits) SafeRelease(cover);
+    }
+
     void Blur(ID3D11DeviceContext* ctx) {
         SavedTargets game;
         game.Get(ctx);
@@ -554,7 +576,7 @@ struct State {
         ID3D11HullShader* hs = nullptr;
         ID3D11DomainShader* ds = nullptr;
         ID3D11GeometryShader* gs = nullptr;
-        ID3D11ShaderResourceView* views[5] = {};
+        ID3D11ShaderResourceView* views[6] = {};
         ID3D11Buffer* buffers[4] = {};
         ctx->IAGetInputLayout(&layout);
         ctx->IAGetPrimitiveTopology(&topology);
@@ -580,8 +602,8 @@ struct State {
             ID3D11ShaderResourceView* empty = nullptr;
             ctx->PSSetShaderResources(4, 1, &empty);
             ctx->OMSetRenderTargets(1, &to, nullptr);
-            ID3D11ShaderResourceView* inputs[5] = {picture.srv, moved.srv, depth.srv, sceneView, small};
-            ctx->PSSetShaderResources(0, 5, inputs);
+            ID3D11ShaderResourceView* inputs[] = {picture.srv, moved.srv, depth.srv, sceneView, small, cover};
+            ctx->PSSetShaderResources(0, ARRAYSIZE(inputs), inputs);
             ctx->PSSetShader(shader, nullptr, 0);
             const D3D11_VIEWPORT viewport = {0, 0, across, down, 0, 1};
             ctx->RSSetViewports(1, &viewport);
@@ -608,8 +630,8 @@ struct State {
         SafeRelease(gameCb);
         SafeRelease(gameTiles);
 
-        ID3D11ShaderResourceView* none[5] = {};
-        ctx->PSSetShaderResources(0, 5, none);  // before the game's depth buffer goes back
+        ID3D11ShaderResourceView* none[ARRAYSIZE(views)] = {};
+        ctx->PSSetShaderResources(0, ARRAYSIZE(none), none);  // before the game's depth buffer goes back
         game.Set(ctx);
         ctx->RSSetViewports(viewportCount, viewports);
         ctx->IASetInputLayout(layout);
@@ -631,7 +653,7 @@ struct State {
 
     void Release() {
         IUnknown* all[] = {linkVs, wheelVs, linkClumpVs, wheelClumpVs, wholeVs, tileVs, movingPs, cellsPs, tilesPs, aroundPs, blurPs, linkLayout,
-                           wheelLayout, constants, view, clocks[0], clocks[1], less, greater, noDepth, scene, sceneView};
+                           wheelLayout, constants, view, clocks[0], clocks[1], less, greater, noDepth, scene, sceneView, cover};
         for (IUnknown* each : all) SafeRelease(each);
         for (cinema::Target* t : {&moved, &depth, &picture, &cells, &tiles, &around}) t->Release();
         for (Raster& r : rasters) {
@@ -731,6 +753,10 @@ bool Pass::BeginMud(ID3D11DeviceContext* ctx) {
 
 void Pass::EndMud(ID3D11DeviceContext* ctx) { m_state->saved.Set(ctx); }
 
+void Pass::BeforeParticles(ID3D11DeviceContext* ctx) {
+    if (m_state && m_state->fresh && !m_state->broken) m_state->Cover(ctx);
+}
+
 void Pass::AfterGrading(ID3D11Device* device, ID3D11DeviceContext* ctx) {
     const uint32_t now = GetTickCount();
     m_gradingMs = now ? now : 1;
@@ -742,6 +768,7 @@ void Pass::AfterGrading(ID3D11Device* device, ID3D11DeviceContext* ctx) {
     if (!m_state->fresh) return;
     m_state->fresh = false;
     if (!m_state->broken) m_state->Blur(ctx);
+    SafeRelease(m_state->cover);
 }
 
 }  // namespace track_blur

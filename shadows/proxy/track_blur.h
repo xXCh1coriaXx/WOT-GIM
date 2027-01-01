@@ -33,6 +33,8 @@ public:
     // For the mud's own draws, with everything but the shaders and targets still bound. True: draw once more, then call EndMud.
     bool BeginMud(ID3D11DeviceContext* ctx);
     void EndMud(ID3D11DeviceContext* ctx);
+    // The game is about to lay its particles over the scene.
+    void BeforeParticles(ID3D11DeviceContext* ctx);
     // The game has written the finished picture to the first target.
     void AfterGrading(ID3D11Device* device, ID3D11DeviceContext* ctx);
 

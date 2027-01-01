@@ -4267,6 +4267,27 @@ int CheckTrackBlur(MudRig& rig, PFN_D3DCompile pD3DCompile, bool on) {
     CHECK_HR(rig.device->CreateRenderTargetView(finished, nullptr, &rtv), "Picture view failed");
     CHECK_HR(rig.device->CreateShaderResourceView(other, nullptr, &marker), "Marker view failed");
 
+    // Spray over the picture: stripes of it like the painted ones, or the same everywhere.
+    ID3D11PixelShader* particles = nullptr;
+    CHECK(ReadFileBytes(L"particles.dxbc", &code, &size), "Failed to read particles.dxbc");
+    const HRESULT particlesMade = rig.device->CreatePixelShader(code, size, nullptr, &particles);
+    std::free(code);
+    CHECK_HR(particlesMade, "Particles PS rejected");
+    td.Format = DXGI_FORMAT_R16G16_FLOAT;
+    td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    ID3D11ShaderResourceView* covers[2] = {};
+    for (int i = 0; i < 2; ++i) {
+        std::vector<uint16_t> depths(kMudSize * kMudSize * 2);
+        for (size_t p = 0; p < kMudSize * kMudSize; ++p) depths[p * 2] = i ? 0x3800 : (p & 4) ? 0x4200 : 0;  // .5, 3
+        const D3D11_SUBRESOURCE_DATA data = {depths.data(), kMudSize * 4, 0};
+        ID3D11Texture2D* texture = nullptr;
+        CHECK_HR(rig.device->CreateTexture2D(&td, &data, &texture), "Cover failed");
+        const HRESULT viewed = rig.device->CreateShaderResourceView(texture, nullptr, &covers[i]);
+        texture->Release();
+        CHECK_HR(viewed, "Cover view failed");
+    }
+    ID3D11ShaderResourceView* cover = nullptr;  // of the next frames
+
     enum Paint { Upright, Level, Edge };  // stripes of 4 pixels, or the left half dark and the right one bright
     constexpr int kSize = static_cast<int>(kMudSize);
     MudPicture parts;
@@ -4291,6 +4312,13 @@ int CheckTrackBlur(MudRig& rig, PFN_D3DCompile pD3DCompile, bool on) {
         rig.ctx->OMSetRenderTargets(1, &rtv, nullptr);
         rig.ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
         rig.ctx->VSSetShader(vs, nullptr, 0);
+        if (cover) {
+            ID3D11ShaderResourceView* nothing = nullptr;
+            rig.ctx->PSSetShaderResources(3, 1, &cover);
+            rig.ctx->PSSetShader(particles, nullptr, 0);
+            rig.ctx->Draw(0, 0);
+            rig.ctx->PSSetShaderResources(3, 1, &nothing);
+        }
         rig.ctx->PSSetShaderResources(0, 1, &marker);
         rig.ctx->PSSetShader(grading, nullptr, 0);
         rig.ctx->Draw(0, 0);
@@ -4298,7 +4326,7 @@ int CheckTrackBlur(MudRig& rig, PFN_D3DCompile pD3DCompile, bool on) {
         ID3D11RenderTargetView* gotRtv = nullptr;
         ID3D11VertexShader* gotVs = nullptr;
         ID3D11PixelShader* gotPs = nullptr;
-        ID3D11ShaderResourceView* got[5] = {};
+        ID3D11ShaderResourceView* got[6] = {};
         ID3D11Buffer* gotCb = nullptr;
         D3D11_PRIMITIVE_TOPOLOGY topology;
         D3D11_VIEWPORT viewport = {};
@@ -4306,11 +4334,11 @@ int CheckTrackBlur(MudRig& rig, PFN_D3DCompile pD3DCompile, bool on) {
         rig.ctx->OMGetRenderTargets(1, &gotRtv, nullptr);
         rig.ctx->VSGetShader(&gotVs, nullptr, nullptr);
         rig.ctx->PSGetShader(&gotPs, nullptr, nullptr);
-        rig.ctx->PSGetShaderResources(0, 5, got);
+        rig.ctx->PSGetShaderResources(0, 6, got);
         rig.ctx->VSGetConstantBuffers(0, 1, &gotCb);
         rig.ctx->IAGetPrimitiveTopology(&topology);
         rig.ctx->RSGetViewports(&one, &viewport);
-        const bool same = gotRtv == rtv && gotVs == vs && gotPs == grading && got[0] == marker && !got[1] && !got[2] && !got[3] && !got[4] &&
+        const bool same = gotRtv == rtv && gotVs == vs && gotPs == grading && got[0] == marker && !got[1] && !got[2] && !got[3] && !got[4] && !got[5] &&
                           gotCb == (skirt ? rig.skirtPlace : rig.globals[wheels]) && topology == D3D11_PRIMITIVE_TOPOLOGY_POINTLIST && viewport.Width == kMudSize;
         SafeRelease(gotRtv);
         SafeRelease(gotVs);
@@ -4379,6 +4407,20 @@ int CheckTrackBlur(MudRig& rig, PFN_D3DCompile pD3DCompile, bool on) {
             }
             CHECK(onParts > (wheels ? 15 : 30), "Moving parts are not blurred");
             CHECK(elsewhere == 0, "The blur reaches beyond the moving parts");
+            const float bare = onParts;
+            cover = covers[0];
+            if (!frame(wheels, Upright)) return 1;
+            change(onParts, elsewhere, anywhere);
+            std::printf("track blur, %s, %s, spray in front: %.2f on the parts, %d at most\n", kind, wheels ? "wheels" : "upper run", onParts, anywhere);
+            CHECK(anywhere <= 1, "Spray in front of moving parts is smeared");
+            cover = covers[1];
+            if (!frame(wheels, Upright)) return 1;
+            change(onParts, elsewhere, anywhere);
+            CHECK(std::fabs(onParts - bare) < bare * .05f, "Even haze in front of moving parts stops their blur");
+            cover = nullptr;
+            if (!frame(wheels, Upright)) return 1;
+            change(onParts, elsewhere, anywhere);
+            CHECK(std::fabs(onParts - bare) < bare * .05f, "Spray of the last frame still counts");
             if (wheels) {
                 rig.step = way;
                 rig.spin = 0;
@@ -4464,6 +4506,8 @@ int CheckTrackBlur(MudRig& rig, PFN_D3DCompile pD3DCompile, bool on) {
         change(onParts, elsewhere, anywhere);
         CHECK(anywhere == 0, "The lower run lies on the ground but is blurred");
     }
+    for (ID3D11ShaderResourceView* c : covers) SafeRelease(c);
+    SafeRelease(particles);
     SafeRelease(marker);
     SafeRelease(rtv);
     SafeRelease(other);

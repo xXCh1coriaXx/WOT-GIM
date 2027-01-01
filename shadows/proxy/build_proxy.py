@@ -718,6 +718,15 @@ def extract_grading_dxbc(client: Path) -> bytes:
         return extract_stages(fxo.read("effect"))[GRADING_INDEX]
 
 
+def extract_particle_dxbc(client: Path) -> bytes:
+    """The draw that lays the particles over the scene."""
+    from shadows.effect import extract_stages  # noqa: PLC0415
+
+    with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg, \
+         ZipFile(BytesIO(pkg.read("shaders/gpu_particles/resolve_oit.10.dx11.fxo"))) as fxo:
+        return extract_stages(fxo.read("effect"))[4]
+
+
 def run_cinema_test(out_dll: Path, out_test: Path, client: Path, *, overrides: bool = False) -> None:
     with TemporaryDirectory(prefix="eu_shadow_proxy_cinema_") as tmp_dir:
         tmp = Path(tmp_dir)
@@ -775,9 +784,7 @@ def run_fast_taa_test(out_dll: Path, out_test: Path, client: Path, cases=TAA_CAS
 
     with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg, ZipFile(BytesIO(pkg.read(TAA_FXO_PATH))) as fxo:
         stages = extract_stages(fxo.read("effect"))
-    with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg, \
-         ZipFile(BytesIO(pkg.read("shaders/gpu_particles/resolve_oit.10.dx11.fxo"))) as fxo:
-        particle_composite = extract_stages(fxo.read("effect"))[4]
+    particle_composite = extract_particle_dxbc(client)
     with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg, \
          ZipFile(BytesIO(pkg.read("shaders/edgeDetect/transfer.10.dx11.fxo"))) as fxo:
         outline_overlay = extract_stages(fxo.read("effect"))[21]
@@ -1516,7 +1523,7 @@ def run_track_mud_test(out_dll: Path, out_test: Path) -> None:
 
 
 def run_track_blur_test(out_dll: Path, out_test: Path, client: Path) -> None:
-    grading = extract_grading_dxbc(client)
+    grading, particles = extract_grading_dxbc(client), extract_particle_dxbc(client)
 
     def run(case: tuple[int, int, int]) -> None:
         on, mud, expected = case
@@ -1525,6 +1532,7 @@ def run_track_blur_test(out_dll: Path, out_test: Path, client: Path) -> None:
             shutil.copy2(out_dll, tmp / "d3d11.dll")
             shutil.copy2(out_test, tmp / "test_proxy.exe")
             (tmp / "grading.dxbc").write_bytes(grading)
+            (tmp / "particles.dxbc").write_bytes(particles)
             if mud:
                 (tmp / "eu_shadow_track_mud.bin").write_bytes(mud_test_tiles())
             (tmp / "eu_shadow_proxy.ini").write_text(f"[ShadowProxy]\nEnabled=1\nTrackMud={mud}\nTrackBlur={on}\nLogLevel=2\n", encoding="ascii")
