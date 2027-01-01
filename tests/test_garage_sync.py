@@ -359,6 +359,55 @@ class TestGarageSync(unittest.TestCase):
             with mock.patch.object(ot, "BattleReplay", game):
                 self.assertIs(ot._replay_playing(), expected)
 
+    def test_own_tank_replay_sends_the_flag_and_skips_the_boxes(self):
+        """Pass::ReadShm returns Replay before it looks at the boxes, so a replay needs only a fresh flag."""
+        from unified.garage_sync import mod_wotgim_own_tank as ot
+        delays, clock, playing = [], [1000], [True]
+        pub = ot._ShmPublisher(pid=9, name=f"Local\\WotGimOwnTankReplay_{os.getpid()}")
+        obbs = [(float(i),) * 16 for i in range(3)]
+        with mock.patch.multiple(
+            ot, _publisher=pub, _running=True, _cb_id=None, _now_ms=lambda: clock[0],
+            BigWorld=SimpleNamespace(callback=lambda delay, _fn: delays.append(delay)),
+            _replay_playing=lambda: playing[0],
+        ), mock.patch.object(ot, "_find_own_vehicle", return_value=object()) as find, \
+                mock.patch.object(ot, "extract_vehicle_obbs", return_value=obbs) as extract:
+            self.assertTrue(pub.open())
+            self.addCleanup(pub.close)
+            for _ in range(100):  # five seconds: the proxy drops a mapping older than two
+                clock[0] += 50
+                ot._tick()
+                _, _, _, seq, stamp, flags, count = struct.unpack_from("<4sIIIQII", pub._map, 0)
+                self.assertEqual((seq & 1, flags, count), (0, ot.SHM_FLAG_REPLAY, 0))
+                self.assertLess(clock[0] - stamp, ot._HEARTBEAT_MS)
+            find.assert_not_called()
+            extract.assert_not_called()
+
+            playing[0] = False  # the boxes are back on the next frame
+            ot._tick()
+            self.assertEqual(struct.unpack_from("<II48f", pub._map, 24),
+                             (ot.SHM_FLAG_ACTIVE, 3) + obbs[0] + obbs[1] + obbs[2])
+            self.assertEqual(set(delays), {ot._ACTIVE_INTERVAL})
+
+            find.return_value = None
+            ot._tick()
+            self.assertEqual(struct.unpack_from("<II", pub._map, 24), (0, 0))
+            self.assertEqual(delays[-1], ot._IDLE_INTERVAL)
+
+    def test_own_tank_place_box_is_bit_identical_to_the_plain_formula(self):
+        import random
+        from unified.garage_sync import mod_wotgim_own_tank as ot
+        rng = random.Random(7)
+        for _ in range(500):
+            origin, *basis = [tuple(rng.uniform(-2.0, 2.0) for _ in range(3)) for _ in range(4)]
+            centre, half = [tuple(rng.uniform(0.05, 4.0) for _ in range(3)) for _ in range(2)]
+            expected = [origin[i] + centre[0] * basis[0][i] + centre[1] * basis[1][i] + centre[2] * basis[2][i]
+                        for i in range(3)] + [0.0]
+            for (x, y, z), size in zip(basis, half):
+                length = (x * x + y * y + z * z) ** 0.5
+                inv = 1.0 / length
+                expected += [x * inv, y * inv, z * inv, 1.0 / (size * length)]
+            self.assertEqual(ot.place_box(origin, *basis, (centre, half)), tuple(expected))
+
     def test_own_tank_tracker_stays_off_when_its_shadows_are_off(self):
         from unified.garage_sync import mod_wotgim_own_tank as ot
         with tempfile.TemporaryDirectory() as tmp:
