@@ -519,7 +519,7 @@ void IndexUpload(const uint8_t* obj, void* ctx, uint8_t* ring, const uint8_t* sr
 
 // Does the polygon (2D points, count at +0x28) overlap the box (min, max; 3D, z unused)? The engine's clip against
 // the box's four sides with the same arithmetic, without clearing 1 KB of stack and a lazily built constant table.
-bool BoxTest(const float* polygon, const float* box) {
+bool ClipTest(const float* polygon, const float* box) {
     struct Point {
         float x, y;
     };
@@ -568,8 +568,108 @@ bool BoxTest(const float* polygon, const float* box) {
     return count > 0;
 }
 
+// A polygon's sides and its bounding box as lines (unit normals, inside is positive), to decide clear cases without the
+// clip. Strictly convex with long enough sides, or not ok.
+struct Footprint {
+    float nx[12], ny[12], offset[12];
+    float margin, reach;
+    int lanes;  // 0: not ok, always clip
+    float key[11];  // the polygon's bytes
+};
+
+void Prepare(Footprint& f, const float* polygon) {
+    memcpy(f.key, polygon, sizeof(f.key));
+    f.lanes = 0;
+    const int count = Field<int>(polygon, 0x28);
+    if (count < 3 || count > 5) {
+        return;
+    }
+    float low[2] = {FLT_MAX, FLT_MAX}, high[2] = {-FLT_MAX, -FLT_MAX}, size = 0.0f;
+    for (int i = 0; i < 2 * count; ++i) {
+        const float v = polygon[i], magnitude = v < 0.0f ? -v : v;
+        if (!(magnitude <= 1e6f)) {
+            return;
+        }
+        low[i & 1] = v < low[i & 1] ? v : low[i & 1];
+        high[i & 1] = v > high[i & 1] ? v : high[i & 1];
+        size = magnitude > size ? magnitude : size;
+    }
+    // The clip's own rounding moves a point by about 1e-6 of the coordinates' size.
+    f.margin = size * 1e-4f;
+    f.reach = size * 4.0f;
+    const float bounds[4][3] = {{1, 0, low[0]}, {0, 1, low[1]}, {-1, 0, -high[0]}, {0, -1, -high[1]}};
+    float turn = 0.0f;
+    for (int i = 0; i < 12; ++i) {
+        if (i < 4 || i >= 4 + count) {
+            const float* b = bounds[i & 3];
+            f.nx[i] = b[0], f.ny[i] = b[1], f.offset[i] = b[2];
+            continue;
+        }
+        const float* a = polygon + 2 * (i - 4);
+        const float* b = polygon + 2 * ((i - 3) % count);
+        const float dx = b[0] - a[0], dy = b[1] - a[1];
+        const float length = _mm_cvtss_f32(_mm_sqrt_ss(_mm_set_ss(dx * dx + dy * dy)));
+        if (!(length > f.margin)) {
+            return;
+        }
+        if (i == 4) {
+            const float* c = polygon + 4;
+            turn = dx * (c[1] - a[1]) - dy * (c[0] - a[0]) < 0.0f ? -1.0f : 1.0f;
+        }
+        const float nx = -dy / length * turn, ny = dx / length * turn, offset = nx * a[0] + ny * a[1];
+        for (int k = 2; k < count; ++k) {
+            const float* c = polygon + 2 * ((i - 4 + k) % count);
+            if (!(nx * c[0] + ny * c[1] - offset > f.margin)) {
+                return;
+            }
+        }
+        f.nx[i] = nx, f.ny[i] = ny, f.offset[i] = offset;
+    }
+    f.lanes = count > 4 ? 12 : 8;
+}
+
+// The clip's answer. A box that is apart from the polygon by more than the margin can leave no point inside all four
+// sides, and one that lies inside the polygon by more than that always does; anything closer is clipped.
+bool Overlaps(const Footprint& f, const float* polygon, const float* box) {
+    const float cx = (box[0] + box[3]) * 0.5f, cy = (box[1] + box[4]) * 0.5f;
+    const float hx = (box[3] - box[0]) * 0.5f, hy = (box[4] - box[1]) * 0.5f;
+    const float z = box[2] * 0.0f + box[5] * 0.0f;  // the clip multiplies these by zero: only NaN and infinity matter
+    if (!(hx > f.margin && hy > f.margin && hx < f.reach && hy < f.reach && cx < f.reach && cx > -f.reach && cy < f.reach &&
+          cy > -f.reach && z == 0.0f)) {
+        return ClipTest(polygon, box);
+    }
+    const __m128 x = _mm_set1_ps(cx), y = _mm_set1_ps(cy), w = _mm_set1_ps(hx), h = _mm_set1_ps(hy);
+    const __m128 margin = _mm_set1_ps(f.margin), sign = _mm_set1_ps(-0.0f);
+    int inside = 0xF;
+    for (int i = 0; i < f.lanes; i += 4) {
+        const __m128 nx = _mm_loadu_ps(f.nx + i), ny = _mm_loadu_ps(f.ny + i);
+        const __m128 distance = _mm_sub_ps(_mm_add_ps(_mm_mul_ps(nx, x), _mm_mul_ps(ny, y)), _mm_loadu_ps(f.offset + i));
+        const __m128 radius = _mm_add_ps(_mm_mul_ps(_mm_andnot_ps(sign, nx), w), _mm_mul_ps(_mm_andnot_ps(sign, ny), h));
+        if (_mm_movemask_ps(_mm_cmplt_ps(_mm_add_ps(_mm_add_ps(distance, radius), margin), _mm_setzero_ps()))) {
+            return false;
+        }
+        inside &= _mm_movemask_ps(_mm_cmpgt_ps(_mm_sub_ps(distance, radius), margin));
+    }
+    return (f.lanes != 0 && inside == 0xF) || ClipTest(polygon, box);
+}
+
+// The footprint of this polygon; the engine tests many boxes in a row against the same one.
+const Footprint& FootprintOf(const float* polygon) {
+    static thread_local Footprint f;  // all zero: no points, always clip
+    const auto same = [&](size_t at) {
+        return _mm_cmpeq_epi32(_mm_loadu_si128(reinterpret_cast<const __m128i*>(polygon + at)),
+                               _mm_loadu_si128(reinterpret_cast<const __m128i*>(f.key + at)));
+    };
+    if (_mm_movemask_epi8(_mm_and_si128(_mm_and_si128(same(0), same(4)), same(7))) != 0xFFFF) {
+        Prepare(f, polygon);
+    }
+    return f;
+}
+
+bool BoxTest(const float* polygon, const float* box) { return Overlaps(FootprintOf(polygon), polygon, box); }
+
 // The engine's per-frame walk over its quadtree, children before parents, with the same checks in the same order, but
-// fetching the next nodes ahead: they are separate allocations, mostly out of cache.
+// fetching the nodes ahead: they are separate allocations, mostly out of cache.
 struct Node {
     float min[3], max[3];
     uint32_t visited;
@@ -582,6 +682,7 @@ struct Node {
 static_assert(offsetof(Node, child) == 0x28 && offsetof(Node, level) == 0x58);
 struct Walk {
     const float* polygon;
+    const Footprint footprint;
     const float* focus;
     const float* ranges;  // squared, per level
     const uint32_t* frame;
@@ -593,16 +694,33 @@ void Prefetch(const Node* node) {
     _mm_prefetch(reinterpret_cast<const char*>(node), _MM_HINT_T0);
     _mm_prefetch(reinterpret_cast<const char*>(&node->level), _MM_HINT_T0);
 }
-void PrefetchChildren(const Node* node) {
-    for (const Node* child : node->child) {
-        if (child) {
-            Prefetch(child);
+
+// Fetches the whole tree level by level, so that the cache misses overlap.
+void PrefetchTree(Node* const* const* list) {
+    constexpr size_t kMax = 4096, kAhead = 16;  // nodes past kMax are just not fetched
+    const Node* queue[kMax];
+    size_t end = 0, fetched = 0;
+    const auto add = [&](const Node* node) {
+        if (end < kMax) {
+            queue[end++] = node;
+        }
+    };
+    for (Node* const* root = list[0]; root != list[1]; ++root) {
+        add(*root);
+    }
+    for (size_t i = 0; i < end; ++i) {
+        for (; fetched < end && fetched <= i + kAhead; ++fetched) {
+            Prefetch(queue[fetched]);
+        }
+        for (const Node* child : queue[i]->child) {
+            if (child) {
+                add(child);
+            }
         }
     }
 }
 
 void Visit(const Walk& w, Node* node) {
-    PrefetchChildren(node);
     for (Node* const& child : node->child) {
         if (child) {
             Visit(w, child);
@@ -613,7 +731,7 @@ void Visit(const Walk& w, Node* node) {
     }
     node->visited = *w.frame;
     const float x = (node->min[0] + node->max[0]) * 0.5f - w.focus[0], y = (node->max[1] + node->min[1]) * 0.5f - w.focus[1];
-    if (!(x * x + y * y >= w.ranges[node->level]) && BoxTest(w.polygon, node->min)) {
+    if (!(x * x + y * y >= w.ranges[node->level]) && Overlaps(w.footprint, w.polygon, node->min)) {
         if (node->parent) {
             node->parent->visited = *w.frame;
         }
@@ -625,15 +743,10 @@ void Visit(const Walk& w, Node* node) {
 void WalkRoots(Node* const* const* list, const float* polygon, const float* focus, const float* ranges) {
     // The engine's own operands: mov eax, [rip+frame] and call remove, past the bytes that the patch replaces.
     const uint8_t* const code = g_image + RVA_ASM_ROOT_WALK;
-    const Walk w = {polygon, focus, ranges, reinterpret_cast<const uint32_t*>(code + 0xCD + Field<int32_t>(code, 0xC9)),
+    const Walk w = {polygon, FootprintOf(polygon), focus, ranges, reinterpret_cast<const uint32_t*>(code + 0xCD + Field<int32_t>(code, 0xC9)),
                     reinterpret_cast<void (*)(Node*, int)>(reinterpret_cast<uintptr_t>(code + 0x14D + Field<int32_t>(code, 0x149)))};
+    PrefetchTree(list);
     for (int i = static_cast<int>(list[1] - list[0]) - 1; i >= 0; --i) {
-        if (i >= 6) {
-            Prefetch(list[0][i - 6]);
-        }
-        if (i >= 3) {
-            PrefetchChildren(list[0][i - 3]);
-        }
         Visit(w, list[0][i]);  // removing a root moves the last one into its place
     }
 }
@@ -641,7 +754,11 @@ void WalkRoots(Node* const* const* list, const float* polygon, const float* focu
 // The root with this box, or null. The engine compares every root for every grid cell; boxes are unique, as it only
 // adds one when this finds nothing, so remembering where each was last time gives the same answer.
 Node* FindRoot(const float* box, Node* const* const* list) {
-    static thread_local uint32_t places[1024];
+    struct Grid {
+        float size;  // of a root: the near and the distant index each keep their own places
+        uint32_t places[1024];
+    };
+    static thread_local Grid grids[2];
     const auto matches = [box](const Node* node) {
         const float* other = node->min;
         for (int i = 0; i < 6; ++i) {
@@ -651,9 +768,18 @@ Node* FindRoot(const float* box, Node* const* const* list) {
         }
         return true;
     };
-    const uint32_t hash = Field<uint32_t>(box, 0) * 0x9E3779B1u + Field<uint32_t>(box, 4) * 0x85EBCA77u;
-    uint32_t& place = places[(hash ^ hash >> 15) * 0x2545F491u >> 22];
+    // Roots are squares on a grid at most 32 wide, so a cell's place in it is unique.
+    const float size = box[3] - box[0], scale = 1.0f / size;
+    Grid& grid = grids[grids[0].size != size && grids[0].size != 0.0f];
+    grid.size = size;
+    const auto cell = [scale](float v) { return static_cast<uint32_t>(_mm_cvttss_si32(_mm_set_ss(v * scale + 1024.25f))) & 31; };
+    const uint32_t row = cell(box[1]) << 5, column = cell(box[0]);
+    uint32_t& place = grid.places[row | column];
     const size_t count = static_cast<size_t>(list[1] - list[0]);
+    const uint32_t ahead = grid.places[row | ((column + 3) & 31)];  // the engine goes along x
+    if (ahead < count) {
+        Prefetch(list[0][ahead]);
+    }
     if (place < count && matches(list[0][place])) {
         return list[0][place];
     }

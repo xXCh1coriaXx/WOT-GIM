@@ -5606,6 +5606,40 @@ static int CheckBoxTest(uint8_t* stock, const uint8_t* patchedImage) {
         hits += want;
     }
     CHECK(hits > kRounds / 10 && hits < kRounds / 10 * 9 && special > 1000, "box test input is one-sided");
+    // Many boxes against one polygon, as the engine does: near its corners and sides, where the quick answers must give way.
+    int nearHits = 0, nearTotal = 0;
+    for (int round = 0; round < 20000; ++round) {
+        alignas(8) float polygon[16]{};
+        const int count = 3 + static_cast<int>(rnd(3));
+        const float cx = static_cast<float>(rnd(1200)) - 600, cy = static_cast<float>(rnd(1200)) - 600;
+        const float radius = static_cast<float>(1 + rnd(400)), turn = rnd(2) ? 1.0f : -1.0f;
+        const bool whole = rnd(2) == 0;
+        for (int i = 0; i < count; ++i) {
+            const float angle = (static_cast<float>(i) + static_cast<float>(rnd(95)) * 0.01f) * 6.2831853f / static_cast<float>(count) * turn;
+            const float x = cx + radius * std::cos(angle), y = cy + radius * std::sin(angle);
+            polygon[2 * i] = whole ? std::floor(x) : x;
+            polygon[2 * i + 1] = whole ? std::floor(y) : y;
+        }
+        if (rnd(10) == 0) {  // a repeated point
+            std::memcpy(polygon + 2, polygon, 8);
+        }
+        std::memcpy(reinterpret_cast<uint8_t*>(polygon) + 0x28, &count, 4);
+        for (int i = 0; i < 100; ++i) {
+            const uint32_t from = rnd(static_cast<uint32_t>(count)), to = (from + 1) % static_cast<uint32_t>(count);
+            const float t = rnd(2) ? 0.0f : static_cast<float>(rnd(100)) * 0.01f;
+            const float steps[] = {0.0f, 1e-5f, 1e-4f, 1e-3f, 0.01f, 0.05f, 0.1f, 1.0f};
+            const auto off = [&] { return steps[rnd(8)] * (rnd(2) ? 1.0f : -1.0f); };
+            const float size = 1.25f * static_cast<float>(1u << rnd(7));
+            const float x = polygon[2 * from] + (polygon[2 * to] - polygon[2 * from]) * t + off() - (rnd(2) ? size : 0);
+            const float y = polygon[2 * from + 1] + (polygon[2 * to + 1] - polygon[2 * from + 1]) * t + off() - (rnd(2) ? size : 0);
+            const float box[6] = {x, y, 0, x + size, y + size, 0};
+            const bool want = engine(polygon, box);
+            CHECK(ours(polygon, box) == want, "box test differs near the polygon");
+            nearHits += want;
+            ++nearTotal;
+        }
+    }
+    CHECK(nearHits > nearTotal / 10 && nearHits < nearTotal / 10 * 9, "near box test input is one-sided");
     alignas(8) float quad[16] = {-300, -200, 310, -180, 290, 400, -280, 390};
     const int four = 4;
     std::memcpy(reinterpret_cast<uint8_t*>(quad) + 0x28, &four, 4);
