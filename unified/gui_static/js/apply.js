@@ -123,7 +123,7 @@ export function describeNativeChange(status, diff, shadows, schema = DEFAULT_GRA
     if (!shadowDesc) return neutral;
     const cpuOpts = pendingOptionLabels(status, diff, shadows, schema, "native_cpu");
     if (cpuOpts.all.length) {
-      const cpuPart = cpuOpts.disabling.length && !cpuOpts.enabling.length ? "turns off CPU optimizer" : "updates CPU optimizer";
+      const cpuPart = cpuOpts.disabling.length && !cpuOpts.enabling.length && !shadows?.cpu_opt ? "turns off CPU optimizer" : "updates CPU optimizer";
       return {
         label: joinWithCpu(shadowOpts.all),
         action: "apply",
@@ -143,6 +143,7 @@ export function describeNativeChange(status, diff, shadows, schema = DEFAULT_GRA
   const diagEdited = Object.hasOwn(shadowPatch, "diagnostic_logs");
   const shadowEdited = SHADOW_NATIVE_EDIT_KEYS.some((k) => Object.hasOwn(shadowPatch, k)) || diagEdited;
   const cpuEdited = Object.hasOwn(shadowPatch, "cpu_opt");
+  const cpuIniEdited = diagEdited || Object.hasOwn(shadowPatch, "pipeline_hash_opt");
   const wantShadow = SHADOW_NATIVE_KEYS.some((k) => Boolean(shadows[k]));
   const wantCpu = Boolean(shadows.cpu_opt);
 
@@ -150,8 +151,8 @@ export function describeNativeChange(status, diff, shadows, schema = DEFAULT_GRA
     ? (wantShadow || shadowInstalled)
     : ((ns.exe_matches === false || ns.proxy_matches === false) && (wantShadow || shadowInstalled));
   const cpuChanging = cpuEdited
-    ? (wantCpu !== cpuInstalled || (diagEdited && (wantCpu || cpuInstalled)) || (ns.cpu_opt_matches === false && wantCpu && cpuInstalled))
-    : diagEdited
+    ? (wantCpu !== cpuInstalled || (cpuIniEdited && (wantCpu || cpuInstalled)) || (ns.cpu_opt_matches === false && wantCpu && cpuInstalled))
+    : cpuIniEdited
       ? (wantCpu || cpuInstalled)
       : (ns.cpu_opt_matches === false && (wantCpu || cpuInstalled));
   const shadowRemoving = shadowChanging && !wantShadow && shadowInstalled;

@@ -60,6 +60,7 @@ class ProxySettings:
     track_blur_strength: int = 5
     fast_taa: bool = False
     taa_sharpness: int = 3
+    spread_bone_uploads: bool = False
     ssr_v34: bool = False
     ssr_surfaces: bool = True
     ssr_water_rec: bool = True
@@ -82,6 +83,7 @@ class ProxySettings:
     extend_shadow_detail: bool = False
     universal_atlas: bool = False
     cpu_opt: bool = False
+    pipeline_hash_opt: bool = False
 
 def load_ini(ini_path: Path) -> ProxySettings:
     s = ProxySettings()
@@ -128,6 +130,7 @@ def load_ini(ini_path: Path) -> ProxySettings:
     s.track_blur_strength = _int("TrackBlurStrength", s.track_blur_strength, 1, 10)
     s.fast_taa = _bool("FastTAA", s.fast_taa)
     s.taa_sharpness = _int("TAASharpness", 0, 0, 10)  # 0 is the DLL fallback
+    s.spread_bone_uploads = _bool("SpreadBoneUploads", s.spread_bone_uploads)
     s.ssr_v34 = _bool("SSRv34", s.ssr_v34)
     s.ssr_surfaces = _bool("SSRSurfaces", s.ssr_surfaces)
     s.ssr_water_rec = _bool("SSRWaterRec", s.ssr_water_rec)
@@ -160,6 +163,7 @@ def save_ini(ini_path: Path, s: ProxySettings) -> None:
         "TrackBlurStrength": str(_clamp_int(s.track_blur_strength, 1, 10)),
         "FastTAA": "1" if s.fast_taa else "0",
         "TAASharpness": str(_clamp_int(s.taa_sharpness, 0, 10)),
+        "SpreadBoneUploads": "1" if s.spread_bone_uploads else "0",
         "SSRv34": "1" if s.ssr_v34 else "0",
         "SSRSurfaces": "1" if s.ssr_surfaces else "0",
         "SSRWaterRec": "1" if s.ssr_water_rec else "0",

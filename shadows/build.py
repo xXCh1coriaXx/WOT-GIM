@@ -487,6 +487,7 @@ def main() -> None:
         write_atomic(output, result)
         print(f"Wrote {output} ({len(result)} bytes, SHA-256 {sha256(result).hexdigest()})")
         if args.install:
+            from unified.verify_unified import _cpu_opt_ini
             from shadows.patch_xml_optimizations import (
                 STREAMING_MODES,
                 inspect_streaming_config,
@@ -534,11 +535,13 @@ def main() -> None:
                 track_blur_strength=installed_ini.track_blur_strength if ini_path.is_file() else ProxySettings().track_blur_strength,
                 fast_taa=installed_ini.fast_taa if ini_path.is_file() else False,
                 taa_sharpness=installed_ini.taa_sharpness if ini_path.is_file() else ProxySettings().taa_sharpness,
+                spread_bone_uploads=installed_ini.spread_bone_uploads if ini_path.is_file() else False,
                 ssr_v34=installed_ini.ssr_v34 if ini_path.is_file() else False,
                 ssr_surfaces=installed_ini.ssr_surfaces if ini_path.is_file() else True,
                 ssr_water_rec=installed_ini.ssr_water_rec if ini_path.is_file() else True,
                 water_surface=installed_ini.water_surface if ini_path.is_file() else False,
                 cpu_opt=cpu_opt_installed,
+                pipeline_hash_opt=cpu_opt_installed and _cpu_opt_ini(client / "win64" / "wot_cpu_opt.ini")[2],
                 log_level=installed_ini.log_level if ini_path.is_file() else ProxySettings().log_level,
                 streaming_mode=streaming_mode,
                 use_water_mod=(client / WATER_MOD_REL_PATH).is_file(),

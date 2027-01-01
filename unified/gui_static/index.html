@@ -610,6 +610,30 @@
               <small class="muted" id="shTaaSharpnessDesc">0 = none, 10 = strongest. The comparison shows sharpness 0.</small>
             </div>
           </div>
+          <div class="option" data-option="spread_bone_uploads">
+            <label class="option-main">
+              <input type="checkbox" role="switch" id="shSpreadBones" aria-describedby="shSpreadBonesDesc" />
+              <span class="option-text">
+                <strong>Smoother tank animation uploads</strong>
+                <span class="option-desc" id="shSpreadBonesDesc">Can reduce stutter in big fights on some graphics cards. The picture stays the same.</span>
+                <small class="field-hint warn" id="shSpreadBonesHint" hidden></small>
+              </span>
+            </label>
+            <details class="option-more"><summary>More</summary><p>Hands the movement of tracks, wheels and guns to the graphics card through several buffers in turn, so the game waits less for the driver. Tested on one graphics card only (RX 9070 XT): in one replay, the game needed slightly less processor time per frame. Turn it off if tanks flicker or look deformed.</p></details>
+            <div class="sh-state" data-sh-state="spread_bone_uploads"></div>
+          </div>
+          <div class="option" data-option="pipeline_hash_opt">
+            <label class="option-main">
+              <input type="checkbox" role="switch" id="shPipelineHash" aria-describedby="shPipelineHashDesc" />
+              <span class="option-text">
+                <strong>Faster render-state lookup</strong>
+                <span class="option-desc" id="shPipelineHashDesc">Skips a calculation the game repeats for everything it draws. The picture stays the same.</span>
+                <small class="field-hint warn" id="shPipelineHashHint" hidden></small>
+              </span>
+            </label>
+            <details class="option-more"><summary>More</summary><p>Part of the CPU &amp; frame-time optimizer, meant to save processor time in big fights. Tested on one PC only, and the gain in battle isn't measured yet. Turn it off if anything looks wrong or the game closes by itself.</p></details>
+            <div class="sh-state" data-sh-state="pipeline_hash_opt"></div>
+          </div>
           </section>
 
             </div>

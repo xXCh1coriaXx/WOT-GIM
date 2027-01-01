@@ -221,7 +221,8 @@ def stage_client_files(
         if not DIST_CPU_OPT_INI.is_file():
             raise ValueError(f"Missing CPU optimizer INI: {DIST_CPU_OPT_INI}")
         desired[CPU_OPT_DLL_REL_PATH] = DIST_CPU_OPT_DLL.read_bytes()
-        desired[CPU_OPT_INI_REL_PATH] = cpu_opt_ini_with_log_level(DIST_CPU_OPT_INI.read_bytes(), settings.log_level)
+        desired[CPU_OPT_INI_REL_PATH] = cpu_opt_ini_with_log_level(
+            DIST_CPU_OPT_INI.read_bytes(), settings.log_level, settings.pipeline_hash_opt)
     universal_atlas = universal and settings.universal_atlas
     if universal_atlas and settings.atlas_scale not in UNIVERSAL_ATLAS_SCALES:
         raise ValueError("Choose a 2×, 3×, or 4× atlas for Universal.")
@@ -247,6 +248,7 @@ def stage_client_files(
             track_blur_strength=settings.track_blur_strength,
             fast_taa=settings.fast_taa,
             taa_sharpness=settings.taa_sharpness,
+            spread_bone_uploads=settings.spread_bone_uploads,
             ssr_v34=settings.ssr_v34,
             ssr_surfaces=settings.ssr_surfaces,
             ssr_water_rec=settings.ssr_water_rec,
@@ -354,11 +356,14 @@ def stage_client_files(
 
     return desired
 
-def cpu_opt_ini_with_log_level(raw: bytes, log_level: int) -> bytes:
-    """The shipped CPU optimizer INI with its LogLevel set (0 turns off its diagnostic logs)."""
+def cpu_opt_ini_with_log_level(raw: bytes, log_level: int, pipeline_hash: bool = False) -> bytes:
+    """The shipped CPU optimizer INI with its LogLevel (0 turns off its diagnostic logs) and PipelineHashOpt set."""
     text, count = re.subn(rb"(?mi)^(\s*LogLevel\s*=\s*)\d+", rb"\g<1>" + str(max(0, min(2, int(log_level)))).encode(), raw, count=1)
     if not count:
         raise ValueError("CPU optimizer INI has no LogLevel line")
+    text, count = re.subn(rb"(?mi)^(\s*PipelineHashOpt\s*=\s*)\d+", rb"\g<1>" + (b"1" if pipeline_hash else b"0"), text, count=1)
+    if pipeline_hash and not count:
+        raise ValueError("CPU optimizer INI has no PipelineHashOpt line")
     return text
 
 

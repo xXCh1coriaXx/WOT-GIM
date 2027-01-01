@@ -1,5 +1,6 @@
 """Native settings from config.json to the game: every layer reads the same examples (tests/shared)."""
 
+import itertools
 import json
 import os
 import re
@@ -103,12 +104,13 @@ class NativeSettingsTests(unittest.TestCase):
 
     def test_python_reads_the_cpu_optimizer_ini_as_it_does(self):
         ini = self.tmp / "wot_cpu_opt.ini"
-        self.assertEqual(vu._cpu_opt_ini(ini), (False, 1))
+        self.assertEqual(vu._cpu_opt_ini(ini), (False, 1, False))
         for case in EXAMPLES["cpu_ini"]:
             with self.subTest(case["name"]):
                 ini.write_bytes(case["text"].encode())
-                enabled, level = vu._cpu_opt_ini(ini)
-                self.assertEqual((enabled, level > 0), (case["enabled"], case["logs"]))
+                enabled, level, pipeline_hash = vu._cpu_opt_ini(ini)
+                self.assertEqual((enabled, level > 0, pipeline_hash),
+                                 (case["enabled"], case["logs"], case.get("pipeline_hash", False)))
 
     def test_apply_keeps_and_updates_an_ini_in_any_windows_encoding(self):
         ini = self.tmp / "eu_shadow_proxy.ini"
@@ -249,15 +251,16 @@ class NativeSettingsTests(unittest.TestCase):
         (game / "win64/eu_shadow_proxy.ini").write_text("[ShadowProxy]\n" + ON_INI, encoding="utf-8")
         config.write_text("{}", encoding="utf-8")
         with RustHostServer(config, data_dir=self.tmp, game_dir=game) as host:
-            for logs in (True, False):
-                shadows = {**ON, "cpu_opt": True, "diagnostic_logs": logs}
+            for logs, pipeline_hash in itertools.product((True, False), (False, True)):
+                shadows = {**ON, "cpu_opt": True, "diagnostic_logs": logs, "pipeline_hash_opt": pipeline_hash}
                 config.write_text(json.dumps({"schema_version": 1, "game_dir": str(game), "tanks": [],
                                               "shadows": shadows}), encoding="utf-8")
                 for case in EXAMPLES["cpu_ini"]:
-                    with self.subTest(case["name"], logs=logs):
+                    with self.subTest(case["name"], logs=logs, pipeline_hash=pipeline_hash):
                         ini.write_bytes(case["text"].encode())
                         rust = host.request("GET", "/api/status?diagnostics=0", auth=True)[1]["native_shadow"]
-                        matches = case["enabled"] and case["logs"] == logs
+                        matches = (case["enabled"] and case["logs"] == logs
+                                   and case.get("pipeline_hash", False) == pipeline_hash)
                         self.assertEqual(rust["cpu_opt_matches"], matches, "Rust status")
                         self.assertEqual(self.python_check(game, shadows)["cpu_opt_matches"], matches, "Python verification")
 

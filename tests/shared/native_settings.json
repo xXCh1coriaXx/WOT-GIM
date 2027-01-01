@@ -103,6 +103,12 @@
     {"name": "TrackBlurStrength not written yet", "shadows": {"track_blur": true}, "text": "TrackBlur=1\n", "runs": {"TrackBlurStrength": 5}, "matches": true},
     {"name": "TrackBlurStrength=0", "shadows": {"track_blur": true, "track_blur_strength": 1}, "text": "TrackBlur=1\nTrackBlurStrength=0\n", "runs": {"TrackBlurStrength": 1}, "matches": true},
     {"name": "TrackBlurStrength=-1", "shadows": {"track_blur": true, "track_blur_strength": 10}, "text": "TrackBlur=1\nTrackBlurStrength=-1\n", "runs": {"TrackBlurStrength": 10}, "matches": true},
+    {"name": "SpreadBoneUploads=2", "shadows": {"spread_bone_uploads": true}, "text": "SpreadBoneUploads=2\n", "runs": {"SpreadBoneUploads": 1}, "matches": true},
+    {"name": "SpreadBoneUploads=-1", "shadows": {"spread_bone_uploads": true}, "text": "SpreadBoneUploads=-1\n", "runs": {"SpreadBoneUploads": 1}, "matches": true},
+    {"name": "SpreadBoneUploads=true", "shadows": {"spread_bone_uploads": false}, "text": "SpreadBoneUploads=true\n", "runs": {"SpreadBoneUploads": 0}, "matches": true},
+    {"name": "SpreadBoneUploads=", "shadows": {"spread_bone_uploads": false}, "text": "SpreadBoneUploads=\n", "runs": {"SpreadBoneUploads": 0}, "matches": true},
+    {"name": "SpreadBoneUploads=1, saved off", "shadows": {"spread_bone_uploads": false}, "text": "SpreadBoneUploads=1\n", "runs": {"SpreadBoneUploads": 1}, "matches": false},
+    {"name": "SpreadBoneUploads not written yet, saved on", "shadows": {"spread_bone_uploads": true}, "text": "", "runs": {"SpreadBoneUploads": 0}, "matches": false},
     {"name": "TrackBlurStrength=3, other value", "shadows": {"track_blur": true}, "text": "TrackBlur=1\nTrackBlurStrength=3\n", "runs": {"TrackBlurStrength": 3}, "matches": false},
     {"name": "SceneryDistanceDetail=2", "shadows": {"sharp_scenery_shadows": true}, "text": "SceneryDistanceDetail=2\n", "runs": {"SceneryDistanceDetail": 1}, "matches": true},
     {"name": "SceneryDistanceDetail=-1", "shadows": {"sharp_scenery_shadows": true}, "text": "SceneryDistanceDetail=-1\n", "runs": {"SceneryDistanceDetail": 1}, "matches": true},
@@ -175,6 +181,13 @@
     {"name": "another section", "text": "[CpuOpt]\nEnabled=1\n[Other]\nEnabled=0\n", "enabled": false, "logs": true},
     {"name": "written twice, last one counts", "text": "[CpuOpt]\nLogLevel=0\nLogLevel=1\n", "enabled": true, "logs": true},
     {"name": "comments", "text": "[CpuOpt]\n;Enabled=0\n#Enabled=0\nLogLevel = 0 ; off\r\n", "enabled": true, "logs": false},
+    {"name": "PipelineHashOpt=1", "text": "[CpuOpt]\nPipelineHashOpt=1\n", "enabled": true, "logs": true, "pipeline_hash": true},
+    {"name": "PipelineHashOpt=0", "text": "[CpuOpt]\nPipelineHashOpt=0\n", "enabled": true, "logs": true, "pipeline_hash": false},
+    {"name": "PipelineHashOpt=Yes", "text": "[CpuOpt]\nPipelineHashOpt=Yes\n", "enabled": true, "logs": true, "pipeline_hash": true},
+    {"name": "PipelineHashOpt=on", "text": "[CpuOpt]\nPipelineHashOpt=on\n", "enabled": true, "logs": true, "pipeline_hash": false},
+    {"name": "PipelineHashOpt=2", "text": "[CpuOpt]\nPipelineHashOpt=2\n", "enabled": true, "logs": true, "pipeline_hash": false},
+    {"name": "PipelineHashOpt written twice", "text": "[CpuOpt]\nPipelineHashOpt=1\nPipelineHashOpt=0\n", "enabled": true, "logs": true, "pipeline_hash": false},
+    {"name": "PipelineHashOpt with the optimizer off", "text": "[CpuOpt]\nEnabled=0\nPipelineHashOpt=1\n", "enabled": false, "logs": true, "pipeline_hash": true},
     {"name": "UTF-8 mark hides the first key", "text": "﻿Enabled=0\n", "enabled": true, "logs": true}
   ]
 }

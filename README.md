@@ -97,6 +97,8 @@ You need Windows 10 or 11 (64-bit), World of Tanks EU and about 20 GB of free sp
 | <!--opt:wet_tank_shading-->**Realistic wet tanks** | Dark, soaked armor after water, with clear water pouring off, creeping drops and glistening tracks | Mod, experimental |
 | <!--opt:water_wakes-->**New wake and foam** | Tanks in water leave ripples, white broken froth and muddy water ² | Game program, experimental |
 | <!--opt:fast_taa-->**TAA V8** | Faster anti-aliasing with adjustable sharpening ¹ | Game program, experimental |
+| <!--opt:spread_bone_uploads-->**Smoother tank animation uploads** | Can reduce stutter in big fights on some graphics cards ¹ | Game program, experimental |
+| <!--opt:pipeline_hash_opt-->**Faster render-state lookup** | Less repeated processor work. Needs CPU & frame-time optimizer | Game program, experimental |
 
 ¹ Needs High-resolution shadows. ² Needs Enhanced water surface, waves & foam.
 

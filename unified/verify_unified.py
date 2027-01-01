@@ -230,10 +230,10 @@ def _cpu_opt_status_cached(spg: Any, dll_path: Path) -> tuple[bool, bool]:
     return _artifact_status_cached(_NATIVE_CPU_OPT_CACHE, spg.cpu_opt_artifact_status, getattr(spg, "DIST_CPU_OPT_DLL", None), dll_path)
 
 
-def _cpu_opt_ini(ini_path: Path) -> tuple[bool, int]:
-    """(Enabled, LogLevel) as ParseIniFile in shadows/cpu_opt/src/config.cpp reads them: sections do not count,
-    the last value wins, only 1, true and yes are on. Without the file the optimizer is not set up."""
-    enabled, log_level = ini_path.is_file(), 1
+def _cpu_opt_ini(ini_path: Path) -> tuple[bool, int, bool]:
+    """(Enabled, LogLevel, PipelineHashOpt) as ParseIniFile in shadows/cpu_opt/src/config.cpp reads them: sections do
+    not count, the last value wins, only 1, true and yes are on. Without the file the optimizer is not set up."""
+    enabled, log_level, pipeline_hash = ini_path.is_file(), 1, False
     for raw_line in (ini_path.read_bytes() if enabled else b"").split(b"\n"):
         line = re.split(rb"[;#]", raw_line, maxsplit=1)[0].strip(b" \t\r")
         key, equals, value = (part.strip(b" \t\r").lower() for part in line.partition(b"="))
@@ -244,7 +244,9 @@ def _cpu_opt_ini(ini_path: Path) -> tuple[bool, int]:
         elif key == b"loglevel":
             number = re.match(rb"[+-]?[0-9]+", value)
             log_level = int(number[0]) if number else 0
-    return enabled, log_level
+        elif key == b"pipelinehashopt":
+            pipeline_hash = value in (b"1", b"true", b"yes")
+    return enabled, log_level, pipeline_hash
 
 
 def _inspect_native_shadow(
@@ -307,6 +309,7 @@ def _native_shadow_facts(
     recognized_cpu_opt = False
     current_cpu_opt = False
     cpu_ini_ok = False
+    cpu_pipeline_hash = False
     recognized_patch = False
     exe_info = None
     ini_cfg = None
@@ -337,7 +340,7 @@ def _native_shadow_facts(
             ini_cfg = _load_ini_cached(spg, ini_path) if ini_path.is_file() else None
             current_proxy, recognized_proxy = _proxy_status_cached(spg, dll_path)
             current_cpu_opt, recognized_cpu_opt = _cpu_opt_status_cached(spg, cpu_dll_path)
-            cpu_ini_ok, cpu_log_level = _cpu_opt_ini(cpu_ini_path)
+            cpu_ini_ok, cpu_log_level, cpu_pipeline_hash = _cpu_opt_ini(cpu_ini_path)
             if ini_cfg is not None:
                 atlas_scale = int(ini_cfg.atlas_scale)
 
@@ -369,7 +372,8 @@ def _native_shadow_facts(
                     proxy_matches = not recognized_proxy
                 if cpu_opt_enabled:
                     cpu_opt_matches = (current_cpu_opt and cpu_ini_ok
-                                       and _logs_match(cpu_log_level, shadows_cfg))
+                                       and _logs_match(cpu_log_level, shadows_cfg)
+                                       and cpu_pipeline_hash == bool(shadows_cfg.get("pipeline_hash_opt", False)))
                 else:
                     cpu_opt_matches = not recognized_cpu_opt
             else:
@@ -396,7 +400,7 @@ def _native_shadow_facts(
                 from shadows import profile_apply as spg
 
                 current_cpu_opt, recognized_cpu_opt = _cpu_opt_status_cached(spg, cpu_dll_path)
-                cpu_ini_ok, cpu_log_level = _cpu_opt_ini(cpu_ini_path)
+                cpu_ini_ok, _, cpu_pipeline_hash = _cpu_opt_ini(cpu_ini_path)
             except Exception:
                 inspect_failed = True
 
@@ -445,6 +449,7 @@ def _native_shadow_facts(
         "current_cpu_opt": current_cpu_opt,
         "recognized_cpu_opt": recognized_cpu_opt,
         "cpu_opt_ini_ok": cpu_ini_ok,
+        "cpu_opt_pipeline_hash": cpu_pipeline_hash,
         "inspect_failed": inspect_failed,
     }
 
@@ -491,6 +496,7 @@ def _proxy_detail_matches(ini: Any, shadows_cfg: dict[str, Any]) -> bool:
             and int(getattr(ini, "track_blur_strength", 5)) == shadow_int(shadows_cfg, "track_blur_strength")
             and bool(getattr(ini, "fast_taa", False)) == bool(shadows_cfg.get("fast_taa", False))
             and int(getattr(ini, "taa_sharpness", 0)) == shadow_int(shadows_cfg, "taa_sharpness")
+            and bool(getattr(ini, "spread_bone_uploads", False)) == bool(shadows_cfg.get("spread_bone_uploads", False))
             and all(_reflections_on(ini, key) == bool(shadows_cfg.get(key, False)) for key in _REFLECTION_INI)
             and bool(getattr(ini, "sniper_shadow_focus", True)) ==
             bool(shadows_cfg.get("sniper_shadow_focus", shadows_cfg.get("universal_atlas", False))))
@@ -536,7 +542,7 @@ def _native_feature_presence(
     if key == "sniper_shadow_focus":
         enabled = ini is not None and ini.enabled and getattr(ini, key, True)
         return bool(current and enabled), bool((recognized or current) and enabled)
-    if key in ("own_tank_sss", "track_blur", "fast_taa"):
+    if key in ("own_tank_sss", "track_blur", "fast_taa", "spread_bone_uploads"):
         present = bool(ini_usable and ini.enabled and getattr(ini, key, False))
         effect = bool(recognized and ini is not None and ini.enabled and getattr(ini, key, False))
         return present, effect or present
@@ -551,6 +557,10 @@ def _native_feature_presence(
         full = bool(facts.get("current_cpu_opt") and facts.get("cpu_opt_ini_ok"))
         effect = bool(facts.get("recognized_cpu_opt"))
         return full, effect or full
+    if key == "pipeline_hash_opt":
+        enabled = bool(facts.get("cpu_opt_ini_ok") and facts.get("cpu_opt_pipeline_hash"))
+        full = bool(facts.get("current_cpu_opt") and enabled)
+        return full, bool(facts.get("recognized_cpu_opt") and enabled) or full
     return False, False
 
 

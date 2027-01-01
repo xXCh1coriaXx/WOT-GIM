@@ -28,5 +28,7 @@ Generated from `schema/graphics_settings.json` by `python scripts/dev/graphics_s
 | Track motion blur strength | `track_blur_strength` | Game program | 5 | 1 to 10 | High-resolution shadows, Track motion blur |
 | TAA V8 | `fast_taa` | Game program | Off | On or off | High-resolution shadows |
 | TAA V8 sharpness | `taa_sharpness` | Game program | 3 | 0 to 10 | High-resolution shadows, TAA V8 |
+| Smoother tank animation uploads | `spread_bone_uploads` | Game program | Off | On or off | High-resolution shadows |
 | CPU & frame-time optimizer | `cpu_opt` | Game program | On | On or off | - |
+| Faster render-state lookup | `pipeline_hash_opt` | Game program | Off | On or off | CPU & frame-time optimizer |
 | Diagnostic logs | `diagnostic_logs` | Diagnostics | On | On or off | - |

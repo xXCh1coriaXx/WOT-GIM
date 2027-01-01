@@ -44,7 +44,7 @@ function showFeature(row) {
   $("featureSupport").textContent = [opt?.tier === "program" ? "Game program · Supported builds only" : "Mod package",
     requires?.length ? "Requires " + requires.join(", ") : ""].filter(Boolean).join(" · ");
   media.replaceChildren();
-  if (key === "cpu_opt") return;
+  if (["cpu_opt", "spread_bone_uploads", "pipeline_hash_opt"].includes(key)) return; // nothing to see
   if (shots[key]) {
     const [name, caption] = shots[key];
     media.innerHTML = `<div class="shot"><img alt="${caption}" src="/static/${name}.webp"><span>${caption}</span></div>`;

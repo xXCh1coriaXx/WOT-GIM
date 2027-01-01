@@ -24,6 +24,18 @@ class DiagnosticLogsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             spg.cpu_opt_ini_with_log_level(b"[CpuOpt]\nEnabled=1\n", 0)
 
+    @unittest.skipUnless(spg.DIST_CPU_OPT_INI.is_file(), "needs a built CPU optimizer")
+    def test_cpu_ini_pipeline_hash_rewrite(self):
+        raw = spg.DIST_CPU_OPT_INI.read_bytes()
+        on = spg.cpu_opt_ini_with_log_level(raw, 1, True)
+        self.assertNotEqual(on, raw)
+        self.assertEqual(on.replace(b"\nPipelineHashOpt=1", b"\nPipelineHashOpt=0"), raw)  # nothing else changes
+        self.assertEqual(spg.cpu_opt_ini_with_log_level(on, 1), raw)
+        old = b"[CpuOpt]\nLogLevel=1\n"
+        self.assertEqual(spg.cpu_opt_ini_with_log_level(old, 1), old)
+        with self.assertRaises(ValueError):
+            spg.cpu_opt_ini_with_log_level(old, 1, True)
+
     def test_proxy_ini_round_trip_and_status_match(self):
         with tempfile.TemporaryDirectory() as tmp:
             ini = Path(tmp) / "eu_shadow_proxy.ini"

@@ -117,6 +117,12 @@ class NormalizeShadowsTests(unittest.TestCase):
         self.assertFalse(core.normalize_shadows({"dynamic_shadows": True, "cpu_opt": False})["cpu_opt"])
         self.assertFalse(core.normalize_shadows({"profile": "stock"})["cpu_opt"])
 
+    def test_experimental_cpu_switches_are_off_unless_saved_on(self):
+        for key in ("spread_bone_uploads", "pipeline_hash_opt"):
+            self.assertIs(core.normalize_shadows({})[key], False)
+            self.assertIs(core.normalize_shadows({"universal_atlas": True, "cpu_opt": True})[key], False)
+            self.assertIs(core.normalize_shadows({key: True})[key], True)
+
     def test_non_dict_gives_defaults_and_does_not_mutate_defaults(self):
         for raw in (None, [], "x", 5):
             self.assertEqual(core.normalize_shadows(raw), core.DEFAULT_SHADOWS_CONFIG)
@@ -381,6 +387,9 @@ class ApplyNativeProfileTests(unittest.TestCase):
         self.assertTrue(s.universal_shadow_patch and s.extend_shadow_detail and s.universal_atlas)
         self.assertFalse(s.cpu_opt)
         self.assertTrue(self._apply({"cpu_opt": True}).cpu_opt)
+        self.assertFalse(s.spread_bone_uploads or s.pipeline_hash_opt)
+        self.assertTrue(self._apply({"universal_atlas": True, "spread_bone_uploads": True}).spread_bone_uploads)
+        self.assertTrue(self._apply({"cpu_opt": True, "pipeline_hash_opt": True}).pipeline_hash_opt)
         self.assertEqual(s.atlas_scale, 4)
         self.assertFalse(s.scenery_distance_detail)
         self.assertTrue(s.sniper_shadow_focus)
@@ -426,6 +435,11 @@ class ProxyIniTests(unittest.TestCase):
             spg.save_ini(ini, spg.ProxySettings(own_tank_sss=own_tank))
             self.assertIn(f"OwnTankSSS={1 if own_tank else 0}", ini.read_text(encoding="utf-8"))
             self.assertEqual(spg.load_ini(ini).own_tank_sss, own_tank)
+        for spread in (False, True):
+            ini = self.root / f"spread_{int(spread)}.ini"
+            spg.save_ini(ini, spg.ProxySettings(spread_bone_uploads=spread))
+            self.assertIn(f"SpreadBoneUploads={int(spread)}", ini.read_text(encoding="utf-8"))
+            self.assertEqual(spg.load_ini(ini).spread_bone_uploads, spread)
         for mud in (False, True):
             ini = self.root / f"mud_{int(mud)}.ini"
             spg.save_ini(ini, spg.ProxySettings(track_mud=mud))
@@ -481,6 +495,21 @@ class ProxyIniTests(unittest.TestCase):
             self.assertEqual(make.called, on)
             self.assertEqual(files[spg.TRACK_MUD_REL_PATH], b"tiles" if on else None)
             self.assertIn(b"TrackMud=%d" % on, files[spg.INI_REL_PATH])
+
+    @unittest.skipUnless(spg.DIST_PROXY_DLL.is_file() and spg.DIST_CPU_OPT_DLL.is_file(), "needs a built proxy and CPU optimizer")
+    def test_apply_writes_the_experimental_cpu_switches(self):
+        for spread, pipeline_hash in itertools.product((False, True), repeat=2):
+            settings = spg.ProxySettings(universal_atlas=True, universal_shadow_patch=False, cpu_opt=True,
+                                         spread_bone_uploads=spread, pipeline_hash_opt=pipeline_hash)
+            with (self.subTest(spread=spread, pipeline_hash=pipeline_hash),
+                  mock.patch.object(spg, "inspect_exe_binary", return_value=types.SimpleNamespace(state="STOCK")),
+                  mock.patch.object(spg, "inspect_engine_config", return_value={"state": "STOCK"}),
+                  mock.patch.object(spg, "inspect_streaming_config", return_value={"state": "STOCK"}),
+                  mock.patch.object(spg, "_matches_verified_exe", return_value=True)):
+                files = spg.stage_client_files(self.root, self.root / f"stage{spread}{pipeline_hash}", settings,
+                                               profile="universal", streaming_mode="stock")
+                self.assertIn(b"\nSpreadBoneUploads=%d" % spread, files[spg.INI_REL_PATH])
+                self.assertIn(b"\nPipelineHashOpt=%d" % pipeline_hash, files[spg.CPU_OPT_INI_REL_PATH])
 
     def test_generated_ini_is_recognised_and_foreign_content_is_not(self):
         ini = self.root / "eu_shadow_proxy.ini"

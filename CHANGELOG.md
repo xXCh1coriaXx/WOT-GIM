@@ -50,6 +50,8 @@ Beta 4 was not published; its changes are part of this version.
 - **Preview pictures** of camouflages, textures and attachments show a loading ring until they appear.
 - **Comparison pictures:** new ones for **Realistic wet tanks**, **3D mud and snow on tracks** and **Track motion blur**, and updated ones for the water reflections.
 - **Better reflections** asks the graphics driver for the current target once per target, not before every draw.
+- **Smoother tank animation uploads** (new, experimental, off by default) hands tank movement to the graphics card through several buffers in turn. It can reduce stutter in big fights on some graphics cards. Same picture; tried in one replay, on an RX 9070 XT only. Needs **High-resolution shadows**.
+- **Faster render-state lookup** (new, experimental, off by default) skips a calculation the game repeats for everything it draws. Same picture. Needs **CPU & frame-time optimizer**.
 - **CPU & frame-time optimizer** no longer remembers an outdated colour-blind setting.
 - **Intel graphics:** a shortcut that skips repeated texture uploads could leave the game with an out-of-date texture on Intel cards. It is now off there; NVIDIA and AMD cards keep it.
 - **Frame Inspector:** on a PC without earlier RenderDoc settings, RenderDoc no longer stops at an "Error loading config" window. A settings file left that way by beta 3 is repaired.

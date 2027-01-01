@@ -402,6 +402,23 @@ export const DEFAULT_GRAPHICS_SCHEMA = {
       "label": "TAA V8 sharpness"
     },
     {
+      "key": "spread_bone_uploads",
+      "type": "bool",
+      "default": false,
+      "tier": "program",
+      "group": "native_shadow",
+      "client_specific": true,
+      "affects_core_sig": false,
+      "requires": [
+        "universal_atlas"
+      ],
+      "shader_members": [],
+      "dom_id": "shSpreadBones",
+      "hint_id": "shSpreadBonesHint",
+      "dependency_hint": "Turn on High-resolution shadows first.",
+      "label": "Smoother tank animation uploads"
+    },
+    {
       "key": "cpu_opt",
       "type": "bool",
       "default": true,
@@ -414,6 +431,23 @@ export const DEFAULT_GRAPHICS_SCHEMA = {
       "dom_id": "shCpuOpt",
       "hint_id": "shCpuOptHint",
       "label": "CPU & frame-time optimizer"
+    },
+    {
+      "key": "pipeline_hash_opt",
+      "type": "bool",
+      "default": false,
+      "tier": "program",
+      "group": "native_cpu",
+      "client_specific": true,
+      "affects_core_sig": false,
+      "requires": [
+        "cpu_opt"
+      ],
+      "shader_members": [],
+      "dom_id": "shPipelineHash",
+      "hint_id": "shPipelineHashHint",
+      "dependency_hint": "Turn on CPU & frame-time optimizer first.",
+      "label": "Faster render-state lookup"
     },
     {
       "key": "diagnostic_logs",

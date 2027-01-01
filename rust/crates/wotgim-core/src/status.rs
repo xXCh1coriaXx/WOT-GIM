@@ -892,18 +892,20 @@ fn read_client_manifest(app_root: &Path) -> ClientManifestInfo {
     }
 }
 
-/// (Enabled, logs on) as ParseIniFile in shadows/cpu_opt/src/config.cpp reads them: sections do not count, the last
-/// value wins, only 1, true and yes are on. Without the file the optimizer is not set up.
-fn read_cpu_ini(path: &Path) -> (bool, bool) {
-    let Ok(raw) = fs::read(path) else { return (false, true) };
+/// (Enabled, logs on, PipelineHashOpt) as ParseIniFile in shadows/cpu_opt/src/config.cpp reads them: sections do not
+/// count, the last value wins, only 1, true and yes are on. Without the file the optimizer is not set up.
+fn read_cpu_ini(path: &Path) -> (bool, bool, bool) {
+    let Ok(raw) = fs::read(path) else { return (false, true, false) };
     let blank = [' ', '\t', '\r'];
-    let (mut enabled, mut logs) = (true, true);
+    let (mut enabled, mut logs, mut pipeline_hash) = (true, true, false);
     for line in String::from_utf8_lossy(&raw).split('\n') {
         let line = line.split([';', '#']).next().unwrap_or_default().trim_matches(blank);
         let Some((key, value)) = line.split_once('=').filter(|_| !line.starts_with('[')) else { continue };
         let value = value.trim_matches(blank);
+        let on = matches!(value.to_ascii_lowercase().as_str(), "1" | "true" | "yes");
         match key.trim_matches(blank).to_ascii_lowercase().as_str() {
-            "enabled" => enabled = matches!(value.to_ascii_lowercase().as_str(), "1" | "true" | "yes"),
+            "enabled" => enabled = on,
+            "pipelinehashopt" => pipeline_hash = on,
             "loglevel" => {
                 let digits = value.strip_prefix('+').unwrap_or(value);
                 let digits = digits.split(|c: char| !c.is_ascii_digit()).next().unwrap_or_default();
@@ -912,7 +914,7 @@ fn read_cpu_ini(path: &Path) -> (bool, bool) {
             _ => {}
         }
     }
-    (enabled, logs)
+    (enabled, logs, pipeline_hash)
 }
 
 #[derive(Debug, Default)]
@@ -1250,6 +1252,8 @@ fn inspect_native_shadow(
     let want_track_blur_strength = shadow_int(shadows, "track_blur_strength");
     let want_fast_taa = shadows.get("fast_taa").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_taa_sharpness = shadow_int(shadows, "taa_sharpness");
+    let want_spread_bones = shadows.get("spread_bone_uploads").and_then(|v| v.as_bool()).unwrap_or(false);
+    let want_pipeline_hash = shadows.get("pipeline_hash_opt").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_reflections = ["screen_space_reflections", "ssr_surface_reflections", "ssr_water_reflections", "ssr_water_shader", "water_wakes"]
         .map(|key| shadows.get(key).and_then(Value::as_bool).unwrap_or(false));
     let want_logs = shadows.get("diagnostic_logs").and_then(|v| v.as_bool()).unwrap_or(true);
@@ -1300,6 +1304,7 @@ fn inspect_native_shadow(
     let ini_track_blur_strength = i64::from(ini_int("TrackBlurStrength", 5).clamp(1, 10));
     let ini_fast_taa = ini_on("FastTAA", 0);
     let ini_taa_sharpness = i64::from(ini_int("TAASharpness", 0).min(10));
+    let ini_spread_bones = ini_on("SpreadBoneUploads", 0);
     // The proxy ignores the parts unless SSRv34 is on, and the wakes without its water.
     let ini_ssr_v34 = ini_on("SSRv34", 0);
     let ini_water_shader = ini_ssr_v34 && ini_on("WaterSurfaceShader", 0);
@@ -1312,7 +1317,7 @@ fn inspect_native_shadow(
     ];
     let ini_logs = ini_int("LogLevel", 1) as i32 > 0;
 
-    let (cpu_ini_ok, cpu_ini_logs) = read_cpu_ini(&cpu_ini_path);
+    let (cpu_ini_ok, cpu_ini_logs, cpu_ini_pipeline_hash) = read_cpu_ini(&cpu_ini_path);
 
     let expected_exe_state = if want_exe {
         "SHADOWS_ONLY"
@@ -1338,13 +1343,14 @@ fn inspect_native_shadow(
             && ini_track_blur_strength == want_track_blur_strength
             && ini_fast_taa == want_fast_taa
             && ini_taa_sharpness == want_taa_sharpness
+            && ini_spread_bones == want_spread_bones
             && ini_reflections == want_reflections
             && ini_logs == want_logs
     } else {
         !recognized_proxy
     };
     let cpu_opt_matches = if want_cpu {
-        current_cpu && cpu_ini_ok && cpu_ini_logs == want_logs
+        current_cpu && cpu_ini_ok && cpu_ini_logs == want_logs && cpu_ini_pipeline_hash == want_pipeline_hash
     } else {
         !recognized_cpu
     };
@@ -1367,6 +1373,8 @@ fn inspect_native_shadow(
     let track_mud_active = atlas_active && ini_track_mud;
     let track_blur_active = atlas_active && ini_track_blur;
     let fast_taa_active = atlas_active && ini_fast_taa;
+    let spread_bones_active = atlas_active && ini_spread_bones;
+    let pipeline_hash_active = cpu_active && cpu_ini_pipeline_hash;
     let [ssr_active, surfaces_active, water_active, water_shader_active, wakes_active] = ini_reflections.map(|on| atlas_active && on);
 
     let native_shadow = json!({
@@ -1406,12 +1414,14 @@ fn inspect_native_shadow(
             "track_mud" => track_mud_active,
             "track_blur" => track_blur_active,
             "fast_taa" => fast_taa_active,
+            "spread_bone_uploads" => spread_bones_active,
             "screen_space_reflections" => ssr_active,
             "ssr_surface_reflections" => surfaces_active,
             "ssr_water_reflections" => water_active,
             "ssr_water_shader" => water_shader_active,
             "water_wakes" => wakes_active,
             "cpu_opt" => cpu_active,
+            "pipeline_hash_opt" => pipeline_hash_active,
             _ => false,
         };
         let matches = match *key {
@@ -1424,10 +1434,12 @@ fn inspect_native_shadow(
             "track_mud" => proxy_matches && track_mud_active == want,
             "track_blur" => proxy_matches && track_blur_active == want,
             "fast_taa" => proxy_matches && fast_taa_active == want,
+            "spread_bone_uploads" => proxy_matches && spread_bones_active == want,
             "screen_space_reflections" | "ssr_surface_reflections" | "ssr_water_reflections" | "ssr_water_shader" | "water_wakes" => {
                 proxy_matches && active == want
             }
             "cpu_opt" => cpu_opt_matches && cpu_active == want,
+            "pipeline_hash_opt" => cpu_opt_matches && pipeline_hash_active == want,
             _ => active == want,
         };
         let (st, detail) = if want && !version_match {
@@ -2918,7 +2930,8 @@ mod tests {
         }
         for case in examples["cpu_ini"].as_array().unwrap() {
             fs::write(&ini, case["text"].as_str().unwrap()).unwrap();
-            let want = (case["enabled"].as_bool().unwrap(), case["logs"].as_bool().unwrap());
+            let on = |key: &str| case.get(key).and_then(Value::as_bool).unwrap_or(false);
+            let want = (on("enabled"), on("logs"), on("pipeline_hash"));
             assert_eq!(read_cpu_ini(&ini), want, "{}", case["name"]);
         }
         fs::remove_file(ini).unwrap();

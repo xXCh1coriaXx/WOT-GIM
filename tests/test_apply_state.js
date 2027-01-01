@@ -528,6 +528,22 @@ test("native apply wording distinguishes CPU optimizer, shadow patch, removals a
   assert.equal(cpuUpdate.text, "Updates the CPU optimizer.");
   assert.deepEqual(cpuUpdate.groups, [{ label: "Game program changes", items: ["Update CPU optimizer"] }]);
 
+  // Faster render-state lookup is a setting of the optimizer
+  for (const on of [true, false]) {
+    const draft = {
+      plan: { ...emptyPlan(), native_apply: true },
+      diff: { hasChanges: true, items: ["Graphics options"], payload: { patch: { shadows: { pipeline_hash_opt: on } } } },
+      shadows: { cpu_opt: true, pipeline_hash_opt: on },
+    };
+    const installed = { ...nsBase, cpu_opt_state: "current" };
+    assert.equal(run({ ...draft, status: { ...okStatus(), native_shadow: installed } }).text, "Updates the CPU optimizer. Saves your settings too.");
+    // Without a readable game EXE the draft alone names the change; the optimizer itself stays on.
+    draft.diff.payload.patch.shadows.fast_taa = true;
+    draft.shadows = { ...draft.shadows, universal_atlas: true, fast_taa: true };
+    const unknown = run({ ...draft, status: { ...okStatus(), native_shadow: { ...installed, exe_state: "UNKNOWN" } } });
+    assert.match(unknown.text, /updates CPU optimizer/);
+  }
+
   const cpuRemove = run({
     status: { ...okStatus(), native_shadow: { ...nsBase, cpu_opt_state: "current", cpu_opt_matches: false } },
     plan: { ...emptyPlan(), native_apply: true },

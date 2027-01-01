@@ -104,7 +104,8 @@ class VfsFeatureTests(NativeFixture):
             "water_effects", "terrain_visuals", "particle_optimization", "wet_tank_shading",
             "screen_space_reflections", "ssr_surface_reflections", "ssr_water_reflections", "ssr_water_shader", "water_wakes",
             "exe_shadow_patch", "extend_shadow_detail", "universal_atlas",
-            "sharp_scenery_shadows", "sniper_shadow_focus", "own_tank_sss", "track_mud", "track_blur", "fast_taa", "cpu_opt"])
+            "sharp_scenery_shadows", "sniper_shadow_focus", "own_tank_sss", "track_mud", "track_blur", "fast_taa",
+            "spread_bone_uploads", "cpu_opt", "pipeline_hash_opt"])
 
     def test_particle_optimization_states_and_duplicate_standalone_mods(self):
         off, _ = self.features(cfg())
@@ -206,6 +207,27 @@ class NativeFeatureTests(NativeFixture):
                 matches = installed == wanted
                 self.assertEqual(feats["universal_atlas"]["state"], "applied" if matches else "pending")
                 self.assertEqual(native["needs_apply"], not matches)
+
+    def test_spread_bone_uploads_needs_the_matching_proxy_setting(self):
+        caster = exe(state="CASTER_ONLY", caster_bias_scale=0.2, caster_fixed_cancel=0.0001)
+        for wanted, installed in itertools.product((False, True), repeat=2):
+            with self.subTest(wanted=wanted, installed=installed):
+                shadows = cfg(universal_atlas=True, spread_bone_uploads=wanted, cpu_opt=False)
+                feats, native = self.features(shadows, exe_info=caster, proxy=(True, True),
+                                              ini_cfg=ini(enabled=True, spread_bone_uploads=installed))
+                self.assertEqual(native["needs_apply"], installed != wanted)
+                self.assertEqual(feats["spread_bone_uploads"]["state"],
+                                 "pending" if installed != wanted else "applied" if wanted else "off")
+
+    def test_pipeline_hash_needs_the_matching_cpu_optimizer_setting(self):
+        for wanted, installed in itertools.product((False, True), repeat=2):
+            with self.subTest(wanted=wanted, installed=installed):
+                feats, native = self.features(cfg(cpu_opt=True, pipeline_hash_opt=wanted), cpu_opt=(True, True),
+                                              cpu_ini=f"[CpuOpt]\nEnabled=1\nPipelineHashOpt={int(installed)}\n")
+                self.assertEqual(native["needs_apply"], installed != wanted)
+                self.assertEqual(native["cpu_opt_matches"], installed == wanted)
+                self.assertEqual(feats["pipeline_hash_opt"]["state"],
+                                 "pending" if installed != wanted else "applied" if wanted else "off")
 
     def test_track_mud_needs_the_proxy_setting_and_the_ground_textures(self):
         caster = exe(state="CASTER_ONLY", caster_bias_scale=0.2, caster_fixed_cancel=0.0001)

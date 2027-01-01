@@ -25,9 +25,11 @@ class ShadowsConfig(TypedDict, total=False):
     track_blur_strength: int
     fast_taa: bool
     taa_sharpness: int
+    spread_bone_uploads: bool
     particle_optimization: bool
     wet_tank_shading: bool
     cpu_opt: bool
+    pipeline_hash_opt: bool
     diagnostic_logs: bool
 
 

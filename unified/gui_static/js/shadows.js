@@ -133,6 +133,8 @@ import { patchDayLine } from "./apply.js";
     "water_wakes",
     "fast_taa",
     "ssr_water_shader",
+    "spread_bone_uploads",
+    "pipeline_hash_opt",
   ]);
 
   // Measured VRAM / GPU costs from recorded benchmarks & product docs only. Never invent numbers for unmeasured options.
