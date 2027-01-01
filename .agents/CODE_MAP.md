@@ -5,7 +5,7 @@ core/config.py: effective_compute_mode:24,ensure_unified_config:30
 core/deployer.py: record_applied_client:85,ClientDeploymentTarget:103,+5
 core/errors.py: ErrorCode:8,GimError:24,+7
 core/migrations.py: normalize_shadows:29,migrate_config_dict:119,+2
-core/planner.py: particle_override_conflicts:81,core_archive_matches:142,+13
+core/planner.py: particle_override_conflicts:82,core_archive_matches:143,+13
 core/publish.py: Package:43,meta_owner:49,+12
 core/recipe.py: core_shader_members:63,client_matches_manifest:69,+2
 core/schema.py: shadow_int:50,repair_shadows:63,+1
@@ -46,7 +46,7 @@ verify_unified.py: get_git_info:94,get_unified_status:658,+2
 worker.py: build_parser:1104,main:1181
 
 ## textures/scripts/
-app_paths.py: is_installed:46,resolve_data_root:51,+8
+app_paths.py: is_installed:46,resolve_data_root:51,+10
 attachment_textures.py: checked_dds:64,upscaled_top:93,+4
 build_mod.py: build_streaming_wotmod:108,atomic_copy:293,+4
 cache_integrity.py: is_staging_temp:21,check_png:27,+2
@@ -118,8 +118,8 @@ js/replays.js: -
 js/settings.js: setRadio:26,radioValue:30,+44
 js/settings_model.js: nextSettingsSection:9,setupNeedsAttention:23,+13
 js/shadows.js: -
-js/shell.js: historyPayload:24,replaceHistoryState:34,+37
-js/state.js: escapeHtml:77,formatBytes:85,+2
+js/shell.js: availablePage:25,historyPayload:31,+38
+js/state.js: escapeHtml:80,formatBytes:88,+2
 js/tanks.js: romanTier:18,nationLabel:23,+11
 js/vehicles.js: -
 js/workspaces.js: showFeature:32,bindFeatures:72,+3
@@ -134,7 +134,7 @@ wotgim-core/src/install_health.rs: xml_text:13,install_health:19
 wotgim-core/src/lib.rs: version:19
 wotgim-core/src/migrate.rs: migrate_config_value:110,backup_config_file:182,+1
 wotgim-core/src/packed_xml.rs: BwValue:23,as_str:34,+14
-wotgim-core/src/paths.rs: StoragePaths:16,DirUsage:25,+28
+wotgim-core/src/paths.rs: StoragePaths:16,DirUsage:25,+30
 wotgim-core/src/pkg_index.rs: VehicleCatalogEntry:22,TankTextureInfo:33,+24
 wotgim-core/src/replays.rs: BattleResult:22,ReplayMetadata:30,+7
 wotgim-core/src/schema.rs: GraphicsOptionDef:12,GraphicsSchema:40,+18
@@ -143,4 +143,4 @@ wotgim-core/src/win32.rs: DxgiAdapterInfo:7,ProcessMemoryInfo:18,+33
 wotgim-core/src/worker.rs: JobRecord:22,to_json:33,+18
 wotgim-host/build.rs: main:172
 wotgim-host/src/http_server.rs: HostCallbacks:75,HeadlessCallbacks:88,+8
-wotgim-host/src/main.rs: main:483
+wotgim-host/src/main.rs: main:487
