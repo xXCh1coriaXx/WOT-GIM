@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """Tells the WOT G.I.M graphics proxy how much mud, snow or sand each battle vehicle carries (WoT Python 2.7).
 
-The amount grows only with the distance a track rolls, starts at zero in every battle and depends on the ground
-below it. Water washes it off. Positions go out ten times a second; the proxy moves them along between ticks.
+The amount grows only with the distance a track rolls and starts at zero in every battle. What it is made of, and how
+much sticks, follows the ground below each track. A short dip in water makes it wet, wading washes it off. Positions go
+out ten times a second; the proxy moves them along between ticks.
 """
 
 import math
@@ -36,15 +37,16 @@ except ImportError:
 
 # Layout: struct Shm in shadows/proxy/track_mud.h
 SHM_MAGIC = b'WGTM'
-SHM_VERSION = 1
+SHM_VERSION = 2
 SHM_FLAG_ACTIVE = 1
 SHM_SEQ_OFFSET = 12
 MAX_VEHICLES = 40
 _HEADER = struct.Struct('<4sIIIQII')
 _SCENE = struct.Struct('<II3f3ff3I')
-_VEHICLE = struct.Struct('<II3f3f2f2f2ffI')
+_VEHICLE = struct.Struct('<II3f3f2f2f2f')  # then a _MIX for each side
+_MIX = struct.Struct('<5f')
 _SEQ = struct.Struct('<I')
-SHM_SIZE = _HEADER.size + _SCENE.size + MAX_VEHICLES * _VEHICLE.size
+SHM_SIZE = _HEADER.size + _SCENE.size + MAX_VEHICLES * (_VEHICLE.size + 2 * _MIX.size)
 
 PROXY_INI = 'win64/eu_shadow_proxy.ini'  # from the game folder, where the client runs
 
@@ -62,24 +64,45 @@ _PRESETS = {
 # The map dirt colour each palette in track_mud.cpp was tuned for.
 _REFERENCE = {MUD: (0.45, 0.40, 0.34), SNOW: (0.90, 0.90, 0.90), DRY: (0.51, 0.43, 0.33), SAND: (0.65, 0.55, 0.44)}
 
-HARD, MEDIUM, SOFT = 1, 2, 3  # the game's ground types firm, medium and soft
+HARD, MEDIUM, SOFT = range(3)
 # The steady amount on each ground, and the metres that cover about 63 % of the way to it.
-_RATE = {HARD: (0.10, 30.0), MEDIUM: (0.48, 55.0), SOFT: (1.0, 22.0)}
-_SHED_METRES = 45.0
-_RINSE_METRES = 6.0
+_RATE = {HARD: (0.10, 20.0), MEDIUM: (0.48, 30.0), SOFT: (1.0, 12.0)}
+_SHED_METRES = 20.0
+# What a deposit is made of: shares of soil, grass, sand, rock and snow. Order of enum Ground in track_mud.h.
+_SOIL, _GRASS, _SAND = (1.0, 0.0, 0.0, 0.0, 0.0), (0.35, 0.65, 0.0, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0, 0.0)
+_ROCK, _SNOW = (0.25, 0.0, 0.0, 0.75, 0.0), (0.0, 0.0, 0.0, 0.0, 1.0)
+# material_kinds.xml ids. The game's own hard, medium and soft is not used: nearly every ground is medium to it.
+_KINDS = {
+    101: (MEDIUM, _GRASS), 102: (MEDIUM, _GRASS),  # grass, moss
+    104: (MEDIUM, _SOIL), 105: (MEDIUM, _SOIL),  # forest ground, ground
+    103: (MEDIUM, _SAND), 113: (MEDIUM, _SAND),  # sand, sand road
+    107: (HARD, _ROCK), 109: (HARD, _ROCK), 111: (HARD, _ROCK),  # rock, firm road, stone
+    106: (HARD, None), 108: (HARD, None), 112: (HARD, None), 117: (HARD, None),  # block, wood, metal, paper: nothing sticks
+    110: (SOFT, _SNOW),
+    114: (SOFT, _SOIL), 115: (SOFT, _SOIL), 116: (SOFT, _SAND),  # dirt, oil, black sand
+}
+_DAMP_KINDS = frozenset((114, 115, 116))
+_DAMP = 0.6
+# On a snow map every ground carries some snow. Bare soil gives mostly dirt.
+_SNOW_MAP = {
+    _SOIL: (0.86, 0.0, 0.0, 0.0, 0.14), _GRASS: (0.45, 0.30, 0.0, 0.0, 0.25), _SAND: (0.10, 0.0, 0.35, 0.0, 0.55),
+    _ROCK: (0.15, 0.0, 0.0, 0.35, 0.50), _SNOW: (0.30, 0.0, 0.0, 0.0, 0.70),
+}
+_MIX_METRES = 15.0
+_OWN_MIX = {MUD: _SOIL, DRY: _SOIL, SNOW: _SNOW, SAND: _SAND}
+
+_SOAK_METRES = 0.8
+_DAMP_METRES = 5.0
 _DRY_METRES = 60.0
-# material_kinds.xml ids, used where the ground type says nothing (none, slope, death zone).
-_KIND_GROUND = {}
-_KIND_GROUND.update(dict.fromkeys((106, 107, 108, 109, 111, 112, 117), HARD))
-_KIND_GROUND.update(dict.fromkeys((101, 102, 103, 104, 105, 113), MEDIUM))
-_KIND_GROUND.update(dict.fromkeys((110, 114, 115, 116), SOFT))
-# The share of soil mixed into snow. Bare soil on a snow map gives mostly dirt.
-_SNOW_SOIL = {HARD: 0.50, MEDIUM: 0.45, SOFT: 0.36}
-_SOIL_KINDS = frozenset((101, 102, 104, 105, 114))  # grass, moss, forest ground, ground, dirt
-_SOIL_BLEND_METRES = 15.0
+_SHALLOW = 0.25  # share of the wheel height: less water than this only makes mud
+_WASH_AFTER_METRES = 4.0  # the first metres in deeper water only wet the deposit
+_RINSE_METRES = 6.0
+_FORGET_METRES = 10.0  # on land, until the next dip counts as a new one
+_WET_EXTRA = 0.6  # how far wet tracks go from the medium amount to the soft one
 
 _TRACK_HALF_WIDTH = 1.4
 _WHEEL_HEIGHT = 0.9
+_BANK_HEIGHT = 1.0
 _MAX_SPEED = 40.0  # m/s; faster than this is a teleport or a replay seek
 _UNSEEN_SPEED = 3.0  # m/s assumed for a vehicle that was out of sight
 _UNSEEN_METRES = 150.0
@@ -107,60 +130,70 @@ def map_material(preset, color):
     return material, tint
 
 
-def ground_class(ground, kind):
-    """HARD, MEDIUM or SOFT. None for water and unknown ground: the deposit stays as it is."""
-    return ground if ground in _RATE else _KIND_GROUND.get(kind)
-
-
 class Side(object):
     """One track with its wheels. The amounts depend on the distance rolled, never on time or the camera."""
-    __slots__ = ('link', 'wheel', 'washed', 'wet')
+    __slots__ = ('link', 'wheel', 'washed', 'wet', 'waded', 'mix')
 
-    def __init__(self, values=(0.0, 0.0, 0.0, 0.0)):
-        self.link, self.wheel, self.washed, self.wet = values
-        # wheel: before rinsing. washed: the share of the wheel deposit that water took.
+    def __init__(self, values=(0.0, 0.0, 0.0, 0.0, 0.0, None)):
+        self.link, self.wheel, self.washed, self.wet, self.waded, self.mix = values
+        # wheel: before rinsing. washed: the share of the wheel deposit that water took. waded: metres in deeper water.
+        # mix: shares of soil, grass, sand, rock and snow, None before the first known ground.
 
-    def roll(self, metres, ground, water=0.0):
-        """water: the share of the wheel height under water."""
+    def roll(self, metres, kind, water=0.0, snow=False):
+        """water: the share of the wheel height under water. snow: on a snow map."""
         if metres <= 0.0:
             return
         if water > 0.0:
+            self.wet = _toward(self.wet, 1.0, metres, _SOAK_METRES)
+        if water > _SHALLOW:
             # Every link passes through the water. A wheel is rinsed only as far in as the water reaches.
-            keep = math.exp(-metres / _RINSE_METRES)
+            waded = self.waded + metres
+            keep = math.exp(-max(waded - _WASH_AFTER_METRES, 0.0) / _RINSE_METRES)
+            self.waded = min(waded, _WASH_AFTER_METRES)  # so a long wade is forgotten as fast as a short one
             reach = min(water * 2.0, 1.0)
             self.link *= keep
             self.washed = max(self.washed, reach + (self.washed - reach) * keep)
-            self.wet = 1.0 + (self.wet - 1.0) * keep
             return
-        self.wet *= math.exp(-metres / _DRY_METRES)
+        self.waded *= math.exp(-metres / _FORGET_METRES)
+        ground, mix = _KINDS.get(kind, (None, None))
+        if water <= 0.0:
+            damp = _DAMP if kind in _DAMP_KINDS else 0.0
+            self.wet = _toward(self.wet, damp, metres, _DAMP_METRES if damp > self.wet else _DRY_METRES)
+        elif ground == MEDIUM:
+            ground = SOFT
         if ground is None:
-            return
+            return  # water or unknown: the deposit stays as it is
+        if mix is not None:
+            goal = _SNOW_MAP[mix] if snow else mix
+            self.mix = goal if self.mix is None else tuple(
+                _toward(share, to, metres, _MIX_METRES) for share, to in zip(self.mix, goal))
         goal, scale = _RATE[ground]
-        self.link = _approach(self.link, goal, scale, metres)
-        self.wheel = _approach(self.wheel, goal, scale, metres)
+        if ground == MEDIUM:
+            goal += (_RATE[SOFT][0] - goal) * _WET_EXTRA * self.wet
+        self.link = _toward(self.link, goal, metres, scale if goal >= self.link else _SHED_METRES)
+        self.wheel = _toward(self.wheel, goal, metres, scale if goal >= self.wheel else _SHED_METRES)
         self.washed *= math.exp(-metres / scale)
 
     def wheels(self):
         return self.wheel * (1.0 - self.washed)
 
     def values(self):
-        return (self.link, self.wheel, self.washed, self.wet)
+        return (self.link, self.wheel, self.washed, self.wet, self.waded, self.mix)
 
 
-def _approach(value, goal, scale, metres):
-    return goal + (value - goal) * math.exp(-metres / (scale if goal >= value else _SHED_METRES))
+def _toward(value, goal, metres, scale):
+    return goal + (value - goal) * math.exp(-metres / scale)
 
 
 class VehicleState(object):
-    __slots__ = ('sides', 'soil', 'pose', 'pose_time', 'pending', 'history')
+    __slots__ = ('sides', 'pose', 'pose_time', 'pending', 'history')
 
     def __init__(self, pending=0.0):
         self.sides = (Side(), Side())
-        self.soil = None
         self.pose = None  # x, y, z, yaw at pose_time
         self.pose_time = 0.0
         self.pending = pending  # metres driven out of sight
-        self.history = []  # (time, amounts, soil), so a replay can go back
+        self.history = []  # (time, left values, right values), so a replay can go back
 
     def rewind(self, now):
         """A replay went back: restore the amounts of that moment."""
@@ -169,19 +202,18 @@ class VehicleState(object):
         self.pose = None
         self.pending = 0.0
         if self.history:
-            _, left, right, self.soil = self.history[-1]
+            _, left, right = self.history[-1]
             self.sides = (Side(left), Side(right))
         else:
             self.sides = (Side(), Side())
-            self.soil = None
 
-    def advance(self, now, pose, contact, grounds, kinds, water, snow):
-        """Add the distance since the last pose. grounds, kinds and contact hold a left and a right value."""
+    def advance(self, now, pose, contact, kinds, water, snow):
+        """Add the distance since the last pose. kinds and contact hold a left and a right value."""
         if now < self.pose_time:
             if self.pose_time - now < _CLOCK_JITTER:
                 return  # the server clock was corrected, not a replay seek
             self.rewind(now)
-        if max(grounds) < 0:  # the game has not looked at the ground yet, so nothing is added
+        if max(kinds) < 0:  # the game has not looked at the ground yet, so nothing is added
             if self.pose is None:
                 self.pose_time = now  # still loading: its position is the map's origin
             elif now - self.pose_time <= 2.0:
@@ -207,23 +239,13 @@ class VehicleState(object):
                 turn *= _TRACK_HALF_WIDTH
                 moved = (abs(forward + turn), abs(forward - turn))
         unseen, self.pending = self.pending, 0.0
-        soil = soil_metres = 0.0
         for index in (0, 1):
             metres = (moved[index] if contact[index] else 0.0) + unseen
-            if metres < 0.002:
-                continue
-            ground = ground_class(grounds[index], kinds[index])
-            self.sides[index].roll(metres, ground, water)
-            if snow and ground is not None and water <= 0.0:
-                soil += metres * (0.75 if kinds[index] in _SOIL_KINDS else _SNOW_SOIL[ground])
-                soil_metres += metres
-        if soil_metres:
-            goal = soil / soil_metres
-            self.soil = goal if self.soil is None else (
-                goal + (self.soil - goal) * math.exp(-0.5 * soil_metres / _SOIL_BLEND_METRES))
+            if metres >= 0.002:
+                self.sides[index].roll(metres, kinds[index], water, snow)
         if not self.history or now - self.history[-1][0] >= _CHECKPOINT_SECONDS:
             left, right = self.sides
-            self.history.append((now, left.values(), right.values(), self.soil))
+            self.history.append((now, left.values(), right.values()))
 
 
 class Publisher(object):
@@ -347,8 +369,8 @@ class Tracker(object):
             state = self.states[vid] = VehicleState(_unseen_metres(player.arena, now))
         if state.pose is None or (self.ticks + vid) % _STATE_TICKS == 0 or now < state.pose_time:
             contact = (not appearance.isLeftSideFlying, not appearance.isRightSideFlying)
-            state.advance(now, (x, y, z, matrix.yaw), contact, appearance.terrainGroundType[:2],
-                          appearance.terrainMatKind[:2], _water_share(appearance, y), self.material == SNOW)
+            state.advance(now, (x, y, z, matrix.yaw), contact, appearance.terrainMatKind[:2],
+                          _water_share(appearance, y), self.material == SNOW)
         velocity = (0.0, 0.0, 0.0)
         last = self.sent.get(vid)
         if last is not None and wall > last[0]:
@@ -358,9 +380,12 @@ class Tracker(object):
                 velocity = (0.0, 0.0, 0.0)
         sent[vid] = (wall, x, y, z)
         left, right = state.sides
-        return vid == own, (x, y, z), _VEHICLE.pack(
-            vid & 0xFFFFFFFF, 1 if vid == own else 0, x, y, z, velocity[0], velocity[1], velocity[2],
-            left.link, right.link, left.wheels(), right.wheels(), left.wet, right.wet, state.soil or 0.0, 0)
+        own_mix = _OWN_MIX[self.material]
+        row = [_VEHICLE.pack(vid & 0xFFFFFFFF, 1 if vid == own else 0, x, y, z, velocity[0], velocity[1], velocity[2],
+                             left.link, right.link, left.wheels(), right.wheels(), left.wet, right.wet)]
+        for soil, grass, sand, rock, snow in (left.mix or own_mix, right.mix or own_mix):
+            row.append(_MIX.pack(soil, grass, sand, rock, snow))
+        return vid == own, (x, y, z), b''.join(row)
 
 
 def _own_vehicle_id(player):
@@ -389,9 +414,9 @@ def _water_share(appearance, ground_y):
     if not appearance.isInWater:
         return 0.0
     depth = float(getattr(appearance.waterSensor, 'waterHeightWorld', ground_y)) - ground_y
-    if not 0.0 < depth < 20.0:  # no usable level: fall back to the sensor's own share
-        depth = float(appearance.waterHeight)
-    return min(max(depth / _WHEEL_HEIGHT, 0.0), 1.0)
+    if not -_BANK_HEIGHT < depth < 20.0:  # far tanks can count as in water high above or below it
+        return 0.0
+    return min(max(depth, 0.05) / _WHEEL_HEIGHT, 1.0)  # on a bank the tank's middle can be above the water
 
 
 _publisher = None

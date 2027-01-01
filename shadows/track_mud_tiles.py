@@ -1,6 +1,6 @@
 """Ground textures for the 3D track mud (proxy/track_mud.cpp), made at Apply from the player's own game files.
 
-One file next to the proxy holds five tiles: mud, dry soil, snow and sand, then the soil that mixes into snow. Each has the
+One file next to the proxy holds seven tiles: mud, dry soil, snow and sand, then the soil on snow maps, grass and stones. Each has the
 game's own compressed colour of one terrain tile and the height of another, spliced block by block without recompressing.
 """
 
@@ -14,15 +14,17 @@ import numpy as np
 from PIL import Image
 
 TILE_FOLDER = "maps/landscape/00_AllTerrain3_tiles/"
-# (colour tile, height tile, -1 where bright heights mark cracks), in the order of track_mud::Material.
+# (colour tile, height tile, -1 where bright heights mark cracks), in the order of track_mud::Material, then as in LayerOf in track_mud.cpp.
 TILES: tuple[tuple[str, str, int], ...] = (
     ("Soil_Dirt_Pebbles_01", "Mud_Soil_02", 1),
     ("ClayDryCracked_02_00353", "Ground_cracks_01", -1),
     ("Snow_Step_01", "SnowBigClods_01_00316", 1),
     ("SandDesert_03_00344", "Soil_Damaged_Big_01", 1),
     ("Soil_Dirt_Pebbles_01", "Soil_Damaged_Big_10", 1),
+    ("Grass_Lawn_Green_22", "Grass_Lawn_Green_22", 1),
+    ("PBS_River_Rock_01", "PBS_River_Rock_01", 1),
 )
-MAGIC, VERSION = 0x54544757, 1
+MAGIC, VERSION = 0x54544757, 2
 SIZE, HEIGHT_SIZE = 1024, 256
 CHAIN_BYTES = 1398128  # BC3, 11 mips
 TILE_BYTES = HEIGHT_SIZE**2 + CHAIN_BYTES

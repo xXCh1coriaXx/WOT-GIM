@@ -1137,11 +1137,14 @@ fn dll_install_state(installed_path: &Path, dist_path: &Path, ini_name: &str) ->
 }
 
 // As in shadows/track_mud_tiles.py.
-const TRACK_MUD_FILE_BYTES: u64 = 7_318_496;
+const TRACK_MUD_VERSION: u32 = 2;
+const TRACK_MUD_TILES: u32 = 7;
+const TRACK_MUD_TILE_BYTES: u32 = 1_463_664;
+const TRACK_MUD_FILE_BYTES: u64 = 16 + (32 + TRACK_MUD_TILE_BYTES as u64) * TRACK_MUD_TILES as u64;
 
 fn track_mud_header() -> [u8; 16] {
     let mut header = [0; 16];
-    for (to, value) in header.chunks_exact_mut(4).zip([0x5454_4757u32, 1, 5, 1_463_664]) {
+    for (to, value) in header.chunks_exact_mut(4).zip([0x5454_4757, TRACK_MUD_VERSION, TRACK_MUD_TILES, TRACK_MUD_TILE_BYTES]) {
         to.copy_from_slice(&value.to_le_bytes());
     }
     header

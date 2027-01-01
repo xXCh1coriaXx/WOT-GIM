@@ -18,19 +18,23 @@ cbuffer PerView : register(b2) {
     float4 viewProj[4];
 };
 cbuffer Bones : register(b3) { float4 bone[768]; };
-cbuffer Mud : register(b13) {
-    float4 colA;    // w = share of soil mixed into the deposit
+struct Layer {
+    float4 colA;
     float4 colB;    // w = how much of the tile's colour detail shows
     float4 gloss;   // dry low, dry high, share of wet patches, wet
-    float4 noiseP;  // z = patch frequency, w = tile repeats per metre
+    float4 noiseP;  // w = tile repeats per metre
     float4 edge;    // w = relief of the tile in metres
-    float4 misc;    // metal, wet darkening, 0, swell in metres (makes up for the volume lost by simplification)
-    float4 tileMean;    // rgb of the first tile
-    float4 tileHeight;  // height = alpha * x + y for the first tile, z and w for the soil tile
-    float4 state;       // amount left, amount right, wet left, wet right
+    float4 misc;    // metal, wet darkening
+    float4 mean;    // rgb of the tile, w = its number
+    float4 height;  // height = alpha * x + y
 };
-Texture2D tileA : register(t20);
-Texture2D tileB : register(t21);
+cbuffer Mud : register(b13) {
+    Layer layers[5];  // soil, grass, sand, rock, snow
+    float4 cuts[2];   // left and right side: where the shares of the first four end, 0..1
+    float4 state;     // amount left, amount right, wet left, wet right
+    float4 shape;     // swell in metres (makes up for the volume lost by simplification), patch frequency
+};
+Texture2DArray tiles : register(t20);
 SamplerState wrap : register(s10);
 
 struct VsIn {
@@ -38,6 +42,7 @@ struct VsIn {
     float4 normalAo : NORMAL;
     float4 anchorBirth : ANCHOR;  // millimetres / 127, amount
     uint4 seedBone : SEED;  // z = 10 + millimetres past the end of the link or the outer face of the wheel, w = above the link
+    float4 clear : CLEAR;     // distance to bare metal at the amounts .1, .55 and 1, 1 = 3 cm; height above the metal, 64 + half millimetres
 #ifdef LINK
     float3 dir : TEXCOORD7;
     float3 centre : TEXCOORD8;
@@ -49,9 +54,11 @@ struct VsOut {
     float3 local : LOCAL;
     float3 localNormal : NORMAL;
     float3 aoWetSeed : AO;
+    float2 clear : CLEAR;  // distance to bare metal, 1 = 3 cm; height above the metal now, in metres
     float3 prevClip : VELOCITY;
     float3x3 rotation : ROTATION;
     float3 eye : EYE;
+    nointerpolation uint right : SIDE;
 };
 
 struct PsOut {
@@ -67,10 +74,21 @@ float3 cameraPosition() {
     return float3(dot(d, cross(b, c)), dot(a, cross(d, c)), dot(a, cross(b, d))) / dot(a, cross(b, c));
 }
 
-// A chunk grows out of its anchor under the surface. The growth curve matches kGrowSpan and kBucketStart in track_mud_mesh.h.
+// Distance to bare metal at this amount, 1 = 3 cm.
+float clearance(VsIn i, float amount) {
+    const float at = saturate((amount - .1) / .9) * 2;
+    return dot(i.clear.xyz, saturate(1 - abs(at - float3(0, 1, 2))));
+}
+
+// A chunk grows out of its anchor under the surface, and gets thinner toward its edge. The growth curve matches kGrowSpan and
+// kBucketStart in track_mud_mesh.h.
+float growth(VsIn i, float amount) {
+    return pow(saturate((amount - i.anchorBirth.w) / 0.16), 0.6) * lerp(.4, 1, smoothstep(0, .5, clearance(i, amount)));
+}
+
 float3 grown(VsIn i, float3 normal, float amount) {
-    const float g = pow(saturate((amount - i.anchorBirth.w) / 0.25), 0.6);
-    return i.pos + i.anchorBirth.xyz * 0.127 * (1 - g) + normal * (misc.w * g);
+    const float g = growth(i, amount);
+    return i.pos + i.anchorBirth.xyz * 0.127 * (1 - g) + normal * (shape.x * g);
 }
 
 // Side skirts and fenders sit millimetres from the track, and mud reaches centimetres. Past the track it keeps its place in the picture,
@@ -87,8 +105,9 @@ float behindCover(float4 clip, float3 eye, float k) {
     return clip.z - k / (1 + k) * (viewProj[3].z - viewProj[3].w * dot(z, w) / dot(w, w));
 }
 
-VsOut finish(VsIn i, float3 normal, float3 worldPos, float3 prevPos, float3x3 rotation, float wet, float3 outward, float3 at) {
+VsOut finish(VsIn i, float amount, float3 normal, float3 worldPos, float3 prevPos, float3x3 rotation, float wet, float3 outward, float3 at, uint right) {
     VsOut o;
+    o.right = right;
     o.pos = worldPos.x * viewProj[0] + worldPos.y * viewProj[1] + worldPos.z * viewProj[2] + viewProj[3];
     o.prevClip = (prevPos.x * prevViewProj[0] + prevPos.y * prevViewProj[1] + prevPos.z * prevViewProj[2] + prevViewProj[3]).xyw;
     o.eye = worldPos - cameraPosition();
@@ -98,8 +117,18 @@ VsOut finish(VsIn i, float3 normal, float3 worldPos, float3 prevPos, float3x3 ro
     if (i.seedBone.w) cover = max(cover, pastTrack(o.eye, rotation[1], i.seedBone.w * .001 - .010 + at.y - i.pos.y));
     if (cover > 0) o.pos.z = behindCover(o.pos, o.eye, cover);
     o.rotation = rotation;
-    o.localNormal = normal;
-    o.local = i.pos;  // the full-grown place, so the pattern does not swim while a chunk grows
+    // Interpolated, the height is zero where the clump sinks into the metal, so the fade follows that line.
+    const float g = growth(i, amount);
+    o.clear = float2(clearance(i, amount), (i.clear.w * 255 - 64) * .0005 - length(i.anchorBirth.xyz) * .127 * (1 - g) + shape.x * g);
+#ifdef LINK
+    const float3 metal = -i.anchorBirth.xyz / max(length(i.anchorBirth.xyz), 1e-4);
+#else
+    const float3 metal = float3(i.anchorBirth.x ? -sign(i.anchorBirth.x) : side, 0, 0);  // out of the disc, on either face
+#endif
+    // Pressed flat, its sides lean back toward the metal's own direction.
+    const float up = dot(normal, metal);
+    o.localNormal = normalize((normal - metal * up) * g + metal * lerp(max(up, 0) + .4, up, g) + 1e-4);
+    o.local = at;
     o.aoWetSeed = float3(i.normalAo.w, wet, i.seedBone.x / 255.0);
     return o;
 }
@@ -119,7 +148,7 @@ VsOut vs_link(VsIn i) {
     const float3 pw = q.x * prevWorld[0].xyz + was.x * prevWorld[1].xyz + was.y * prevWorld[2].xyz + prevWorld[3].xyz;
     const float3x3 link = {1, 0, 0, 0, -t.x, t.y, 0, -t.y, -t.x};
     const float3x3 body = {normalize(world[0].xyz), normalize(world[1].xyz), normalize(world[2].xyz)};
-    return finish(i, normal, w, pw, mul(link, body), state.z, body[0], p);
+    return finish(i, state.x, normal, w, pw, mul(link, body), state.z, body[0], p, 0);
 }
 #else
 VsOut vs_wheel(VsIn i) {
@@ -129,8 +158,8 @@ VsOut vs_wheel(VsIn i) {
     const uint a = i.seedBone.y, b = a + int(world[0].x);
     const float3 w = float3(dot(bone[a], p), dot(bone[a + 1], p), dot(bone[a + 2], p));
     const float3 pw = float3(dot(bone[b], p), dot(bone[b + 1], p), dot(bone[b + 2], p));
-    return finish(i, normal, w, pw, transpose(float3x3(bone[a].xyz, bone[a + 1].xyz, bone[a + 2].xyz)), right ? state.w : state.z,
-                  float3(bone[a].x, bone[a + 1].x, bone[a + 2].x), p.xyz);
+    return finish(i, right ? state.y : state.x, normal, w, pw, transpose(float3x3(bone[a].xyz, bone[a + 1].xyz, bone[a + 2].xyz)), right ? state.w : state.z,
+                  float3(bone[a].x, bone[a + 1].x, bone[a + 2].x), p.xyz, right);
 }
 #endif
 
@@ -150,22 +179,86 @@ float noise(float3 p) {
 
 float noise2(float3 p) { return noise(p) * .68 + noise(p * 2.7) * .32; }
 
-float4 heightA(float4 c) { return float4(c.rgb, saturate(c.a * tileHeight.x + tileHeight.y)); }
-float4 heightB(float4 c) { return float4(c.rgb, saturate(c.a * tileHeight.z + tileHeight.w)); }
+// The deposit is a patchwork of the grounds it was picked up from. A noise value k falls into the share of one of them.
+struct Pick {
+    uint near, next;  // the ground here, and the one across the nearest border
+    float border;     // distance to that border, 0..1
+    bool above;       // whether `next` comes after `near`
+    float k, snow;    // snow = where its share starts
+};
 
-float4 triplanar(Texture2D t, float3 q, float3 w) {
-    return t.Sample(wrap, q.xy) * w.z + t.Sample(wrap, q.yz) * w.x + t.Sample(wrap, q.xz) * w.y;
+Pick pick(float noise, float ao, uint right) {
+    Pick o;
+    const float4 cut = cuts[right];
+    const float k = clamp(smoothstep(0, 1, noise - .03 + (ao - .6) * .35), .001, .999);
+    o.near = dot(k > cut, 1);
+    float low = o.near > 0 ? cut[o.near - 1] : -1, high = o.near < 4 ? cut[o.near] : 2;
+    if (low < .002) low = -1;
+    if (high > .998) high = 2;
+    o.above = high - k < k - low;
+    const float border = o.above ? high : low;
+    o.next = min(o.above ? dot(cut < border + 1e-4, 1) : dot(cut < border - 1e-4, 1), 4);
+    o.border = saturate(abs(k - border) * 5);
+    o.k = k;
+    o.snow = cut.w;
+    return o;
 }
 
-float gradHeight(float2 uv, float2 gx, float2 gy) { return heightA(tileA.SampleGrad(wrap, uv, gx, gy)).a; }
+// How much of `next` shows. Its clods end where the soil's own height says so, not along a soft line.
+float share(Pick p, float detail) {
+    const float s = .5 - .5 * p.border;
+    return saturate(s + (p.above ? 1 : -1) * (detail - .5) * .6 * (1 - p.border));
+}
 
-PsOut output(VsOut i, float3 colour, float3 normal, float ao, float t, float wetPatch) {
+float4 tile(Layer l, float2 uv, float2 gx, float2 gy) {
+    const float4 c = tiles.SampleGrad(wrap, float3(uv, l.mean.w), gx, gy);
+    return float4(c.rgb, saturate(c.a * l.height.x + l.height.y));
+}
+
+float4 triplanar(Layer l, float3 p, float3 dx, float3 dy, float3 w, float repeat) {
+    p *= repeat;
+    dx *= repeat;
+    dy *= repeat;
+    return tile(l, p.xy, dx.xy, dy.xy) * w.z + tile(l, p.yz, dx.yz, dy.yz) * w.x + tile(l, p.xz, dx.xz, dy.xz) * w.y;
+}
+
+struct Surface {
+    float3 colour;
+    float gloss, metal;
+};
+
+Surface surface(uint index, Pick at, float4 texel, float detail, float patches, float ao) {
+    const Layer l = layers[index];
+    const float high = texel.a - .5;
+    const float t = saturate((patches - .5) * 2.2 + .5 + (ao - .6) * .7 + (detail - .5) * l.edge.x * .5 + high * .9);
+    const float wetPatch = saturate((.55 - patches) * 4 + .2) * l.gloss.z * saturate(ao * 1.6);
+    Surface s;
+    s.colour = lerp(l.colA.rgb, l.colB.rgb, t) * lerp(1, .75 + .5 * detail, l.edge.y);
+    s.colour *= lerp(1, clamp(texel.rgb / l.mean.rgb, .55, 1.45) * (1 + high * .3), l.colB.w);
+    if (index == 4 && at.snow > .002) s.colour *= lerp(1, float3(.90, .84, .76), saturate(at.snow * 1.2 - at.k + .42));  // snow near dirt
+    s.colour *= lerp(l.edge.z, 1, saturate(ao * 1.35)) * (1 - wetPatch * l.misc.y);
+    s.gloss = lerp(lerp(l.gloss.x, l.gloss.y, t), l.gloss.w, wetPatch);
+    s.metal = l.misc.x;
+    return s;
+}
+
+// Mud thins out to a film where it meets the metal: its colour fades into the part below, along the tile's height, and is gone at the metal.
+// The pixel shaders ask for the early depth test because clip alone turns it off, which doubled the cost of a close track. Clipped crumbs
+// still write their depth, a few millimetres above the metal.
+float hold(VsOut i, float detail) {
+    const float h = saturate(min(i.clear.x * 1.8, i.clear.y / .020) + (detail - .5) * .5);
+    clip(i.clear.y - .0004);
+    return max(smoothstep(.1, 1, h), .35 * saturate(i.clear.y / .003 + (detail - .5) * .8));
+}
+
+PsOut output(VsOut i, Surface a, Surface b, float mix, float3 normal, float ao, float hold) {
     PsOut o;
+    ao = lerp(1, ao, hold);  // no dark rim around a film
     const float wet = i.aoWetSeed.y;
     const float id = head.w != 0 ? (head.z != 0 ? 133 : 132) : (head.z != 0 ? 5 : 4);
-    o.material = float4(misc.x, lerp(lerp(lerp(gloss.x, gloss.y, t), gloss.w, wetPatch), .72, wet * .8), 0, id * .003922);
+    o.material = float4(lerp(a.metal, b.metal, mix), lerp(lerp(a.gloss, b.gloss, mix), .72, wet * .8), 0, id * .003922);
     o.normal = float4(normal * .5 + .5, 1 - saturate(ao * 1.1));
-    o.albedo = float4(colour * (1 - wetPatch * misc.y) * lerp(1, .55, wet), 0);
+    o.albedo = float4(lerp(a.colour, b.colour, mix) * lerp(1, .55, wet), hold);  // blended by its alpha
     // The game's own shaders leave this at zero while g_writeGBufferVelocityBranch is off, as it is in battle. Its temporal filter reads it
     // all the same, and without it mud on a running track smears into fur.
     o.velocity = float4(i.pos.xy * jitter.zw - i.prevClip.xy / i.prevClip.z, 0, 0);
@@ -174,61 +267,51 @@ PsOut output(VsOut i, float3 colour, float3 normal, float ao, float t, float wet
 }
 
 // Close: parallax and slope from the tile's height.
+[earlydepthstencil]
 PsOut ps_near(VsOut i) {
-    const float3 ln = normalize(i.localNormal), view = normalize(mul(i.rotation, i.eye)), a = abs(ln);
-    const float facing = saturate(-dot(ln, view)), repeat = noiseP.w;
+    const float3 ln = normalize(i.localNormal), view = normalize(mul(i.rotation, i.eye));
+    const float3 face = normalize(cross(ddx(i.local), ddy(i.local)) + 1e-12), a = abs(normalize(ln + face * (dot(face, ln) < 0 ? -1 : 1)));
+    const float facing = saturate(-dot(ln, view));
     float3 p = i.local + i.aoWetSeed.z * 7;
+    const float3 dx = ddx(p), dy = ddy(p);
     const float texel = length(fwidth(i.local)), close = saturate(1.5 - texel * 260);
+    const Pick at = pick((noise2(p * 6.3 + 31) - .5) * 1.7 + .5, i.aoWetSeed.x, i.right);
+    const Layer l = layers[at.near];
+    const float repeat = l.noiseP.w, relief = l.edge.w * at.border;  // flat at a border, where the tile changes
     float3 u, v;  // the dominant plane
     if (a.x > a.y && a.x > a.z) { u = float3(0, 1, 0); v = float3(0, 0, 1); }
     else if (a.y > a.z) { u = float3(1, 0, 0); v = float3(0, 0, 1); }
     else { u = float3(1, 0, 0); v = float3(0, 1, 0); }
-    const float2 gx = float2(dot(ddx(p), u), dot(ddx(p), v)) * repeat, gy = float2(dot(ddy(p), u), dot(ddy(p), v)) * repeat;
-    p += (view + ln * facing) / max(facing, .35) * (.5 - gradHeight(float2(dot(p, u), dot(p, v)) * repeat, gx, gy)) * edge.w * 1.6 * close;
+    const float2 gx = float2(dot(dx, u), dot(dx, v)) * repeat, gy = float2(dot(dy, u), dot(dy, v)) * repeat;
+    p += (view + ln * facing) / max(facing, .35) * (.5 - tile(l, float2(dot(p, u), dot(p, v)) * repeat, gx, gy).a) * relief * 1.6 * close;
     float3 weight = a * a * a;
     weight /= dot(weight, 1);
-    const float3 q = p * repeat;
-    const float4 A = heightA(triplanar(tileA, q, weight)), B = heightB(triplanar(tileB, q * 1.3 + .37, weight));
+    const float detail = triplanar(layers[0], p + .37, dx, dy, weight, layers[0].noiseP.w * 1.3).a, mix = share(at, detail);
+    const float4 A = triplanar(l, p, dx, dy, weight, repeat);
+    float4 B = A;
+    [branch] if (mix > 0) B = triplanar(layers[at.next], p, dx, dy, weight, layers[at.next].noiseP.w);
     const float2 uv = float2(dot(p, u), dot(p, v)) * repeat;
     const float d = max(.0016, texel);
-    const float2 slope = float2(gradHeight(uv + float2(d * repeat, 0), gx, gy), gradHeight(uv + float2(0, d * repeat), gx, gy)) - gradHeight(uv, gx, gy);
-    float3 g = (u * slope.x + v * slope.y) * edge.w * 1.35 / d * saturate((max(a.x, max(a.y, a.z)) - .56) * 6);
+    const float2 slope = float2(tile(l, uv + float2(d * repeat, 0), gx, gy).a, tile(l, uv + float2(0, d * repeat), gx, gy).a) - tile(l, uv, gx, gy).a;
+    float3 g = (u * slope.x + v * slope.y) * relief * 1.35 / d * saturate((max(a.x, max(a.y, a.z)) - .56) * 6);
     g -= ln * dot(g, ln);
     const float3 n = normalize(mul(normalize(ln - g), i.rotation));
 
-    const float b = B.a, high = A.a - .5, patches = noise2(p * noiseP.z), ao = i.aoWetSeed.x * saturate(1 + high * 1.1 * close);
-    const float t = saturate((patches - .5) * 2.2 + .5 + (ao - .6) * .7 + (b - .5) * edge.x * .5 + high * .9);
-    float3 c = lerp(colA.rgb, colB.rgb, t) * lerp(1, .75 + .5 * b, edge.y);
-    c *= lerp(1, clamp(A.rgb / tileMean.rgb, .4, 1.7) * (1 + high * .5), colB.w);
-    float dirty = 0;
-    if (colA.w > 0) {
-        const float k = (noise2(p * noiseP.z * .55 + 31) - .5) * 1.7 + .5 + (ao - .6) * .35 + (b - .5) * .30;
-        dirty = smoothstep(-.20, .12, colA.w * 1.1 - .05 - k);
-        c = lerp(c * lerp(1, float3(.90, .84, .76), saturate(colA.w * 1.2 - k + .42)), B.rgb * float3(.84, .72, .58) * (1 + (b - .5) * .6), dirty);
-    }
-    c *= lerp(edge.z, 1, saturate(ao * 1.35));
-    const float wetPatch = saturate(max(saturate((.55 - patches) * 4 + .2) * gloss.z, dirty * .35)) * saturate(ao * 1.6);
-    return output(i, c, n, ao, t, wetPatch);
+    const float patches = noise2(p * shape.y), ao = i.aoWetSeed.x * saturate(1 + (lerp(A.a, B.a, mix) - .5) * 1.1 * close);
+    return output(i, surface(at.near, at, A, detail, patches, ao), surface(at.next, at, B, detail, patches, ao), mix, n, ao, hold(i, lerp(A.a, B.a, mix)));
 }
 
 // Farther away: colour only.
+[earlydepthstencil]
 PsOut ps_far(VsOut i) {
-    const float3 ln = normalize(i.localNormal), p = i.local + i.aoWetSeed.z * 7, a = abs(ln);
+    const float3 ln = normalize(i.localNormal), p = i.local + i.aoWetSeed.z * 7, a = abs(ln), dx = ddx(p), dy = ddy(p);
+    const Pick at = pick((noise(p * 6.3 + 31) - .5) * 1.4 + .5, i.aoWetSeed.x, i.right);
     float3 weight = a * a * a;
     weight /= dot(weight, 1);
-    const float4 A = heightA(triplanar(tileA, p * noiseP.w, weight));
-    const float high = A.a - .5, patches = noise(p * noiseP.z) * .8 + .1, ao = i.aoWetSeed.x * saturate(1 + high * .8);
-    const float t = saturate((patches - .5) * 2.2 + .5 + (ao - .6) * .7 + high * .9);
-    float3 c = lerp(colA.rgb, colB.rgb, t) * lerp(1, .75 + .5 * A.a, edge.y);
-    c *= lerp(1, clamp(A.rgb / tileMean.rgb, .4, 1.7) * (1 + high * .5), colB.w);
-    float dirty = 0;
-    if (colA.w > 0) {
-        const float k = (noise(p * noiseP.z * .55 + 31) - .5) * 1.4 + .5 + (ao - .6) * .35 + high * .3;
-        dirty = smoothstep(-.20, .12, colA.w * 1.1 - .05 - k);
-        const float3 soil = tileB.Sample(wrap, (a.y > .6 ? p.xz : p.yz) * noiseP.w * 1.3).rgb;
-        c = lerp(c * lerp(1, float3(.90, .84, .76), saturate(colA.w * 1.2 - k + .42)), soil * float3(.84, .72, .58), dirty);
-    }
-    c *= lerp(edge.z, 1, saturate(ao * 1.35));
-    const float wetPatch = saturate(max(saturate((.55 - patches) * 4 + .2) * gloss.z, dirty * .35)) * saturate(ao * 1.6);
-    return output(i, c, normalize(mul(ln, i.rotation)), ao, t, wetPatch);
+    const float4 A = triplanar(layers[at.near], p, dx, dy, weight, layers[at.near].noiseP.w);
+    const float mix = share(at, A.a);
+    float4 B = A;
+    [branch] if (mix > 0) B = triplanar(layers[at.next], p, dx, dy, weight, layers[at.next].noiseP.w);
+    const float patches = noise(p * shape.y) * .8 + .1, ao = i.aoWetSeed.x * saturate(1 + (lerp(A.a, B.a, mix) - .5) * .8);
+    return output(i, surface(at.near, at, A, A.a, patches, ao), surface(at.next, at, B, B.a, patches, ao), mix, normalize(mul(ln, i.rotation)), ao, hold(i, lerp(A.a, B.a, mix)));
 }
