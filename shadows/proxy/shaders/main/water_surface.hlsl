@@ -16,6 +16,10 @@
 #define WAKE_RINGS .7        // rings on tank wakes: slope, and turns each time the height halves
 #define WAKE_RING_COUNT 7
 #define FROTH .8             // froth around a tank
+#define BUBBLE_CELL .045     // metres between bubbles, and how many of the places hold one where the water is stirred most
+#define BUBBLE_SHARE .9
+#define BUBBLE_TILT .9
+#define BUBBLE_RIM .30
 #define CHURNED float3(.066,.06,.046) // stirred-up mud and air below the froth
 #endif
 #define SLOT_S(n) register(S_##n)
@@ -149,6 +153,27 @@ float2 froth(float2 xz,float2 along,float amount,float pixel){
     float cover=smoothstep(-.35,.45,a*.92-lace)*saturate(a*3);
     return float2(cover*lerp(.45,1,a),lerp(.16,.52,saturate(.3+.55*a+grain*.8*seen.y-.6*lace)));
 }
+// Bubbles in churned water, one in each cell at most. It comes up as a pale spot, floats as a small dome for a second or two and
+// pops. Then the next one comes up somewhere else in the cell. xy: lean of the domes, z: their rims, w: pale spots below.
+float4 bubblesIn(float2 xz,float cell,float dense,float pixel){
+    float2 at=xz/cell,c=floor(at);
+    float turn=dot(c,float2(.7549,.5698)),pace=frac(turn*7.3)*.5+.35;
+    turn=turn*3.1+time*pace;
+    float life=frac(turn);
+    float3 own=frac(float3(c.xyx+floor(turn)*float3(3,7,5))*float3(.1031,.1030,.0973));
+    own+=dot(own,own.yzx+33.33);own=frac((own.xxy+own.yzz)*own.zyx);
+    float there=saturate((dense-own.z)*6);
+    [branch] if(there<=0)return 0;
+    float pop=saturate(life*12-11),floats=smoothstep(.22,.34,life);
+    float size=cell*lerp(.10,.27,frac(own.z*17)*frac(own.x*13))*min(.4+life*2,1)*(1+.6*pop);
+    there*=saturate(2.4-pixel/size)*(1-pop);
+    float2 from=(at-c-.5-.21*(own.xy*2-1))*cell;
+    float off=length(from)/size,soft=max(pixel/size,.12);
+    float dome=saturate((1-off)/soft+.5)*floats*there,rim=saturate(1.1-abs(off-.84)/max(.2,soft*.6))*floats*there;
+    // One side of the rim mirrors the sun, and the far side gathers what goes through.
+    rim*=.15+.85*abs(dot(from/max(length(from),1e-5),float2(.6,.8)));rim*=rim;
+    return float4(from/size*off*dome,rim,saturate(1.3-off)*(1-floats)*saturate(life*6)*there);
+}
 #endif
 
 // Height, distance, zone and volumetric fog at p. rgb adds, a scales.
@@ -272,7 +297,7 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
     Field base=fieldAt(low);
     float2 trail=wake(base,low,0,0);
 #if WAKES
-    float pixelSize=sqrt(footprint),churn=0,crest=0;float2 along=0;
+    float pixelSize=sqrt(footprint),churn=0,crest=0;float2 along=0;float4 air=0;
 #endif
     [branch] if(abs(trail.x)>=1e-5){
         float r=max(length(eye-low)/focal/(screen*.125)*2,.1);
@@ -289,6 +314,13 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
         float3 m=normalize(float3(n,r));
         float slope=dot(m.xy,m.xy);
         N+=float3(m.x,m.z*(slope<.1?slope:1),m.y);
+        // Bubbles in loose groups, small ones and a few larger ones, gone before they get smaller than a pixel.
+        [branch] if(churn>.05&&pixelSize<BUBBLE_CELL*.3){
+            float2 drift=low.xz+.10*sin(low.zx*2.3+time*float2(.28,.23));
+            float dense=saturate(churn*1.4)*BUBBLE_SHARE*smooth01(saturate(noise(drift*2.1+7)*2.4-.6));
+            air=bubblesIn(drift,BUBBLE_CELL,dense,pixelSize)+bubblesIn(drift.yx+.37,BUBBLE_CELL*2.3,dense*.35,pixelSize).yxzw;
+            N.xz+=air.xy*(BUBBLE_TILT*length(N));
+        }
 #else
         float3 n=normalize(float3(wake(base,low,-r,0).x-wake(base,low,r,0).x,wake(base,low,0,-r).x-wake(base,low,0,r).x,r));
         float slope=dot(n.xy,n.xy);
@@ -329,6 +361,10 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
         foam=max(foam,f.x*FROTH);
         shore=max(shore,f.x*.8);
         dull=1-f.x*.9;
+        // Rims of bubbles catch the light; froth hides most of them.
+        float rim=saturate(air.z)*BUBBLE_RIM*above*(1-foam*.8);
+        bubbles=lerp(bubbles,.5,rim/max(rim+foam,1e-3));
+        foam=max(foam,rim);
     }
 #endif
 
@@ -372,6 +408,7 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
 #if WAKES
     // Air and mud stirred up below the froth.
     refraction=lerp(refraction,diffuse*CHURNED,cloud*.1*saturate(depth*1.5));
+    refraction+=diffuse*(saturate(air.w)*.05*above);
 #endif
 
     // Sun glint.

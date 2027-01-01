@@ -93,6 +93,15 @@
 #define STICKER_SHEDS 0.85      // stickers are smooth: water stays off most of them and the paint below cannot soak
 #define WET_MIN 0.004
 
+// Froth: thin and broken, near the waterline and for a moment after the tank comes out.
+#define FROTH_HIGH 1.20         // metres above the lake at rest: the wake laps that high
+#define FROTH_SIZE 0.80         // metres that the pattern covers before it repeats
+#define FROTH_SLIDES 0.30       // metres per second, once out of the water
+#define FROTH_ENDS 2.3          // seconds after a place came out
+#define FROTH_COVERS 0.72       // paint shows through the thickest
+#define FROTH_WHITE 0.62
+#define FROTH_GLOSS 0.38
+
 cbuffer Globals : register(b0) {
     float4 dirtWet : packoffset(DIRT_WET);          // z: depth now, w: wet level, both as a share of the tank's height
     float4 waterLevel : packoffset(WATER_LEVEL);
@@ -327,6 +336,16 @@ float4 sheet(float2 place, float age, float drained, float footprint) {
     return float4(film * (.75 + .25 * high), -float2(aslant, 1) * climbs * FRONT_HEIGHT * calm, high * calm);
 }
 
+// Specks and shreds of froth, which gather in some places and leave others bare: three sizes of the same noise, turned and shifted.
+float froths(float2 place, float amount, float footprint) {
+    place += .010 * sin(place.yx * 11 + frameTime.x * float2(.9, 1.3));
+    float lod = log2(footprint * WATER_MAP_SIZE / FROTH_SIZE);
+    float fine = waterMap.SampleLevel(wrap, place.yx * (6.7 / FROTH_SIZE) + .37, max(0, lod + 2.75)).z;
+    float2 turned = float2(.8 * place.x - .6 * place.y, .6 * place.x + .8 * place.y) / FROTH_SIZE;
+    float broad = .40 * waterMap.SampleLevel(wrap, turned * .41, max(0, lod - 1.3)).z + .28 * waterMap.SampleLevel(wrap, turned * 2.3 + .19, max(0, lod + 1.2)).z;
+    return smoothstep(0, .28, amount - broad - .32 * fine) * (.45 + .55 * fine);
+}
+
 // Water that stays on level plates: puddles that shrink, with slow ripples while the tank still drips. x: depth, yz: slope.
 float3 resting(float2 place, float cover, float pour, float footprint) {
     float time = frameTime.x;
@@ -441,6 +460,16 @@ void addWater(Input i, inout Output o) {
         }
     }
 
+    // Froth gathers in a ragged line along the water. What comes out takes some along, mostly on fronts, on streams and in hollows,
+    // until it runs off.
+    float froth = 0;
+    [branch] if (reach * damp * close > 0 && age < FROTH_ENDS) {
+        float afloat = saturate(dirtWet.z * 50), ragged = saturate(1 - (i.world.y - waterLevel.x) / (FROTH_HIGH * (.5 + blots)));
+        float fresh = saturate(1 - age * age / (FROTH_ENDS * FROTH_ENDS));
+        float amount = fresh * max(afloat * (min(1.25 * ragged, .72) + .3 * hollow * saturate(ragged * 3)), (.48 * fresh * (.55 + .6 * blots) + .25 * thick + .30 * run + .25 * track + .35 * hollow) * low);
+        [branch] if (amount > .05) froth = froths(up > .75 ? plan : float2(plate.x, plate.y * .7 + FROTH_SLIDES * age), amount, footprint) * close * lake * damp * flat * saturate(amount * 4);
+    }
+
     float2 tiltPaint = 0;
     // Drops need wet paint above the lake that is not under running water.
     float many = wet * lake * bare * flat * saturate(up * 4 + 1.6) * (1 - film) * (1 - pool) * (1 - run) * close * (dryness < 1);
@@ -490,13 +519,16 @@ void addWater(Input i, inout Output o) {
     bead *= damp;
     o.finish.x = max(o.finish.x, lerp(lerp(lerp(o.finish.x, SHEET_GLOSS, film), RUN_GLOSS, max(run, bead * low)), POOL_GLOSS, pool));
 
+    o.albedo.xyz = lerp(o.albedo.xyz, FROTH_WHITE, froth * FROTH_COVERS);
+    o.finish.xy = lerp(o.finish.xy, float2(FROTH_GLOSS, 0), froth * .8);
+
     float2 under = i.normal.xy * (1 - max(max(max(.95 * pool, SHEET_FILLS * film), .7 * run), FILLS * soaked)) + float2(lean.x, -lean.y);
     tiltPaint.y = -tiltPaint.y;
     o.normal.xy = under + tiltPaint;
 
     // Water mirrors the sun where its surface leans halfway from the sun to the camera. That slope is known, and so is the one the
     // water has here. The game then lights the glint itself: none in shadows, and in the colour of its sun.
-    float water = max(max(film, saturate(2 * run)), max(bead * (.3 + .7 * low), pool));
+    float water = max(max(film, saturate(2 * run)), max(bead * (.3 + .7 * low), pool)) * (1 - froth);
     [branch] if (water > 0) {
         float3 halfway = onPaint(i, towardsSun(i));
         float2 astray = (under + tiltPaint * (BEAD_ROUND / BEAD_TILT)) / max(i.normal.z, .2) - halfway.xy / max(halfway.z, .05);
