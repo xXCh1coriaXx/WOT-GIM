@@ -77,5 +77,6 @@ The file is `<game>\win64\wot_cpu_opt.ini`, next to `version.dll`. The app write
 | `ProfileEveryMs` | `0` | Above `0`, with `Profile=1`, samples every frame for `scripts/dev/cpu_profile.py` |
 | `PythonGcOpt`, `PythonEnterOpt` | `1` | Less Python work in battle and when a tank appears |
 | `MarkerIdleOpt`, `MarkerHealthOpt` | `1` | Skips marker redraws that change nothing |
+| `PythonRefOpt` | `0` | Experimental, in memory only and for the exact `python27.dll`: removes 7,256 calls of empty reference count hooks |
 | `UiPaceOpt` | `1` | Lets HUD animations wait in heavy frames |
 | `UiHiddenOpt` | `1` | Updates hidden HUD panels only when they are shown |

@@ -116,6 +116,7 @@ static void ParseIniFileImpl(const wchar_t* iniPath) {
         else if (_stricmp(key, "PythonEnterOpt") == 0) g_cfg.pythonEnterOpt = ParseBoolVal(val);
         else if (_stricmp(key, "MarkerIdleOpt") == 0) g_cfg.markerIdleOpt = ParseBoolVal(val);
         else if (_stricmp(key, "MarkerHealthOpt") == 0) g_cfg.markerHealthOpt = ParseBoolVal(val);
+        else if (_stricmp(key, "PythonRefOpt") == 0) g_cfg.pythonRefOpt = ParseBoolVal(val);
         else if (_stricmp(key, "UiPaceOpt") == 0) g_cfg.uiPaceOpt = ParseBoolVal(val);
         else if (_stricmp(key, "UiHiddenOpt") == 0) g_cfg.uiHiddenOpt = ParseBoolVal(val);
     }

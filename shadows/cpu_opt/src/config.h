@@ -40,6 +40,7 @@ struct CpuOptConfig {
     bool pythonEnterOpt = false;
     bool markerIdleOpt = false;
     bool markerHealthOpt = false;
+    bool pythonRefOpt = false;    // no calls of the interpreter's empty reference count hooks
 
     // Track F: UI Frame-Budget Pacing
     bool uiPaceOpt = false;

@@ -1,5 +1,6 @@
 #include "exe_opt.h"
 #include "py_opt.h"
+#include "py_patch.h"
 #include "config.h"
 #include "frame_tracker.h"
 #include "hook_utils.h"
@@ -899,6 +900,19 @@ static void* __cdecl Hook_PyObject_Call(void* callable, void* args, void* kw) {
 
 const char* GetPythonOptimizerScript() {
     return kWotCpuOptPyCode;
+}
+
+void InitPythonPatches() {
+    const CpuOptConfig& cfg = GetCpuOptConfig();
+    if (!cfg.pythonRefOpt || !IsExpectedWotExe(nullptr)) return;
+    HMODULE hPy = GetModuleHandleW(L"python27.dll");
+    const auto isInitialized = hPy ? reinterpret_cast<int (*)()>(GetProcAddress(hPy, "Py_IsInitialized")) : nullptr;
+    if (!isInitialized || isInitialized()) {
+        OptLog(1, "Python patches skipped: python27.dll not loaded or already running");
+        return;
+    }
+    const PyPatchResult r = PatchPython(reinterpret_cast<uint8_t*>(hPy));
+    OptLog(1, "Python patches: known=%d ref_calls_removed=%d", r.known, r.refCalls);
 }
 
 void InitPythonOptimizer() {

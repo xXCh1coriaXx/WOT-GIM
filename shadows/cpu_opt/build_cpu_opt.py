@@ -72,6 +72,7 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         SRC_DIR / "tbb_opt.cpp",
         SRC_DIR / "exe_opt.cpp",
         SRC_DIR / "py_opt.cpp",
+        SRC_DIR / "py_patch.cpp",
         SRC_DIR / "frame_tracker.cpp",
         SRC_DIR / "profiler.cpp",
         SRC_DIR / "exports_fwd.S",
@@ -138,6 +139,7 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         f"-I{PROXY_DIR}",
         str(test_src),
         str(py_opt_src),
+        str(SRC_DIR / "py_patch.cpp"),
         str(config_src),
         str(hook_src),
         "-lshell32",
@@ -187,6 +189,19 @@ def run_smoke_tests(out_dll: Path, out_ini: Path, out_test: Path, client: Path, 
         if py27.is_file():
             run_cmd([str(out_test), str(py27)], cwd=tmp)
             print(f"[PASS] test_py27.exe passed against {py27}")
+
+
+def run_py_patch_test(zig: Path, tmp: Path, py27: Path) -> None:
+    """The patched interpreter must behave like the client's own; any other DLL is left alone."""
+    if not py27.is_file():
+        print(f"[SKIP] test_py_patch: {py27} not found")
+        return
+    binary = tmp / "test_py_patch.exe"
+    run_cmd([str(zig), "c++", "-target", "x86_64-windows-gnu", "-O2", str(TESTS_DIR / "test_py_patch.cpp"),
+             str(SRC_DIR / "py_patch.cpp"), "-o", str(binary)], cwd=PROJECT_DIR)
+    for mode in ("-", "r"):
+        run_cmd([str(binary), str(py27), mode], cwd=tmp)
+    print("[PASS] test_py_patch")
 
 
 def run_profiler_test(zig: Path, tmp: Path) -> None:
@@ -370,6 +385,7 @@ def main() -> None:
                              "-o", str(binary)], cwd=PROJECT_DIR)
                     run_cmd([str(binary)], cwd=Path(tmp))
                     print(f"[PASS] {name}")
+                run_py_patch_test(zig, Path(tmp), args.python27 or client / "win64" / "python27.dll")
                 run_profiler_test(zig, Path(tmp))
                 print("[PASS] test_profiler")
 
