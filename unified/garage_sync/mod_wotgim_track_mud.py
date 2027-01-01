@@ -11,6 +11,7 @@ import mmap
 import os
 import re
 import struct
+import sys
 import time
 import zlib
 
@@ -52,6 +53,8 @@ PROXY_INI = 'win64/eu_shadow_proxy.ini'  # from the game folder, where the clien
 
 _ACTIVE_INTERVAL = 0.1
 _IDLE_INTERVAL = 0.5
+_BUSY_MS = 1.5  # a frame that has already worked this much longer than usual does not get a tick on top
+_MAX_WAITS = 2  # frames a tick may wait; the proxy moves the tanks along for two ticks
 _REPORT_TICK = 50  # five seconds in, when the tanks are there
 _STATE_TICKS = 3  # each vehicle's buildup advances every third tick, a third of them at a time
 
@@ -424,6 +427,8 @@ _tracker = None
 _cb_id = None
 _running = False
 _failed = False
+_waits = 0
+_usual_ms = None
 
 
 def _battle(player):
@@ -436,11 +441,28 @@ def _battle(player):
     return (zlib.crc32(key.encode('utf-8')) & 0xFFFFFFFF) or 1, geometry
 
 
+def _busy_frame():
+    """The CPU optimizer tells how long the game has worked on this frame; without it no frame counts as busy."""
+    global _usual_ms
+    work_ms = getattr(sys, '_wot_work_ms', None)
+    if work_ms is None:
+        return False
+    now = work_ms()
+    usual = now if _usual_ms is None else _usual_ms
+    _usual_ms = usual + (now - usual) * 0.1  # about the last ten ticks, so a slow computer does not always wait
+    return now > usual + _BUSY_MS
+
+
 def _tick():
-    global _cb_id, _tracker, _failed
+    global _cb_id, _tracker, _failed, _waits
     _cb_id = None
     if not _running or _publisher is None:
         return
+    if _tracker is not None and _waits < _MAX_WAITS and _busy_frame():
+        _waits += 1
+        _cb_id = BigWorld.callback(0.001, _tick)
+        return
+    _waits = 0
     delay = _IDLE_INTERVAL
     try:
         player = BigWorld.player()

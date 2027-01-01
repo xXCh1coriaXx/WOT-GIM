@@ -363,6 +363,37 @@ class TrackerTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in log.call_args_list],
                          ["[WOT-GIM] Track mud: on"] + ["[WOT-GIM] Track mud: battle data running, sand, 2 tanks"] * 2)
 
+    def test_a_tick_waits_out_a_busy_frame_but_never_for_long(self):
+        tm._usual_ms = None
+        tm.init()
+        work = [20.0]
+        with mock.patch.object(tm.sys, "_wot_work_ms", lambda: work[0], create=True):
+            self.pending()
+            seq = self.read()[0][3]
+
+            def tick():
+                self.now += 0.1
+                self.pending()
+                return self.read()[0][3] != seq
+
+            self.assertTrue(tick())
+            seq = self.read()[0][3]
+            work[0] = 30.0
+            self.assertEqual([tick() for _ in range(3)], [False, False, True])
+            seq = self.read()[0][3]
+            self.assertFalse(tick())
+            work[0] = 20.0
+            self.assertTrue(tick())
+            work[0] = 24.0  # a computer that stays slower gets used to it
+            waits = 0
+            for _ in range(60):
+                seq = self.read()[0][3]
+                waits = 0 if tick() else waits + 1
+                self.assertLessEqual(waits, tm._MAX_WAITS)
+            self.assertTrue(all(tick() for _ in range(5)))
+        seq = self.read()[0][3]
+        self.assertTrue(tick())  # without the CPU optimizer
+
     def test_says_nothing_when_off(self):
         with mock.patch.object(tm, "LOG_WARNING") as log, mock.patch.object(tm, "_switched_on", return_value=False):
             tm.init()
