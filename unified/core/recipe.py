@@ -33,6 +33,7 @@ from shadows.patch_xml_optimizations import (
 )
 from shadows.wet_shading import MEMBERS as WET_SHADER_MEMBERS
 from shadows.wet_tanks import WET_PRESETS, make_wet_tank_presets
+from shadows.wet_textures import DIRT_MEMBERS, make_wet_textures
 
 from unified.garage_sync.py27_pyc import build_py27_exec_pyc
 
@@ -137,6 +138,7 @@ def build_unified_core_wotmod(
             from shadows import build as shadows_build
 
             entries.update(shadows_build.make_wet_tank_shading(client_path))
+            entries.update(make_wet_textures(client_path))
         except (KeyError, ValueError, OSError, RuntimeError) as err:
             raise RuntimeError(f"Cannot build Realistic wet tanks: {err}") from err
 
@@ -280,7 +282,7 @@ def _core_config_signature(game_dir: str, config: dict[str, Any]) -> str:
                      "shadows/particle_kernel.py", "shadows/shadow_kernel.py", "shadows/shadow_resolve.hlsl",
                      "shadows/foam_textures.py",
                      "shadows/patch_water_effects.py", "shadows/patch_xml_optimizations.py", "shadows/wet_tanks.py",
-                     "shadows/wet_shading.hlsl", "shadows/wet_shading.py",
+                     "shadows/wet_shading.hlsl", "shadows/wet_shading.py", "shadows/wet_textures.py",
                      "textures/scripts/wot_common.py", "textures/scripts/packed_xml.py"):
         path = os.path.join(REPO_ROOT, relative)
         sources[relative] = _core_source(path)
@@ -305,8 +307,9 @@ def _core_config_signature(game_dir: str, config: dict[str, Any]) -> str:
         packages["shaders.pkg"] = tuple(shader_members)
     if shadows.get("water_effects"):
         packages["scripts.pkg"] = ("scripts/item_defs/vehicles/common/trackSlip_effects.xml",)
-    # Wet presets and foam textures share packages.
-    for key, wanted in (("water_effects", WET_PRESETS), ("ssr_water_shader", FOAM_MEMBERS)):
+    # These share packages.
+    for key, wanted in (("water_effects", WET_PRESETS), ("ssr_water_shader", FOAM_MEMBERS),
+                        ("wet_tank_shading", DIRT_MEMBERS)):
         if shadows.get(key):
             for name, members in wanted.items():
                 packages[name] = packages.get(name, ()) + members

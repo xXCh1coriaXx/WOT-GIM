@@ -458,7 +458,7 @@
                     <input type="checkbox" role="switch" id="shWaterSurface" aria-describedby="shWaterSurfaceDesc shWaterSurfaceHint" />
                     <span class="option-text">
                       <strong>Enhanced water surface, waves &amp; foam</strong>
-                      <span class="option-desc" id="shWaterSurfaceDesc">Finer waves, foam with real detail, clearer shallow water and steadier reflections.</span>
+                      <span class="option-desc" id="shWaterSurfaceDesc">Finer waves, foam with real detail, froth and churned water around tanks, clearer shallows and steadier reflections.</span>
                       <small class="field-hint warn" id="shWaterSurfaceHint" hidden></small>
                     </span>
                   </label>
@@ -533,10 +533,10 @@
               <input type="checkbox" role="switch" id="shWetTanks" aria-describedby="shWetTanksDesc" />
               <span class="option-text">
                 <strong>Realistic wet tanks</strong>
-                <span class="option-desc" id="shWetTanksDesc">Armor gets wet as high as the water reached, and deep water soaks turret and gun too. Water pours off while the tank climbs out, then runs down as soft wet tracks with separate drops and stays in pools on level plates, which dry last.</span>
+                <span class="option-desc" id="shWetTanksDesc">Armor gets dark and wet as high as the water reached. Clear water pours off for the first seconds, then runs down in wet streaks with drops that creep between them. The low parts, seams and wheels dry last.</span>
               </span>
             </label>
-            <details class="option-more"><summary>More</summary><p>Decals also take on the finish of the paint below them, which should stop them from looking like they float. Tracks, wheels and unpainted parts get no running water. A wet tank costs about 0.02 to 0.03 ms of GPU time, measured on saved frames. Adds about 50 MB to the mod files, and the first Apply takes longer.</p></details>
+            <details class="option-more"><summary>More</summary><p>Decals take on some of the finish of the paint below them. Wheels and tracks turn dark and glisten, without running water. A wet tank costs about 0.01 to 0.04 ms of GPU time, measured on saved frames. Adds about 77 MB to the mod files, and the first Apply takes longer.</p></details>
             <div class="sh-state" data-sh-state="wet_tank_shading"></div>
             <div class="option-sub">
               <button class="btn btn-secondary btn-sm" type="button" id="compareWet" aria-haspopup="dialog">Compare wet tanks</button>
