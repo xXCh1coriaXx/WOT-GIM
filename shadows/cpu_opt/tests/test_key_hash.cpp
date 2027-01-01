@@ -4,7 +4,9 @@
 #include <cstdio>
 #include <memory>
 #include <random>
+#include <thread>
 #include <vector>
+#include <windows.h>
 
 static std::mt19937 g_rng(5);
 
@@ -12,6 +14,11 @@ static void TestSameAsFnv() {
     assert(key_hash::Fnv1a(reinterpret_cast<const uint8_t*>("foobar"), 6) == 0x85944171f73967e8ull);  // published value
     auto memo = std::make_unique<key_hash::Memo>();
     std::vector<uint8_t> blob(700);
+    // Each blob ends where a page that nobody may read starts.
+    SYSTEM_INFO info;
+    GetSystemInfo(&info);
+    auto* guard = static_cast<uint8_t*>(VirtualAlloc(nullptr, 2 * info.dwPageSize, MEM_RESERVE, PAGE_NOACCESS)) + info.dwPageSize;
+    assert(VirtualAlloc(guard - info.dwPageSize, info.dwPageSize, MEM_COMMIT, PAGE_READWRITE));
     std::vector<std::vector<uint8_t>> seen;
     for (int i = 0; i < 400000; ++i) {
         const int kind = g_rng() % 8;
@@ -23,10 +30,8 @@ static void TestSameAsFnv() {
             if (kind == 1 && !blob.empty()) blob[g_rng() % blob.size()] ^= 1u << g_rng() % 8;  // one bit off a known one
             if (kind == 2 && !blob.empty()) blob.pop_back();
         }
-        // At the end of a page-sized block, so a read past it would show under a checker, and never aligned alike.
-        std::vector<uint8_t> moved(blob.size() + g_rng() % 16);
-        std::copy(blob.begin(), blob.end(), moved.end() - blob.size());
-        const uint8_t* p = moved.data() + moved.size() - blob.size();
+        uint8_t* p = guard - blob.size();
+        std::copy(blob.begin(), blob.end(), p);
         assert(memo->Hash(p, blob.size()) == key_hash::Fnv1a(p, blob.size()));
         if (seen.size() < 300) seen.push_back(blob);
         else seen[g_rng() % seen.size()] = blob;
@@ -38,6 +43,23 @@ static void TestSameAsFnv() {
         same[g_rng() % sizeof(same)] = static_cast<uint8_t>(g_rng() % 2);
         assert(memo->Hash(same, sizeof(same)) == key_hash::Fnv1a(same, sizeof(same)));
     }
+}
+
+// As the hook calls it: every thread has a memory of its own, or none.
+static void TestThreads() {
+    std::vector<std::thread> threads;
+    for (int t = 0; t < 40; ++t) {  // more than there are memos for
+        threads.emplace_back([t] {
+            std::mt19937 rng(t);
+            uint8_t blob[200]{};
+            for (int i = 0; i < 20000; ++i) {
+                blob[rng() % sizeof(blob)] = static_cast<uint8_t>(rng() % 2);
+                const size_t n = 16 + rng() % (sizeof(blob) - 15);
+                assert(key_hash::Remembered(blob, n) == key_hash::Fnv1a(blob, n));
+            }
+        });
+    }
+    for (std::thread& t : threads) t.join();
 }
 
 static void Bench() {
@@ -72,5 +94,6 @@ static void Bench() {
 
 int main(int argc, char**) {
     TestSameAsFnv();
+    TestThreads();
     if (argc > 1) Bench();
 }

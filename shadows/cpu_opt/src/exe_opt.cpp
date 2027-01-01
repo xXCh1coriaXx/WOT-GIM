@@ -86,22 +86,10 @@ static void __fastcall Hook_GfxNodeChanges(void* hal, void* context, uint8_t** p
 
 // See key_hash.h. Only the draw recorder's call is remembered: loading hashes other, long data on many threads.
 static const void* g_pipelineHashReturn = nullptr;
-static volatile LONG g_keyMemos = 0;
-static thread_local key_hash::Memo* t_keyMemo = nullptr;
-static thread_local bool t_keyMemoAsked = false;
-
-static __attribute__((noinline)) void MakeKeyMemo() {
-    t_keyMemoAsked = true;
-    // Never freed: the main thread and the workers record, and they live as long as the game.
-    if (InterlockedIncrement(&g_keyMemos) > 32) return;
-    t_keyMemo = static_cast<key_hash::Memo*>(
-        VirtualAlloc(nullptr, sizeof(key_hash::Memo), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
-}
 
 static uint64_t __fastcall Hook_HashBytes(const uint8_t* bytes, size_t size) {
     if (__builtin_return_address(0) != g_pipelineHashReturn) return key_hash::Fnv1a(bytes, size);
-    if (!t_keyMemoAsked) MakeKeyMemo();
-    return t_keyMemo ? t_keyMemo->Hash(bytes, size) : key_hash::Fnv1a(bytes, size);
+    return key_hash::Remembered(bytes, size);
 }
 
 static uint8_t* g_optRebuildTail = nullptr;

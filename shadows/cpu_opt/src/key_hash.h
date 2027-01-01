@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include <windows.h>
 
 namespace key_hash {
 
@@ -77,5 +78,22 @@ public:
         return e.hash = Fnv1a(e.data, n);
     }
 };
+
+inline volatile LONG g_memos = 0;
+inline thread_local Memo* t_memo = nullptr;
+inline thread_local bool t_asked = false;
+
+__attribute__((noinline)) inline void MakeMemo() {
+    t_asked = true;
+    // Never freed: the main thread and the workers record, and they live as long as the game.
+    if (InterlockedIncrement(&g_memos) > 32) return;
+    t_memo = static_cast<Memo*>(VirtualAlloc(nullptr, sizeof(Memo), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+}
+
+// FNV-1a, out of this thread's memory if it can.
+inline uint64_t Remembered(const uint8_t* p, size_t n) {
+    if (!t_asked) MakeMemo();
+    return t_memo ? t_memo->Hash(p, n) : Fnv1a(p, n);
+}
 
 } // namespace key_hash
