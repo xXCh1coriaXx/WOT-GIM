@@ -88,6 +88,31 @@ class DeploymentSafetyTests(unittest.TestCase):
             self.assertTrue(camo.exists())
             self.assertEqual(core.plan_sync(str(self.game), str(self.out), cfg)['total_actions'], 0)
 
+    def test_switching_editions_keeps_the_full_apps_built_textures(self):
+        app = Path(self.temp.name) / 'app'
+        app.mkdir()
+        built, installed = self.out / core.CAMOS_WOTMOD, self.mods / core.CAMOS_WOTMOD
+        core.write_wotmod_stored(str(built), {'meta.xml': b'<root><id>local.tank4k.camos</id></root>'})
+        installed.write_bytes(built.read_bytes())
+        cfg = {'game_dir': str(self.game), 'replay_cam_enabled': False, 'tanks': []}
+
+        def plan():
+            return core.plan_sync(str(self.game), str(self.out), cfg)
+
+        with mock.patch.object(core_planner.app_paths, 'APP_ROOT', str(app)), \
+             mock.patch.object(core_planner, 'selected_camo_paths', return_value={'a.dds'}), \
+             mock.patch.object(core_planner, 'resolve_camo_specs', return_value={}), \
+             mock.patch.object(core_planner, 'camo_archive_matches', return_value=True):
+            full = plan()
+            self.assertEqual((full['camos_build'], full['camos_sync'], full['camos_remove']), (False, False, False))
+            (app / 'EDITION').write_text('lite', encoding='ascii')
+            core.cleanup_sync_packages(str(self.mods), str(self.out), plan())
+            self.assertFalse(installed.exists())
+            self.assertTrue(built.is_file())
+            (app / 'EDITION').unlink()
+            full = plan()  # the full app sees them missing from the game and copies them back
+            self.assertEqual((full['camos_build'], full['camos_sync'], full['camos_remove']), (False, True, False))
+
     def test_apply_cleanup_rechecks_ownership_after_planning(self):
         camo = self.mods / core.CAMOS_WOTMOD
         core.write_wotmod_stored(str(camo), {'meta.xml': b'<root><id>local.tank4k.camos</id></root>'})
