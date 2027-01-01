@@ -4843,6 +4843,211 @@ int CheckOwnTankSss(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DComp
     return 0;
 }
 
+// A runnable copy of a mapped image. Nothing is relocated or imported: only for code that needs neither.
+static uint8_t* ExecutableCopy(const uint8_t* base) {
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
+    uint8_t* copy = static_cast<uint8_t*>(VirtualAlloc(nullptr, nt->OptionalHeader.SizeOfImage, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+    if (copy) {
+        for (uint32_t at = 0; at < nt->OptionalHeader.SizeOfImage;) {
+            MEMORY_BASIC_INFORMATION mbi{};
+            if (!VirtualQuery(base + at, &mbi, sizeof(mbi))) {
+                break;
+            }
+            const uint32_t n = static_cast<uint32_t>(reinterpret_cast<uint8_t*>(mbi.BaseAddress) + mbi.RegionSize - (base + at));
+            if (mbi.State == MEM_COMMIT && !(mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+                std::memcpy(copy + at, base + at, n);
+            }
+            at += n;
+        }
+    }
+    return copy;
+}
+
+template <typename T>
+static void Put(uint8_t* p, size_t offset, T v) { std::memcpy(p + offset, &v, sizeof(v)); }
+
+// The engine's whole index build, run from a stock and a patched copy on the same random node trees.
+static int CheckIndexBuild(uint8_t* stock, const uint8_t* patchedImage) {
+    uint8_t* patched = ExecutableCopy(patchedImage);
+    CHECK(patched != nullptr, "VirtualAlloc failed");
+    constexpr uint32_t kBuild = RVA_ASM_INDEX_FILL - 0x900, kMemsetCall = RVA_ASM_INDEX_FILL - 0x8B4;
+    using Build = void (*)(uint8_t* obj, uint8_t* dest, uint8_t flag);
+    void* const realMemset = reinterpret_cast<void*>(GetProcAddress(LoadLibraryW(L"msvcrt.dll"), "memset"));
+    CHECK(realMemset != nullptr, "no memset");
+    for (uint8_t* image : {stock, patched}) {
+        int32_t rel = 0;
+        std::memcpy(&rel, image + kMemsetCall + 1, 4);
+        uint8_t* thunk = image + kMemsetCall + 5 + rel;  // jmp [rip+slot]
+        CHECK(image[kMemsetCall] == 0xE8 && thunk[0] == 0xFF && thunk[1] == 0x25, "unexpected memset call");
+        std::memcpy(&rel, thunk + 2, 4);
+        Put(thunk + 6 + rel, 0, realMemset);
+    }
+
+    constexpr int kMaxNodes = 8192;
+    constexpr size_t kGuard = 64;
+    uint8_t* nodes = static_cast<uint8_t*>(std::calloc(kMaxNodes, 0x70));
+    uint8_t* tiles = static_cast<uint8_t*>(std::calloc(kMaxNodes, 0x100));
+    void** list = static_cast<void**>(std::calloc(kMaxNodes, sizeof(void*)));
+    CHECK(nodes && tiles && list, "calloc failed");
+    uint32_t seed = 1;
+    auto rnd = [&](uint32_t n) { seed = seed * 1664525u + 1013904223u; return (seed >> 8) % n; };
+    LARGE_INTEGER freq, t0, t1, t2;
+    QueryPerformanceFrequency(&freq);
+    double ms[2] = {};
+    int timed = 0;
+    size_t written = 0;
+    // width, levels: the patched near index, the stock one, the distant ones, and a layout that must fall back
+    const int layouts[][2] = {{256, 3}, {64, 3}, {72, 3}, {160, 4}, {128, 3}, {32, 0}, {100, 3}};
+    for (int round = 0; round < 420; ++round) {
+        const int width = layouts[round % 7][0], levels = layouts[round % 7][1];
+        size_t size = 0;
+        for (int i = 0, texels = width * width; i <= levels; ++i, texels /= 4) {
+            size += static_cast<size_t>(texels) * 16;
+        }
+        size += round % 5 == 0 ? 48 : 0;  // bytes past the last mip stay zero
+        int count = 0;
+        auto node = [&](int level, int x, int y, int cells) {
+            uint8_t* n = nodes + 0x70 * count;
+            uint8_t* t = tiles + 0x100 * count;
+            ++count;
+            std::memset(n, 0, 0x70);
+            std::memset(t, 0, 0x100);
+            const int span = cells << level;
+            const bool bad = rnd(400) == 0;  // off the grid: the engine gives up on the rest of this level
+            Put(n, 0x48, t);
+            Put<int>(n, 0x5C, static_cast<int>(rnd(3)));
+            for (int i = 0; i < 4; ++i) {
+                Put(t, 20 * static_cast<size_t>(i), 1.0f + static_cast<float>(rnd(100)) * 0.001f);
+                Put<int>(t, 0x80 + 4 * static_cast<size_t>(i), static_cast<int>(rnd(4096)));
+            }
+            Put(t, 0xA0, 2.0f * static_cast<float>(x + (bad ? 1 : 0)) / static_cast<float>(width) - 1.0f);
+            Put(t, 0xA4, 1.0f - 2.0f * static_cast<float>(y) / static_cast<float>(width));
+            Put(t, 0xA8, static_cast<float>(rnd(1000)) * 0.001f);
+            Put(t, 0x94, 2.0f * static_cast<float>(x + span) / static_cast<float>(width) - 1.0f);
+            Put(t, 0x98, 1.0f - 2.0f * static_cast<float>(y + span) / static_cast<float>(width));
+            Put(t, 0x9C, static_cast<float>(rnd(1000)) * 0.001f);
+            t[0x90] = static_cast<uint8_t>(rnd(4));
+            Put(t, 0xCC, static_cast<float>(rnd(1000)));
+            Put<int>(t, 0xE4, rnd(8) == 0 ? -1 : 1);
+            return n;
+        };
+        struct Cell { uint8_t* node; int level, x, y; };
+        static Cell queue[kMaxNodes];
+        int queued = 0;
+        int roots = 0;
+        const int rootSpan = 1 << levels;
+        const uint32_t hole = rnd(3) == 0 ? 2 : 50;
+        for (int y = 0; y + rootSpan <= width; y += rootSpan) {
+            for (int x = 0; x + rootSpan <= width; x += rootSpan) {
+                if (round % 30 == 29 || rnd(hole) == 0) {
+                    continue;  // also: no nodes at all
+                }
+                const int cells = rnd(40) == 0 && x + 2 * rootSpan <= width && y + 2 * rootSpan <= width ? 2 : 1;
+                uint8_t* n = node(levels, x, y, cells);
+                list[roots++] = n;
+                queue[queued++] = {n, levels, x, y};
+            }
+        }
+        for (int i = 0; i < queued; ++i) {
+            const Cell c = queue[i];
+            if (c.level == 0 || rnd(3) == 0) {
+                continue;
+            }
+            const int half = 1 << (c.level - 1);
+            for (int k = 0; k < 4; ++k) {
+                if (count == kMaxNodes || rnd(6) == 0) {
+                    continue;
+                }
+                const int x = c.x + (k & 1) * half, y = c.y + (k >> 1) * half;
+                uint8_t* n = node(c.level - 1, x, y, 1);
+                Put(c.node, 0x28 + 8 * static_cast<size_t>(k), n);
+                queue[queued++] = {n, c.level - 1, x, y};
+            }
+        }
+        uint8_t cfg[0x100]{};
+        Put<int>(cfg, 0xC4, 16384);
+        Put<int>(cfg, 0xC8, 12288);
+        uint8_t obj[0x300]{};
+        for (size_t i = 0; i < 4; ++i) {
+            Put(obj, 0x4C + 20 * i, 1.0f);
+            Put(obj, 0xE0 + 20 * i, 1.0f);
+        }
+        Put<int>(obj, 0xC0, 1);
+        Put(obj, 0x1F0, list);
+        Put(obj, 0x200, list + kMaxNodes);
+        Put<int>(obj, 0x218, levels);
+        Put<int>(obj, 0x224, 1);
+        Put<int>(obj, 0x228, width);
+        Put<int>(obj, 0x22C, static_cast<int>(size));
+        Put(obj, 0x2B0, static_cast<uint8_t*>(cfg));
+        uint8_t* out[2];
+        for (uint8_t*& o : out) {
+            o = static_cast<uint8_t*>(std::malloc(size + kGuard));
+            CHECK(o != nullptr, "malloc failed");
+            std::memset(o, 0xCD, size + kGuard);
+        }
+        Put(obj, 0x1F8, list + roots);
+        QueryPerformanceCounter(&t0);
+        reinterpret_cast<Build>(stock + kBuild)(obj, out[0], 0);
+        QueryPerformanceCounter(&t1);
+        void** endStock = nullptr;
+        std::memcpy(&endStock, obj + 0x1F8, 8);
+        Put(obj, 0x1F8, list + roots);
+        LARGE_INTEGER t1b;
+        QueryPerformanceCounter(&t1b);
+        reinterpret_cast<Build>(patched + kBuild)(obj, out[1], 0);
+        QueryPerformanceCounter(&t2);
+        void** endPatched = nullptr;
+        std::memcpy(&endPatched, obj + 0x1F8, 8);
+        if (round % 6 == 0) {
+            ms[0] += static_cast<double>(t1.QuadPart - t0.QuadPart) * 1000.0 / static_cast<double>(freq.QuadPart);
+            ms[1] += static_cast<double>(t2.QuadPart - t1b.QuadPart) * 1000.0 / static_cast<double>(freq.QuadPart);
+            ++timed;
+        }
+        CHECK(std::memcmp(out[0], out[1], size + kGuard) == 0, "index bytes differ");
+        CHECK(endStock == endPatched, "node list differs");
+        for (size_t i = 0; i < size; i += 16) {
+            uint64_t v[2];
+            std::memcpy(v, out[1] + i, 16);
+            written += (v[0] | v[1]) != 0;
+        }
+        CHECK(out[1][size] == 0xCD && out[1][size + kGuard - 1] == 0xCD, "wrote past the index");
+        std::free(out[0]);
+        std::free(out[1]);
+    }
+    CHECK(written > 1000000, "the test trees left the index empty");
+    std::printf("Index build, 256x256: engine %.3f ms, patched %.3f ms (mean of %d)\n", ms[0] / timed, ms[1] / timed, timed);
+    std::free(nodes);
+    std::free(tiles);
+    std::free(list);
+    VirtualFree(patched, 0, MEM_RELEASE);
+    return 0;
+}
+
+// Both versions of the clear at the top of the engine's box/frustum test, on a stand-in stack frame.
+static int CheckCullClear(const uint8_t* stock, const uint8_t* patched) {
+    uint8_t* code = static_cast<uint8_t*>(VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+    CHECK(code != nullptr, "VirtualAlloc failed");
+    // mov r9, r12; mov r10, rsp; mov rsp, rcx; <clear>; mov rsp, r10; mov rax, r12; mov r12, r9; ret
+    const uint8_t head[] = {0x4D, 0x89, 0xE1, 0x49, 0x89, 0xE2, 0x48, 0x89, 0xCC};
+    const uint8_t tail[] = {0x4C, 0x89, 0xD4, 0x4C, 0x89, 0xE0, 0x4D, 0x89, 0xCC, 0xC3};
+    alignas(16) static uint8_t frame[2][0x8000];
+    for (int i = 0; i < 2; ++i) {
+        std::memset(frame[i], 0xCD, sizeof(frame[i]));
+        std::memcpy(code, head, sizeof(head));
+        std::memcpy(code + sizeof(head), (i ? patched : stock) + RVA_ASM_CULL_CLEAR, 61);
+        std::memcpy(code + sizeof(head) + 61, tail, sizeof(tail));
+        FlushInstructionCache(GetCurrentProcess(), code, 4096);
+        CHECK(reinterpret_cast<uint64_t (*)(void*)>(code)(frame[i] + 0x4000) == 0, "r12 must end up zero");
+    }
+    CHECK(std::memcmp(frame[0] + 0x4000, frame[1] + 0x4000, 0x4000) == 0, "cleared bytes differ");
+    CHECK(frame[1][0x401F] == 0xCD && frame[1][0x4020] == 0 && frame[1][0x441F] == 0 && frame[1][0x4420] == 0xCD,
+          "wrong range cleared");
+    VirtualFree(code, 0, MEM_RELEASE);
+    return 0;
+}
+
 // The scenery detail patch on the real WorldOfTanks.exe, mapped as an image (copy-on-write).
 static int CheckSceneryDetail(const char* exeArg) {
     using scenery_detail::Result;
@@ -4864,6 +5069,9 @@ static int CheckSceneryDetail(const char* exeArg) {
     auto f32 = [&](uint32_t rva) { float v; std::memcpy(&v, base + rva, 4); return v; };
     CHECK(scenery_detail::Check(base) == Result::Stock, "stock WorldOfTanks.exe does not match the scenery detail sites");
 
+    uint8_t* stockImage = ExecutableCopy(base);
+    CHECK(stockImage != nullptr, "VirtualAlloc failed");
+
     // One foreign value: nothing is written.
     const float foreign = 1.0f, padding = 0.0f;
     const uint32_t farSlot3 = RVA_ASM_SPLIT_TABLES[1] + 12;
@@ -4884,31 +5092,9 @@ static int CheckSceneryDetail(const char* exeArg) {
     int32_t disp = 0;
     std::memcpy(&disp, base + RVA_ASM_RADIUS_LOAD + 4, 4);
     CHECK(f32(static_cast<uint32_t>(RVA_ASM_RADIUS_LOAD + 8 + disp)) == 1.0f, "near radius still doubles");
-    {
-        // Run the patched index fill from the mapped image: texels first..last of a row, nothing outside them.
-        uint8_t* code = static_cast<uint8_t*>(VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
-        CHECK(code != nullptr, "VirtualAlloc failed");
-        // push rsi; mov rax, rcx; xchg rdx, r8 (last, row); movups xmm0, [r9]; <fill>; pop rsi; ret
-        const uint8_t head[] = {0x56, 0x48, 0x8B, 0xC1, 0x49, 0x87, 0xD0, 0x41, 0x0F, 0x10, 0x01};
-        const uint8_t tail[] = {0x5E, 0xC3};
-        std::memcpy(code, head, sizeof(head));
-        std::memcpy(code + sizeof(head), base + RVA_ASM_INDEX_FILL, 43);
-        std::memcpy(code + sizeof(head) + 43, tail, sizeof(tail));
-        auto fill = reinterpret_cast<void (*)(int64_t first, int64_t last, void* row, const void* texel)>(code);
-        const uint32_t texel[4] = {1, 2, 3, 4};
-        for (int64_t first = 0; first < 12; ++first) {
-            for (int64_t last = first - 2; last < 12; ++last) {
-                uint32_t row[16][4] = {};
-                fill(first, last, row + 2, texel);
-                for (int64_t x = -2; x < 14; ++x) {
-                    const uint32_t zero[4] = {};
-                    CHECK(std::memcmp(row[x + 2], x >= first && x <= last ? texel : zero, 16) == 0,
-                          "index fill wrote the wrong texels");
-                }
-            }
-        }
-        VirtualFree(code, 0, MEM_RELEASE);
-    }
+    CHECK(CheckIndexBuild(stockImage, base) == 0, "the patched index build differs from the engine's");
+    CHECK(CheckCullClear(stockImage, base) == 0, "the patched cull clear differs from the engine's");
+    VirtualFree(stockImage, 0, MEM_RELEASE);
     CHECK(scenery_detail::Check(base) == Result::AlreadyApplied && scenery_detail::Apply(base) == Result::AlreadyApplied,
           "a second scenery detail patch must change nothing");
     FreeLibrary(image);

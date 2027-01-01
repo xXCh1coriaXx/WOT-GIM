@@ -3,11 +3,12 @@
 #include <stdint.h>
 
 // "Sharper building shadows": scenery shadow detail that falls off more slowly with distance.
-// Five in-memory edits to the BW::ASM setup of WorldOfTanks.exe (docs/findings/asm/):
+// In-memory edits to the BW::ASM setup of WorldOfTanks.exe (docs/findings/asm/):
 // the highest Shadow Quality preset gets a 640 m near index (grid 32, sharp out to 310 m) and a
 // third distant level, the near/distant split rings widen, the tile atlas grows to 16384x12288
 // (3072 tiles) and the near rings stop doubling with the camera value. All or nothing: every site
-// must hold stock or already-patched bytes before anything is written.
+// must hold stock or already-patched bytes before anything is written. The larger index is rebuilt by
+// this DLL (same bytes as the engine's own loop, about a third of the time) and the engine's box test clears its buffers faster.
 namespace scenery_detail {
 
 // Check: Stock (something to write), AlreadyApplied or Mismatch. Apply: Applied, AlreadyApplied,
