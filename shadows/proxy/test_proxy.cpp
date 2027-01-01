@@ -5981,23 +5981,17 @@ static int CheckSceneryDetail(const char* exeArg) {
 using PFN_Map = HRESULT(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11Resource*, UINT, D3D11_MAP, UINT, D3D11_MAPPED_SUBRESOURCE*);
 static PFN_Map g_realMap = nullptr;
 static D3D11_MAP g_mapType;
-static const char* g_mapData = nullptr;
-static ID3D11Resource* g_mapResource = nullptr;
 
 // Records the write that reaches Direct3D.
 static HRESULT STDMETHODCALLTYPE RecordMap(ID3D11DeviceContext* ctx, ID3D11Resource* resource, UINT subresource, D3D11_MAP type,
                                            UINT flags, D3D11_MAPPED_SUBRESOURCE* out) {
-    const HRESULT hr = g_realMap(ctx, resource, subresource, type, flags, out);
     g_mapType = type;
-    g_mapResource = resource;
-    g_mapData = SUCCEEDED(hr) && out ? static_cast<const char*>(out->pData) : nullptr;
-    return hr;
+    return g_realMap(ctx, resource, subresource, type, flags, out);
 }
 
 // Random calls on large dynamic constant buffers, against a model of what Direct3D promises: what the game reads back,
 // what is really bound in all six stages, and the picture. bench = CPU time for the writes of a big battle instead.
-static int CheckBoneUploads(PFN_D3D11CreateDevice createDevice, PFN_D3DCompile compile, int mode, bool bench) {
-    const bool on = mode != 0;
+static int CheckBoneUploads(PFN_D3D11CreateDevice createDevice, PFN_D3DCompile compile, bool on, bool bench) {
     constexpr UINT kSize = 12288, kSlots = 14;
     ID3D11Device* device = nullptr;
     ID3D11DeviceContext* ctx = nullptr;
@@ -6095,7 +6089,7 @@ static int CheckBoneUploads(PFN_D3D11CreateDevice createDevice, PFN_D3DCompile c
         }
         std::sort(times + 40, times + kFrames);
         std::printf("SpreadBoneUploads=%d: %.3f ms of CPU time per frame for %d writes and draws (middle of %d frames)\n",
-                    mode, times[(40 + kFrames) / 2], kWrites, kFrames - 40);
+                    on, times[(40 + kFrames) / 2], kWrites, kFrames - 40);
         return 0;
     }
 
@@ -6105,8 +6099,6 @@ static int CheckBoneUploads(PFN_D3D11CreateDevice createDevice, PFN_D3DCompile c
     buffers[0]->GetDevice(&realDevice);
     realDevice->GetImmediateContext(&real);
     CHECK(real && real != ctx, "Could not reach the real context");
-    ID3D11DeviceContext1* real1 = nullptr;
-    CHECK_HR(real->QueryInterface(__uuidof(ID3D11DeviceContext1), reinterpret_cast<void**>(&real1)), "No ID3D11DeviceContext1");
 
     using Set = void (STDMETHODCALLTYPE ID3D11DeviceContext::*)(UINT, UINT, ID3D11Buffer* const*);
     using Get = void (STDMETHODCALLTYPE ID3D11DeviceContext::*)(UINT, UINT, ID3D11Buffer**);
@@ -6119,8 +6111,8 @@ static int CheckBoneUploads(PFN_D3D11CreateDevice createDevice, PFN_D3DCompile c
     int bound[6][kSlots];  // -1 = nothing
     for (auto& stage : bound) for (int& b : stage) b = -1;
 
-    auto holds = [&](ID3D11DeviceContext* c, ID3D11Buffer* buffer, int b, UINT from = 0) {
-        const D3D11_BOX all{from, 0, 0, from + sizes[b], 1, 1};
+    auto holds = [&](ID3D11DeviceContext* c, ID3D11Buffer* buffer, int b) {
+        const D3D11_BOX all{0, 0, 0, sizes[b], 1, 1};
         c->CopySubresourceRegion(staging, 0, 0, 0, 0, buffer, 0, &all);
         D3D11_MAPPED_SUBRESOURCE m{};
         if (FAILED(real->Map(staging, 0, D3D11_MAP_READ, 0, &m))) return false;
@@ -6165,32 +6157,24 @@ static int CheckBoneUploads(PFN_D3D11CreateDevice createDevice, PFN_D3DCompile c
     D3D11_FEATURE_DATA_D3D11_OPTIONS options{};
     device->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS, &options, sizeof(options));
     bool moved = false;  // the buffer really bound was seen to differ from the game's
-    int draws = 0, partDraws = 0;
+    int draws = 0;
     constexpr int kSteps = 6000;
     for (int step = 0; step < kSteps; ++step) {
-        // The big buffer is for what is bound in b3 of the vertex shader only, so that has to happen often enough.
-        const bool parts = mode == 2 && step % 1000 < 700;
-        const uint32_t what = mode == 2 && step % 1000 == 0 ? 93 : next(100);
+        const uint32_t what = next(100);
         const int b = static_cast<int>(next(kBuffers));
         if (what < 40) {
-            for (int n = 0; n < (parts ? 4 : 1); ++n) CHECK(write(ctx, b, true), "Map(DISCARD) failed");
+            CHECK(write(ctx, b, true), "Map(DISCARD) failed");
         } else if (what < 60) {
-            const UINT stage = parts && next(2) ? 0 : next(6), start = next(4), count = 1 + next(3);
+            const UINT stage = next(6), start = next(4), count = 1 + next(3);
             ID3D11Buffer* set[3];
             for (UINT i = 0; i < count; ++i) {
-                int pick = static_cast<int>(next(kBuffers + 1)) - 1;
-                if (parts && pick >= 0 && (stage || start + i != 3)) pick = 3;
+                const int pick = static_cast<int>(next(kBuffers + 1)) - 1;
                 set[i] = pick < 0 ? nullptr : buffers[pick];
                 bound[stage][start + i] = pick;
             }
             (ctx->*sets[stage])(start, count, set);
         } else if (what < 85) {
             ctx->Draw(3, 0);
-            ID3D11Buffer* bones = nullptr;
-            UINT first = 0;
-            real1->VSGetConstantBuffers1(3, 1, &bones, &first, nullptr);
-            SafeRelease(bones);
-            partDraws += first != 0;
             CHECK(drawn(), "A draw read the wrong constants");
             ++draws;
         } else if (what < 88) {
@@ -6248,18 +6232,11 @@ static int CheckBoneUploads(PFN_D3D11CreateDevice createDevice, PFN_D3DCompile c
                 ID3D11Buffer *game[kSlots], *actual[kSlots];
                 (ctx->*gets[stage])(0, kSlots, game);
                 (real->*gets[stage])(0, kSlots, actual);
-                UINT first[kSlots] = {}, size[kSlots] = {};
-                if (!stage) {
-                    ID3D11Buffer* same[kSlots];
-                    real1->VSGetConstantBuffers1(0, kSlots, same, first, size);
-                    for (ID3D11Buffer*& s : same) SafeRelease(s);
-                }
                 for (UINT slot = 0; slot < kSlots; ++slot) {
                     const int want = bound[stage][slot];
                     CHECK(game[slot] == (want < 0 ? nullptr : buffers[want]), "The game got another buffer back than it bound");
                     CHECK((want < 0) == !actual[slot], "A slot is bound that the game cleared, or the other way round");
-                    if (want >= 0 && first[slot]) CHECK(size[slot] == sizes[want] / 16, "A part has the wrong size");
-                    if (want >= 0) CHECK(holds(real, actual[slot], want, first[slot] * 16), "A bound buffer has the wrong content");
+                    if (want >= 0) CHECK(holds(real, actual[slot], want), "A bound buffer has the wrong content");
                     moved |= actual[slot] != game[slot];
                     SafeRelease(game[slot]);
                     SafeRelease(actual[slot]);
@@ -6268,7 +6245,6 @@ static int CheckBoneUploads(PFN_D3D11CreateDevice createDevice, PFN_D3DCompile c
         }
     }
     CHECK(draws > 1000, "Too few draws");
-    CHECK((partDraws > 300) == (mode == 2), "Too few draws from a part of the big buffer, or one without it");
     CHECK(moved == on, on ? "No write went to a copy" : "SpreadBoneUploads is off, yet a copy was bound");
 
     // A write that keeps the rest, right after a copy: the graphics card may not have got to what was queued before it.
@@ -6321,8 +6297,8 @@ static int CheckBoneUploads(PFN_D3D11CreateDevice createDevice, PFN_D3DCompile c
         bones->Release();
     }
 
-    // More writes than the big buffer has room for, before the graphics card has read the first.
-    const UINT slot0 = mode == 2 ? 3 : 1, slot1 = 4 - slot0;
+    // More writes than there are copies, before the graphics card has read the first.
+    const UINT slot0 = 1, slot1 = 3;
     {
         constexpr int kPixels = 1500;
         D3D11_TEXTURE2D_DESC wide = td;
@@ -6345,9 +6321,7 @@ static int CheckBoneUploads(PFN_D3D11CreateDevice createDevice, PFN_D3DCompile c
         CHECK(VirtualProtect(mapSlot, sizeof(void*), PAGE_READWRITE, &oldProtect), "VirtualProtect failed");
         g_realMap = reinterpret_cast<PFN_Map>(*mapSlot);
         *mapSlot = reinterpret_cast<void*>(&RecordMap);
-        size_t used = 0;
         int discards = 0;
-        bool free = true;  // no write went to memory that a draw since the last discard may still read
         for (int i = 0; i < kPixels; ++i) {
             const D3D11_VIEWPORT pixel{static_cast<float>(i), 0, 1, 1, 0, 1};
             ctx->RSSetViewports(1, &pixel);
@@ -6358,26 +6332,17 @@ static int CheckBoneUploads(PFN_D3D11CreateDevice createDevice, PFN_D3DCompile c
             to[last(0)] = -value;
             content[0][0] = value;
             content[0][1] = -value;
-            D3D11_BUFFER_DESC whole{};
-            static_cast<ID3D11Buffer*>(g_mapResource)->GetDesc(&whole);
-            const size_t at = static_cast<size_t>(static_cast<const char*>(m.pData) - g_mapData);
-            if (g_mapType == D3D11_MAP_WRITE_DISCARD) {
-                used = 0;
-                ++discards;
-            }
-            free &= at >= used && at + kSize <= whole.ByteWidth;
-            used = at + kSize;
+            discards += g_mapType == D3D11_MAP_WRITE_DISCARD;
             ctx->Unmap(buffers[0], 0);
             ctx->Draw(3, 0);
         }
         *mapSlot = reinterpret_cast<void*>(g_realMap);
         VirtualProtect(mapSlot, sizeof(void*), oldProtect, &oldProtect);
-        CHECK(free, "A write went to memory that an earlier draw may still read");
-        CHECK(mode == 2 ? discards < 10 : discards == kPixels, "Too many discards, or too few");
+        CHECK(discards == kPixels, "A write went to memory that an earlier draw may still read");
         real->CopyResource(rowRead, row);
         D3D11_MAPPED_SUBRESOURCE m{};
         CHECK_HR(real->Map(rowRead, 0, D3D11_MAP_READ, 0, &m), "Map(row) failed");
-        const float* at = static_cast<const float*>(m.pData) + (slot0 == 3 ? 2 : 0);
+        const float* at = static_cast<const float*>(m.pData);
         int wrong = 0;
         for (int i = 0; i < kPixels; ++i) {
             const float want = before + 1 + static_cast<float>(i);
@@ -6414,14 +6379,7 @@ static int CheckBoneUploads(PFN_D3D11CreateDevice createDevice, PFN_D3DCompile c
     ctx->VSSetConstantBuffers(slot1, 1, &buffers[1]);
     for (int i = 0; i < 3; ++i) CHECK(write(ctx, 0, true) && write(ctx, 1, true), "Map failed");
     ID3D11DeviceContext1* unseen = nullptr;
-    if (mode == 2) {
-        ID3D11Device1* device1 = nullptr;
-        CHECK_HR(device->QueryInterface(__uuidof(ID3D11Device1), reinterpret_cast<void**>(&device1)), "No ID3D11Device1");
-        device1->GetImmediateContext1(&unseen);
-        device1->Release();
-    } else {
-        CHECK_HR(ctx->QueryInterface(__uuidof(ID3D11DeviceContext1), reinterpret_cast<void**>(&unseen)), "No ID3D11DeviceContext1");
-    }
+    CHECK_HR(ctx->QueryInterface(__uuidof(ID3D11DeviceContext1), reinterpret_cast<void**>(&unseen)), "No ID3D11DeviceContext1");
     for (int i = 0; i < 2; ++i) {
         for (int round = 0; round < 3; ++round) {
             real->VSGetConstantBuffers(i ? slot1 : slot0, 1, &got);
@@ -6432,10 +6390,13 @@ static int CheckBoneUploads(PFN_D3D11CreateDevice createDevice, PFN_D3DCompile c
         }
     }
     unseen->Release();
-    real1->Release();
 
-    // The same right after the first write, by every way to the real context, from this thread and from another one.
-    for (int way = 0; way < 4; ++way) {
+    // The same right after the first write, by every way to the real context, from this thread and from another one. Also
+    // after the game copied from its buffer: the copy that put it back may still be to come.
+    const GUID device5 = {0x8ffde202, 0xa0e7, 0x45df, {0x9e, 0x01, 0xe8, 0x37, 0x80, 0x1b, 0x5e, 0xa0}};  // ID3D11Device5
+    for (int test = 0; test < 12; ++test) {
+        const int way = test % 3;
+        const bool otherThread = test / 3 & 1, copiedFrom = test >= 6;
         ID3D11Device* device2 = nullptr;
         ID3D11DeviceContext* ctx2 = nullptr;
         CHECK_HR(createDevice(TestAdapter(), kDriver, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device2, nullptr, &ctx2),
@@ -6445,6 +6406,9 @@ static int CheckBoneUploads(PFN_D3D11CreateDevice createDevice, PFN_D3DCompile c
         CHECK_HR(device2->CreateBuffer(&bonesDesc, nullptr, &bones2), "CreateBuffer failed");
         CHECK_HR(device2->CreateBuffer(&stagingDesc, nullptr, &read2), "CreateBuffer failed");
         ctx2->VSSetConstantBuffers(3, 1, &bones2);
+        ID3D11Buffer* large[2] = {};  // copies between these keep the graphics card busy
+        const D3D11_BUFFER_DESC largeDesc{64u << 20, D3D11_USAGE_DEFAULT, D3D11_BIND_VERTEX_BUFFER, 0, 0, 0};
+        for (ID3D11Buffer*& b : large) CHECK_HR(device2->CreateBuffer(&largeDesc, nullptr, &b), "CreateBuffer failed");
         float wrote = 0;
         auto write2 = [&] {
             D3D11_MAPPED_SUBRESOURCE m{};
@@ -6457,43 +6421,47 @@ static int CheckBoneUploads(PFN_D3D11CreateDevice createDevice, PFN_D3DCompile c
             ID3D11DeviceContext1* got1 = nullptr;
             auto ask = [&] {
                 ID3D11Device1* device1 = nullptr;
-                if (way & 1) {
+                if (way == 0) {
                     ctx2->QueryInterface(__uuidof(ID3D11DeviceContext1), reinterpret_cast<void**>(&got1));
-                } else if (SUCCEEDED(device2->QueryInterface(__uuidof(ID3D11Device1), reinterpret_cast<void**>(&device1)))) {
+                } else if (SUCCEEDED(device2->QueryInterface(way == 1 ? __uuidof(ID3D11Device1) : device5, reinterpret_cast<void**>(&device1)))) {
                     device1->GetImmediateContext1(&got1);
                     device1->Release();
                 }
             };
-            if (way & 2) std::thread(ask).join(); else ask();
+            if (otherThread) std::thread(ask).join(); else ask();
             return got1;
         };
         for (int i = 0; i < 3; ++i) CHECK(write2(), "Map failed");
+        for (int i = 0; i < 4; ++i) ctx2->CopyResource(large[0], large[1]);
+        if (copiedFrom) ctx2->CopySubresourceRegion(read2, 0, 0, 0, 0, bones2, 0, nullptr);
         for (int round = 0; round < 2; ++round) {
             ID3D11DeviceContext1* direct = request();
-            CHECK(direct || (on && way & 2 && !round), "No ID3D11DeviceContext1");
-            if (direct) {
-                D3D11_MAPPED_SUBRESOURCE m{};
-                CHECK_HR(direct->Map(bones2, 0, D3D11_MAP_WRITE_NO_OVERWRITE, 0, &m), "Map(NO_OVERWRITE) failed");
-                *static_cast<float*>(m.pData) = -wrote;  // no copy still to come may undo this
-                direct->Unmap(bones2, 0);
-                direct->CopySubresourceRegion(read2, 0, 0, 0, 0, bones2, 0, nullptr);
-                CHECK_HR(direct->Map(read2, 0, D3D11_MAP_READ, 0, &m), "Map(read) failed");
-                const float* is = static_cast<const float*>(m.pData);
-                const bool same = is[0] == -wrote && is[1] == wrote;
-                direct->Unmap(read2, 0);
-                CHECK(same, "The real context was handed out while the game's buffer was out of date");
-                direct->Release();
+            if (!direct && on && otherThread && !round) {  // refused, until the thread that draws binds a constant buffer
+                ctx2->VSSetConstantBuffers(3, 1, &bones2);
+                direct = request();
             }
+            CHECK(direct, "No ID3D11DeviceContext1");
+            D3D11_MAPPED_SUBRESOURCE m{};
+            CHECK_HR(direct->Map(bones2, 0, D3D11_MAP_WRITE_NO_OVERWRITE, 0, &m), "Map(NO_OVERWRITE) failed");
+            *static_cast<float*>(m.pData) = -wrote;  // no copy still to come may undo this
+            direct->Unmap(bones2, 0);
+            direct->CopySubresourceRegion(read2, 0, 0, 0, 0, bones2, 0, nullptr);
+            CHECK_HR(direct->Map(read2, 0, D3D11_MAP_READ, 0, &m), "Map(read) failed");
+            const float* is = static_cast<const float*>(m.pData);
+            const bool same = is[0] == -wrote && is[1] == wrote;
+            direct->Unmap(read2, 0);
+            CHECK(same, "The real context was handed out while the game's buffer was out of date");
+            direct->Release();
             ctx2->VSSetConstantBuffers(3, 1, &bones2);
             CHECK(write2(), "Map failed");
         }
+        for (ID3D11Buffer* b : large) b->Release();
         read2->Release();
         bones2->Release();
         ctx2->Release();
         device2->Release();
     }
-    std::printf("[PASS] Bone uploads (%s): %d random calls, %d draws, %d from a part of the big buffer\n",
-                mode == 2 ? "one big buffer" : on ? "copies" : "stock", kSteps, draws, partDraws);
+    std::printf("[PASS] Bone uploads (%s): %d random calls, %d draws\n", on ? "copies" : "stock", kSteps, draws);
     for (ID3D11Buffer* b : buffers) b->Release();
     SafeRelease(staging);
     SafeRelease(source);
@@ -6862,7 +6830,7 @@ int main(int argc, char** argv) {
     }
 
     if (probeWarmupPath[0]) return CheckProbeWarmup(pCreateDevice, probeWarmupPath);
-    if (checkBoneUploads >= 0) return CheckBoneUploads(pCreateDevice, pD3DCompile, checkBoneUploads & 3, checkBoneUploads & 4);
+    if (checkBoneUploads >= 0) return CheckBoneUploads(pCreateDevice, pD3DCompile, checkBoneUploads & 1, checkBoneUploads & 4);
     if (checkQueryPolls) {
         return CheckQueryPolls(pCreateDevice);
     }

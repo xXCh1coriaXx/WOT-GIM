@@ -100,7 +100,11 @@ private:
     }
 
     void Settle(ID3D11DeviceContext* ctx, Source& s) {
-        if (!s.current || s.mapped) return;
+        if (s.mapped) return;
+        if (!s.current) {
+            if (Off()) WaitForCopy(ctx, s);  // put back while still on, without waiting
+            return;
+        }
         ID3D11Predicate* predicate = nullptr;  // the game may have told the graphics card to skip copies for now
         BOOL skipIf = FALSE;
         ctx->GetPredication(&predicate, &skipIf);
@@ -131,8 +135,10 @@ public:
     // What to bind in place of what the game binds.
     class Binding {
     public:
-        Binding(BoneUploads* uploads, Stage stage, UINT start, UINT count, ID3D11Buffer* const* buffers)
+        Binding(BoneUploads* uploads, ID3D11DeviceContext* ctx, Stage stage, UINT start, UINT count,
+                ID3D11Buffer* const* buffers)
             : m_use(buffers) {
+            if (uploads && uploads->Off()) uploads->Stop(ctx);
             if (!uploads || !buffers || start >= kSlots || count > kSlots - start) return;
             const UINT range = ((1u << count) - 1) << start;
             for (int i = 0, n = uploads->Count(); i < n; ++i) {
@@ -251,7 +257,7 @@ public:
     }
 
     // Before the game can use the buffers unseen. False: not yet. Only the thread that uses the context may put the
-    // game's buffers back, and does so after its next write.
+    // game's buffers back, and does so the next time it binds a constant buffer or ends a write.
     bool Disable(ID3D11DeviceContext* ctx) {
         __atomic_exchange_n(&m_off, 1, __ATOMIC_SEQ_CST);
         if (!m_thread || !ctx) return true;  // no write was moved yet, and none will be

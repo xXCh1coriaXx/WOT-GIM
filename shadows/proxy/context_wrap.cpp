@@ -288,7 +288,7 @@ void STDMETHODCALLTYPE ProxyContext::VSSetConstantBuffers(
     UINT StartSlot, UINT NumBuffers, ID3D11Buffer* const* ppConstantBuffers) {
     if (m_trackMud) m_trackMud->Flush(m_real);
     m_real->VSSetConstantBuffers(StartSlot, NumBuffers,
-        BoneUploads::Binding(m_boneUploads, BoneUploads::VS, StartSlot, NumBuffers, ppConstantBuffers));
+        BoneUploads::Binding(m_boneUploads, m_real, BoneUploads::VS, StartSlot, NumBuffers, ppConstantBuffers));
 }
 
 void STDMETHODCALLTYPE ProxyContext::PSSetShaderResources(
@@ -415,7 +415,7 @@ void STDMETHODCALLTYPE ProxyContext::PSSetConstantBuffers(
     UINT StartSlot, UINT NumBuffers, ID3D11Buffer* const* ppConstantBuffers) {
     if (m_trackMud) m_trackMud->Flush(m_real);
     m_real->PSSetConstantBuffers(StartSlot, NumBuffers,
-        BoneUploads::Binding(m_boneUploads, BoneUploads::PS, StartSlot, NumBuffers, ppConstantBuffers));
+        BoneUploads::Binding(m_boneUploads, m_real, BoneUploads::PS, StartSlot, NumBuffers, ppConstantBuffers));
 }
 
 void STDMETHODCALLTYPE ProxyContext::IASetInputLayout(ID3D11InputLayout* pInputLayout) {
@@ -478,7 +478,7 @@ void STDMETHODCALLTYPE ProxyContext::GSSetConstantBuffers(
     UINT StartSlot, UINT NumBuffers, ID3D11Buffer* const* ppConstantBuffers) {
     if (m_trackMud) m_trackMud->Flush(m_real);
     m_real->GSSetConstantBuffers(StartSlot, NumBuffers,
-        BoneUploads::Binding(m_boneUploads, BoneUploads::GS, StartSlot, NumBuffers, ppConstantBuffers));
+        BoneUploads::Binding(m_boneUploads, m_real, BoneUploads::GS, StartSlot, NumBuffers, ppConstantBuffers));
 }
 
 void STDMETHODCALLTYPE ProxyContext::GSSetShader(
@@ -909,7 +909,7 @@ void STDMETHODCALLTYPE ProxyContext::HSSetConstantBuffers(
     UINT StartSlot, UINT NumBuffers, ID3D11Buffer* const* ppConstantBuffers) {
     if (m_trackMud) m_trackMud->Flush(m_real);
     m_real->HSSetConstantBuffers(StartSlot, NumBuffers,
-        BoneUploads::Binding(m_boneUploads, BoneUploads::HS, StartSlot, NumBuffers, ppConstantBuffers));
+        BoneUploads::Binding(m_boneUploads, m_real, BoneUploads::HS, StartSlot, NumBuffers, ppConstantBuffers));
 }
 
 void STDMETHODCALLTYPE ProxyContext::DSSetShaderResources(
@@ -931,7 +931,7 @@ void STDMETHODCALLTYPE ProxyContext::DSSetConstantBuffers(
     UINT StartSlot, UINT NumBuffers, ID3D11Buffer* const* ppConstantBuffers) {
     if (m_trackMud) m_trackMud->Flush(m_real);
     m_real->DSSetConstantBuffers(StartSlot, NumBuffers,
-        BoneUploads::Binding(m_boneUploads, BoneUploads::DS, StartSlot, NumBuffers, ppConstantBuffers));
+        BoneUploads::Binding(m_boneUploads, m_real, BoneUploads::DS, StartSlot, NumBuffers, ppConstantBuffers));
 }
 
 void STDMETHODCALLTYPE ProxyContext::CSSetShaderResources(
@@ -961,7 +961,7 @@ void STDMETHODCALLTYPE ProxyContext::CSSetConstantBuffers(
     UINT StartSlot, UINT NumBuffers, ID3D11Buffer* const* ppConstantBuffers) {
     if (m_trackMud) m_trackMud->Flush(m_real);
     m_real->CSSetConstantBuffers(StartSlot, NumBuffers,
-        BoneUploads::Binding(m_boneUploads, BoneUploads::CS, StartSlot, NumBuffers, ppConstantBuffers));
+        BoneUploads::Binding(m_boneUploads, m_real, BoneUploads::CS, StartSlot, NumBuffers, ppConstantBuffers));
 }
 
 void STDMETHODCALLTYPE ProxyContext::VSGetConstantBuffers(

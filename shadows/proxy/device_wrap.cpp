@@ -257,7 +257,7 @@ bool ProxyDevice::StopLeavingOut() {
     m_sceneryShadow.Disable();
     m_repeatedUploads.Disable();
     if (m_boneUploads.Disable(m_immCtx ? m_immCtx->Real() : nullptr)) return true;
-    ProxyLog(1, "SpreadBoneUploads: refused that interface to another thread, until the next write");
+    ProxyLog(1, "SpreadBoneUploads: refused it to another thread for now, the game's buffers are not put back yet");
     return false;
 }
 
