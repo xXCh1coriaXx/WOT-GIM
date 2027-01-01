@@ -35,6 +35,7 @@ ProxyContext::ProxyContext(ProxyDevice* device, ID3D11DeviceContext* realContext
       m_trackMud(isImmediate && device && GetProxyConfig().enabled && GetProxyConfig().trackMud ? &device->TrackMud() : nullptr),
       m_trackBlur(isImmediate && device && GetProxyConfig().enabled && GetProxyConfig().trackBlur ? &device->TrackBlur() : nullptr),
       m_boneUploads(isImmediate && device && GetProxyConfig().enabled && GetProxyConfig().spreadBoneUploads ? &device->Bones() : nullptr),
+      m_wetAge(isImmediate && device && GetProxyConfig().enabled ? &device->WetAge() : nullptr),
       m_ownTankSSS(isImmediate && GetProxyConfig().ownTankSSS),
       m_dynAtlasBound(0),
       m_sssState(0),
@@ -321,6 +322,7 @@ void STDMETHODCALLTYPE ProxyContext::VSSetShader(
     m_lastVS = pVertexShader;
     if (m_trackMud) m_trackMud->BindShader(m_device->Real(), m_real, pVertexShader);
     if (m_trackBlur) m_trackBlur->BindShader(pVertexShader);
+    if (m_wetAge) m_wetAge->BindShader(pVertexShader);
     if (m_inShadowPass) {
         const bool before = m_frontCull;
         UpdateCasterCull(pVertexShader);
@@ -393,6 +395,9 @@ HRESULT STDMETHODCALLTYPE ProxyContext::Map(
     if (m_trackMud && MapType == D3D11_MAP_WRITE_DISCARD && SUCCEEDED(hr) && pMappedResource) {
         m_trackMud->Mapped(pResource, pMappedResource->pData);
     }
+    if (m_wetAge && MapType == D3D11_MAP_WRITE_DISCARD && SUCCEEDED(hr) && pMappedResource) {
+        m_wetAge->Mapped(pResource, pMappedResource->pData);
+    }
     return hr;
 }
 
@@ -406,6 +411,7 @@ void STDMETHODCALLTYPE ProxyContext::Unmap(ID3D11Resource* pResource, UINT Subre
         m_mappedPerViewData = nullptr;
     }
     if (m_isImmediate) m_device->Uploads().Unmapping(pResource, Subresource);
+    if (m_wetAge) m_wetAge->Unmapping(pResource);
     if (m_trackMud && m_trackMud->Unmapping(m_real, pResource)) return;
     if (m_boneUploads && m_boneUploads->Unmap(m_real, pResource, Subresource)) return;
     m_real->Unmap(pResource, Subresource);
@@ -878,6 +884,7 @@ void STDMETHODCALLTYPE ProxyContext::ExecuteCommandList(
         if (m_boneUploads) m_boneUploads->StateCleared();
         if (m_trackMud) m_trackMud->BindShader(m_device->Real(), m_real, nullptr);
         if (m_trackBlur) m_trackBlur->BindShader(nullptr);
+        if (m_wetAge) m_wetAge->BindShader(nullptr);
         if (m_isImmediate) m_device->EmptyPasses().EndFrame(m_real);
         if (m_isImmediate) m_device->GradingCopy().BindShader(nullptr);
         if (m_isImmediate) m_device->WaterSkip().EndFrame(m_real);
@@ -1199,6 +1206,7 @@ void STDMETHODCALLTYPE ProxyContext::ClearState() {
     if (m_isImmediate) m_device->FlushPasses(m_real);
     if (m_trackMud) m_trackMud->BindShader(m_device->Real(), m_real, nullptr);
     if (m_trackBlur) m_trackBlur->BindShader(nullptr);
+    if (m_wetAge) m_wetAge->BindShader(nullptr);
     FlushOwnTankSSS();
     ResetTrackedState();
     if (m_isImmediate && m_device) {

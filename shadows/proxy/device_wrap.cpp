@@ -193,6 +193,7 @@ ProxyDevice::~ProxyDevice() {
     m_sceneryShadow.Release();
     m_trackMud.Release();
     m_trackBlur.Release();
+    m_wetAge.Release();
     m_repeatedUploads.Clear();
     m_boneUploads.Release();
     m_fastTaa.Release();

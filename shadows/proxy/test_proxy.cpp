@@ -33,6 +33,7 @@
 
 #include "cinema.h"
 #include "track_mud_mesh.h"
+#include "wet_age.h"
 
 void ProxyLog(int, const char*, ...) {}
 
@@ -4519,6 +4520,126 @@ int CheckTrackBlur(MudRig& rig, PFN_D3DCompile pD3DCompile, bool on) {
     return 0;
 }
 
+struct WetAge {
+    double since, climb, high;
+    explicit WetAge(uint32_t v) : since((v & 0x3FFFF) / 1024.0), climb((v >> 18 & 255) / 16.0), high((v >> 26) / 63.0) {}
+};
+
+int CheckWetAge() {
+    const auto about = [](double a, double b, double off) { return std::fabs(a - b) <= off; };
+    // Two tanks at 60 frames per second: one drives out of .6 deep water within 2 s, the other stands in a ford.
+    wet_age::Clock clock;
+    double now = 100;
+    uint32_t left = 0, ford = 0;
+    const auto frames = [&](double seconds, const auto& depth, const auto& level) {
+        for (int i = 0, n = static_cast<int>(seconds * 60 + .5); i < n; ++i, now += 1 / 60.0) {
+            const float d = depth(i / 60.0), l = level(i / 60.0);
+            left = clock.Tick(d, l, now);
+            CHECK(clock.Tick(d, l, now) == left, "The parts of one tank differ");
+            ford = clock.Tick(.22f + .01f * static_cast<float>(std::sin(now)), .24f, now);
+        }
+        return 0;
+    };
+    const auto wet = [](double) { return .6f; };
+    if (frames(1, wet, wet)) return 1;
+    CHECK(WetAge(left).since == 0 && about(WetAge(left).climb, 0, .07) && about(WetAge(left).high, .6, .02), "A tank in deep water");
+    if (frames(2, [](double t) { return static_cast<float>(std::max(0., .6 - .3 * t)); }, wet)) return 1;
+    CHECK(about(WetAge(left).since, 0, .1) && about(WetAge(left).climb, 1.95, .1) && about(WetAge(left).high, .6, .02), "A tank on its way out");
+    const auto dry = [](double) { return 0.f; };
+    if (frames(5, dry, [](double t) { return static_cast<float>(.6 - .02 * t); })) return 1;
+    CHECK(about(WetAge(left).since, 5, .1) && about(WetAge(left).climb, 1.95, .1), "Five seconds after the water");
+    CHECK(WetAge(ford).since == 0 && about(WetAge(ford).high, .23, .03), "The tank in the ford got the other one's time");
+    if (frames(3, dry, [](double) { return .5f; })) return 1;
+    CHECK(about(WetAge(left).since, 5, .1), "Water runs on in a paused replay");
+    now += 4;  // out of view
+    left = clock.Tick(0, .44f, now);
+    CHECK(about(WetAge(left).since, 12, .2), "Time out of view does not count");
+    CHECK(!clock.Tick(0, .9f, now) && !clock.Tick(0, 0, now) && !clock.Tick(NAN, .5f, now), "Tanks of unknown age got one");
+
+    // As recorded in the game: depth moves in steps every quarter of a second, the last one from .16 to 0, and frames get lost.
+    clock = {};
+    now = 200;
+    const auto steps = [](double t) {
+        const double at = std::floor(t / .27) * .27;
+        return static_cast<float>(at < 1.4 ? std::min(.87, .13 + .55 * at) : at < 4 ? std::max(.16, .87 - .28 * (at - 1.4)) : 0);
+    };
+    const auto smooth = [](double t) { return static_cast<float>(t < 1.6 ? .12 + .45 * t : .84 - .02 * (t - 1.6)); };
+    WetAge before(0);
+    for (int i = 0; i < 12 * 60; ++i, now += 1 / 60.0) {
+        const double t = i / 60.0;
+        ford = clock.Tick(.22f, .24f, now);
+        if (i % 97 > 90) continue;
+        const WetAge is(clock.Tick(steps(t), smooth(t), now));
+        CHECK(is.high > 0 && is.since >= before.since && is.high >= before.high, "The time of a tank jumped");
+        before = is;
+    }
+    CHECK(about(before.since, 7.9, .35) && about(before.high, .87, .02), "Time after a way out in steps");
+    CHECK(WetAge(ford).since == 0 && about(WetAge(ford).high, .22, .02), "The tank in the ford lost its own time");
+
+    // How a hull tilted that drives at 5 m/s on level ground, then climbs a slope of .2 for 12 s. Another one drives across it.
+    wet_age::Ways ways;
+    wet_age::Way hull, other, earlier;
+    now = 300;
+    const auto drift = [](const wet_age::Way& w, double since) {  // the sum in wet_shading.hlsl, along z
+        double sum = w.push[1] * since;
+        for (int i = 0; i < 8; ++i) {
+            const double at = since - w.age + wet_age::Ways::kStep * (1 - i), ramp = std::min(std::max(at, 0.), wet_age::Ways::kStep);
+            sum += (ramp * ramp / (2 * wet_age::Ways::kStep) + std::max(at - wet_age::Ways::kStep, 0.)) * w.z[i];
+        }
+        return sum;
+    };
+    for (int i = 0; i < 16 * 60; ++i, now += 1 / 60.0) {
+        const double t = i / 60.0;
+        const float s = t < 4 ? 0 : std::sin(.2f), c = std::cos(t < 4 ? 0 : .2f);
+        float world[16] = {1, 0, 0, 0, 0, c, -s, 0, 0, s, c, 0, 100, 20, static_cast<float>(5 * t), 1};
+        earlier = hull;
+        CHECK(ways.Tick(world, i, now, &hull), "An upright hull has no way");
+        const float turned[16] = {0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, 0, 104, 20, static_cast<float>(5 * t), 1};
+        CHECK(ways.Tick(turned, i, now, &other), "Another hull has no way");
+        CHECK(hull.age >= 0 && hull.age < .46f, "The newest sample");
+        if (i == 230) CHECK(about(hull.push[0], 0, .01) && about(hull.push[1], -.1, .03) && about(other.push[1], -.1, .03), "The push of driving");
+        if (i > 250) {
+            // What ran a second ago stays where it is on the plate, whatever the tank does next. Gravity is added by the shader.
+            const auto moved = [&](const wet_age::Way& w, double since, double slope) { return drift(w, since + .5) - drift(w, since) + slope * .5; };
+            const double was = moved(earlier, 1, -std::tan(t - 1 / 60.0 < 4 ? 0 : .2)), is = moved(hull, 1 + 1 / 60.0, -std::tan(t < 4 ? 0 : .2));
+            CHECK(about(was, is, .002), "Water that ran already moved");
+        }
+        if (i == 280) CHECK(std::fabs(hull.z[0]) + std::fabs(hull.z[1]) > .1, "The slope left no bend");
+    }
+    float still = 0;
+    for (const float z : hull.z) still += std::fabs(z);
+    CHECK(still < .04f && about(hull.push[1], -.1, .03), "Twelve seconds on a slope still bend the water");
+    float world[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 100, 20, 70, 1};
+    CHECK(ways.Tick(world, 1, now += 1, &hull), "A hull has no way");
+    earlier = hull;
+    CHECK(ways.Tick(world, 1, now += 1, &hull) && hull.age == earlier.age, "Water bends on in a paused replay");
+    const wet_age::PackedWay packed = wet_age::Pack({{-.25f, .5f}, .25f, {.1f, -.1f, 0, 0, 0, 0, 0, 9}, {0, 0, 0, 0, -.005f}});
+    const uint32_t words[6] = {0x2000F000, 7717u << 16 | 0x4000, 0xEC14, 0x7F000000, 0, 0xFF};
+    CHECK(!memcmp(packed.words, words, sizeof(words)), "The packed tilt");
+    clock = {};
+    CHECK(!clock.Tick(0, .5f, now) && !clock.Tilt(), "A tank of unknown age has a tilt");
+    clock.Tick(.3f, .3f, now);
+    *clock.Tilt() = packed;
+    clock.Tick(.6f, .6f, now);
+    CHECK(!clock.Tilt()->words[1], "A tank got the tilt of another one");
+    clock.Tick(.3f, .3f, now);
+    CHECK(clock.Tilt()->words[1] == words[1], "The turret did not get the tilt of its hull");
+    world[5] = 0;
+    CHECK(!ways.Tick(world, 1, now, &hull), "A matrix without up got a way");
+
+    uint8_t code[96] = {};
+    const uint32_t chunk[] = {1, 36, 36, 1824, 1756, 16, 1188, 1192, 1196, 1324, 1592, 1596};
+    memcpy(code, "DXBC", 4);
+    memcpy(code + 28, chunk, 8);
+    memcpy(code + 36, "WGWA", 4);
+    memcpy(code + 40, chunk + 2, 40);
+    wet_age::Place place;
+    CHECK(wet_age::FindPlace(code, 80, &place) && place.size == 1824 && place.offset == 1756 && place.world == 16 && place.way[5] == 1596, "The chunk was not read");
+    CHECK(!wet_age::FindPlace(code, 78, &place) && !wet_age::FindPlace(code, 20, &place), "A cut chunk was read");
+    std::printf("[PASS] wet tanks: time since the water, and how they tilted\n");
+    return 0;
+}
+
 int CheckTrackMud(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompile, int expected) {
     MudRig rig;
     wchar_t shmName[64] = {};
@@ -6613,6 +6734,7 @@ int main(int argc, char** argv) {
     int checkBoneUploads = -1;  // SpreadBoneUploads, + 4 = measure
     int checkOwnTankSss = -1;
     int checkTrackMud = -1;
+    bool checkWetAge = false;
     int checkEmptyPasses = -1;
     bool checkTankShadow = false, checkSkyLight = false, waterStock = false, checkWaterSkip = false, checkCopies = false, checkScenery = false;
     bool checkFastSurfaces = false, checkTankProbe = false, checkShadingUpscale = false;
@@ -6710,6 +6832,8 @@ int main(int argc, char** argv) {
             checkEmptyPasses = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--check-own-tank-sss") == 0 && i + 1 < argc) {
             checkOwnTankSss = std::atoi(argv[++i]);
+        } else if (std::strcmp(argv[i], "--check-wet-age") == 0) {
+            checkWetAge = true;
         } else if (std::strcmp(argv[i], "--check-track-mud") == 0 && i + 1 < argc) {
             checkTrackMud = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--check-probe-warmup") == 0 && i + 1 < argc) {
@@ -6825,6 +6949,7 @@ int main(int argc, char** argv) {
     if (checkOwnTankSss >= 0) {
         return CheckOwnTankSss(pCreateDevice, pD3DCompile, checkOwnTankSss != 0);
     }
+    if (checkWetAge) return CheckWetAge();
     if (checkTrackMud >= 0) {
         return CheckTrackMud(pCreateDevice, pD3DCompile, checkTrackMud);
     }

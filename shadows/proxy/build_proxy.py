@@ -619,6 +619,7 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         PROXY_DIR / "track_mud.cpp",
         PROXY_DIR / "track_mud_mesh.cpp",
         PROXY_DIR / "track_blur.cpp",
+        PROXY_DIR / "wet_age.cpp",
         PROXY_DIR / "pass_checks.cpp",
         PROXY_DIR / "empty_pass.cpp",
         PROXY_DIR / "grading_copy.cpp",
@@ -682,6 +683,7 @@ def build_artifacts(zig: Path) -> tuple[Path, Path, Path]:
         str(PROXY_DIR / "shader_override.cpp"),
         str(PROXY_DIR / "scenery_detail.cpp"),
         str(PROXY_DIR / "track_mud_mesh.cpp"),
+        str(PROXY_DIR / "wet_age.cpp"),
         "-luser32",
         "-lkernel32",
         "-ldxgi",
@@ -1614,6 +1616,7 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
     run_cinema_test(out_dll, out_test, client)
     run_cinema_test(out_dll, out_test, client, overrides=True)
     run_own_tank_sss_test(out_dll, out_test)
+    run_cmd([str(out_test), "--check-wet-age"], cwd=out_test.parent)
     run_track_mud_test(out_dll, out_test)
     run_track_blur_test(out_dll, out_test, client)
     run_fast_taa_test(out_dll, out_test, client)

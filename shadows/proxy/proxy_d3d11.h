@@ -18,6 +18,7 @@
 #include "scenery_shadow.h"
 #include "track_blur.h"
 #include "track_mud.h"
+#include "wet_age.h"
 #include "unread_copy.h"
 #include "water_skip.h"
 #include "depth_redo.h"
@@ -189,6 +190,7 @@ public:
     unread_copy::Pass& UnreadCopy() { return m_unreadCopy; }
     track_mud::Pass& TrackMud() { return m_trackMud; }
     track_blur::Pass& TrackBlur() { return m_trackBlur; }
+    wet_age::Pass& WetAge() { return m_wetAge; }
     ID3D11Device* Real() const { return m_real; }
     scenery_shadow::Pass& SceneryShadow() { return m_sceneryShadow; }
     RepeatedUploads& Uploads() { return m_repeatedUploads; }
@@ -653,6 +655,7 @@ private:
     scenery_shadow::Pass m_sceneryShadow;
     track_mud::Pass m_trackMud;
     track_blur::Pass m_trackBlur;
+    wet_age::Pass m_wetAge;
     RepeatedUploads m_repeatedUploads;
     BoneUploads m_boneUploads;
     ssr_v34::Pass m_ssrV34;
@@ -976,6 +979,7 @@ private:
     track_mud::Pass* m_trackMud;  // null when off or on a deferred context
     track_blur::Pass* m_trackBlur;  // the same
     BoneUploads* m_boneUploads;     // the same
+    wet_age::Pass* m_wetAge;        // the same
     bool m_ownTankSSS;  // immediate context && GetProxyConfig().ownTankSSS
     template <class DrawFn> void DrawUnlessEmpty(DrawFn draw);
     uint8_t m_dynAtlasBound;  // bit 0 = PS t1, bit 1 = PS t2 bound to dynamic shadow atlas SRV

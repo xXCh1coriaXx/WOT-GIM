@@ -32,6 +32,7 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateVertexShader(
     const ProxyConfig& cfg = GetProxyConfig();
     if (cfg.enabled && cfg.trackMud) m_trackMud.RegisterVertexShader(pShaderBytecode, BytecodeLength, *ppVertexShader);
     if (cfg.enabled && cfg.trackBlur) m_trackBlur.RegisterVertexShader(pShaderBytecode, BytecodeLength, *ppVertexShader);
+    if (cfg.enabled) m_wetAge.RegisterVertexShader(pShaderBytecode, BytecodeLength, *ppVertexShader);
     if ((cfg.frontCullVsCount == 0 && cfg.zoomCullVsCount == 0 && !cfg.losslessGpuOpt) || !cfg.enabled) {
         return hr;
     }
