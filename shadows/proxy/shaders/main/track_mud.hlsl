@@ -236,6 +236,8 @@ Surface surface(uint index, Pick at, float4 texel, float detail, float patches, 
 }
 
 // Mud thins out to a film where it meets the metal: its colour fades into the part below, and the last crumbs end along the tile's height.
+// The pixel shaders ask for the early depth test because clip alone turns it off, which doubled the cost of a close track. Clipped crumbs
+// still write their depth, a few millimetres above the metal.
 float hold(VsOut i, float detail) {
     const float h = saturate(i.clear * 2.2 + (detail - .5) * .4);
     clip(h - .12);
@@ -258,6 +260,7 @@ PsOut output(VsOut i, Surface a, Surface b, float mix, float3 normal, float ao, 
 }
 
 // Close: parallax and slope from the tile's height.
+[earlydepthstencil]
 PsOut ps_near(VsOut i) {
     const float3 ln = normalize(i.localNormal), view = normalize(mul(i.rotation, i.eye)), a = abs(ln);
     const float facing = saturate(-dot(ln, view));
@@ -291,6 +294,7 @@ PsOut ps_near(VsOut i) {
 }
 
 // Farther away: colour only.
+[earlydepthstencil]
 PsOut ps_far(VsOut i) {
     const float3 ln = normalize(i.localNormal), p = i.local + i.aoWetSeed.z * 7, a = abs(ln), dx = ddx(p), dy = ddy(p);
     const Pick at = pick((noise(p * 6.3 + 31) - .5) * 1.4 + .5, i.aoWetSeed.x, i.right);
