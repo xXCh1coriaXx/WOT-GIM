@@ -42,6 +42,7 @@ struct VsIn {
     float4 normalAo : NORMAL;
     float4 anchorBirth : ANCHOR;  // millimetres / 127, amount
     uint4 seedBone : SEED;  // z = 10 + millimetres past the end of the link or the outer face of the wheel, w = above the link
+    float4 clear : CLEAR;     // distance to bare metal at the amounts .1, .4, .7 and 1, 1 = 3 cm
 #ifdef LINK
     float3 dir : TEXCOORD7;
     float3 centre : TEXCOORD8;
@@ -53,6 +54,7 @@ struct VsOut {
     float3 local : LOCAL;
     float3 localNormal : NORMAL;
     float3 aoWetSeed : AO;
+    float clear : CLEAR;  // distance to bare metal, 1 = 3 cm
     float3 prevClip : VELOCITY;
     float3x3 rotation : ROTATION;
     float3 eye : EYE;
@@ -72,9 +74,16 @@ float3 cameraPosition() {
     return float3(dot(d, cross(b, c)), dot(a, cross(d, c)), dot(a, cross(b, d))) / dot(a, cross(b, c));
 }
 
-// A chunk grows out of its anchor under the surface. The growth curve matches kGrowSpan and kBucketStart in track_mud_mesh.h.
+// Distance to bare metal at this amount, 1 = 3 cm.
+float clearance(VsIn i, float amount) {
+    const float at = saturate((amount - .1) / .9) * 3;
+    return dot(i.clear, saturate(1 - abs(at - float4(0, 1, 2, 3))));
+}
+
+// A chunk grows out of its anchor under the surface, and gets thinner toward its edge. The growth curve matches kGrowSpan and
+// kBucketStart in track_mud_mesh.h.
 float3 grown(VsIn i, float3 normal, float amount) {
-    const float g = pow(saturate((amount - i.anchorBirth.w) / 0.25), 0.6);
+    const float g = pow(saturate((amount - i.anchorBirth.w) / 0.25), 0.6) * lerp(.4, 1, smoothstep(0, .35, clearance(i, amount)));
     return i.pos + i.anchorBirth.xyz * 0.127 * (1 - g) + normal * (shape.x * g);
 }
 
@@ -92,7 +101,7 @@ float behindCover(float4 clip, float3 eye, float k) {
     return clip.z - k / (1 + k) * (viewProj[3].z - viewProj[3].w * dot(z, w) / dot(w, w));
 }
 
-VsOut finish(VsIn i, float3 normal, float3 worldPos, float3 prevPos, float3x3 rotation, float wet, float3 outward, float3 at, uint right) {
+VsOut finish(VsIn i, float amount, float3 normal, float3 worldPos, float3 prevPos, float3x3 rotation, float wet, float3 outward, float3 at, uint right) {
     VsOut o;
     o.right = right;
     o.pos = worldPos.x * viewProj[0] + worldPos.y * viewProj[1] + worldPos.z * viewProj[2] + viewProj[3];
@@ -104,7 +113,14 @@ VsOut finish(VsIn i, float3 normal, float3 worldPos, float3 prevPos, float3x3 ro
     if (i.seedBone.w) cover = max(cover, pastTrack(o.eye, rotation[1], i.seedBone.w * .001 - .010 + at.y - i.pos.y));
     if (cover > 0) o.pos.z = behindCover(o.pos, o.eye, cover);
     o.rotation = rotation;
-    o.localNormal = normal;
+    o.clear = min(clearance(i, amount), length(i.anchorBirth.xyz) * 12);
+    // The steep edge of a clump turns to the metal's own direction, or it would show as a dark outline.
+#ifdef LINK
+    const float3 metal = -i.anchorBirth.xyz / max(length(i.anchorBirth.xyz), 1e-4);
+#else
+    const float3 metal = float3(i.anchorBirth.x ? -sign(i.anchorBirth.x) : side, 0, 0);  // out of the disc, on either face
+#endif
+    o.localNormal = normalize(lerp(metal, normal, smoothstep(0, .8, o.clear)) + 1e-4);
     o.local = i.pos;  // the full-grown place, so the pattern does not swim while a chunk grows
     o.aoWetSeed = float3(i.normalAo.w, wet, i.seedBone.x / 255.0);
     return o;
@@ -125,7 +141,7 @@ VsOut vs_link(VsIn i) {
     const float3 pw = q.x * prevWorld[0].xyz + was.x * prevWorld[1].xyz + was.y * prevWorld[2].xyz + prevWorld[3].xyz;
     const float3x3 link = {1, 0, 0, 0, -t.x, t.y, 0, -t.y, -t.x};
     const float3x3 body = {normalize(world[0].xyz), normalize(world[1].xyz), normalize(world[2].xyz)};
-    return finish(i, normal, w, pw, mul(link, body), state.z, body[0], p, 0);
+    return finish(i, state.x, normal, w, pw, mul(link, body), state.z, body[0], p, 0);
 }
 #else
 VsOut vs_wheel(VsIn i) {
@@ -135,7 +151,7 @@ VsOut vs_wheel(VsIn i) {
     const uint a = i.seedBone.y, b = a + int(world[0].x);
     const float3 w = float3(dot(bone[a], p), dot(bone[a + 1], p), dot(bone[a + 2], p));
     const float3 pw = float3(dot(bone[b], p), dot(bone[b + 1], p), dot(bone[b + 2], p));
-    return finish(i, normal, w, pw, transpose(float3x3(bone[a].xyz, bone[a + 1].xyz, bone[a + 2].xyz)), right ? state.w : state.z,
+    return finish(i, right ? state.y : state.x, normal, w, pw, transpose(float3x3(bone[a].xyz, bone[a + 1].xyz, bone[a + 2].xyz)), right ? state.w : state.z,
                   float3(bone[a].x, bone[a + 1].x, bone[a + 2].x), p.xyz, right);
 }
 #endif
@@ -175,7 +191,7 @@ Pick pick(float noise, float ao, uint right) {
     o.above = high - k < k - low;
     const float border = o.above ? high : low;
     o.next = min(o.above ? dot(cut < border + 1e-4, 1) : dot(cut < border - 1e-4, 1), 4);
-    o.border = saturate(abs(k - border) * 10);
+    o.border = saturate(abs(k - border) * 5);
     o.k = k;
     o.snow = cut.w;
     return o;
@@ -184,7 +200,7 @@ Pick pick(float noise, float ao, uint right) {
 // How much of `next` shows. Its clods end where the soil's own height says so, not along a soft line.
 float share(Pick p, float detail) {
     const float s = .5 - .5 * p.border;
-    return saturate(s + (p.above ? 1 : -1) * (detail - .5) * .9 * (1 - p.border));
+    return saturate(s + (p.above ? 1 : -1) * (detail - .5) * .6 * (1 - p.border));
 }
 
 float4 tile(Layer l, float2 uv, float2 gx, float2 gy) {
@@ -211,7 +227,7 @@ Surface surface(uint index, Pick at, float4 texel, float detail, float patches, 
     const float wetPatch = saturate((.55 - patches) * 4 + .2) * l.gloss.z * saturate(ao * 1.6);
     Surface s;
     s.colour = lerp(l.colA.rgb, l.colB.rgb, t) * lerp(1, .75 + .5 * detail, l.edge.y);
-    s.colour *= lerp(1, clamp(texel.rgb / l.mean.rgb, .4, 1.7) * (1 + high * .5), l.colB.w);
+    s.colour *= lerp(1, clamp(texel.rgb / l.mean.rgb, .55, 1.45) * (1 + high * .3), l.colB.w);
     if (index == 4 && at.snow > .002) s.colour *= lerp(1, float3(.90, .84, .76), saturate(at.snow * 1.2 - at.k + .42));  // snow near dirt
     s.colour *= lerp(l.edge.z, 1, saturate(ao * 1.35)) * (1 - wetPatch * l.misc.y);
     s.gloss = lerp(lerp(l.gloss.x, l.gloss.y, t), l.gloss.w, wetPatch);
@@ -219,13 +235,21 @@ Surface surface(uint index, Pick at, float4 texel, float detail, float patches, 
     return s;
 }
 
-PsOut output(VsOut i, Surface a, Surface b, float mix, float3 normal, float ao) {
+// Mud thins out to a film where it meets the metal: its colour fades into the part below, and the last crumbs end along the tile's height.
+float hold(VsOut i, float detail) {
+    const float h = saturate(i.clear * 2.2 + (detail - .5) * .4);
+    clip(h - .12);
+    return smoothstep(.05, 1, h);
+}
+
+PsOut output(VsOut i, Surface a, Surface b, float mix, float3 normal, float ao, float hold) {
     PsOut o;
+    ao = lerp(1, ao, hold);  // no dark rim around a film
     const float wet = i.aoWetSeed.y;
     const float id = head.w != 0 ? (head.z != 0 ? 133 : 132) : (head.z != 0 ? 5 : 4);
     o.material = float4(lerp(a.metal, b.metal, mix), lerp(lerp(a.gloss, b.gloss, mix), .72, wet * .8), 0, id * .003922);
     o.normal = float4(normal * .5 + .5, 1 - saturate(ao * 1.1));
-    o.albedo = float4(lerp(a.colour, b.colour, mix) * lerp(1, .55, wet), 0);
+    o.albedo = float4(lerp(a.colour, b.colour, mix) * lerp(1, .55, wet), hold);  // blended by its alpha
     // The game's own shaders leave this at zero while g_writeGBufferVelocityBranch is off, as it is in battle. Its temporal filter reads it
     // all the same, and without it mud on a running track smears into fur.
     o.velocity = float4(i.pos.xy * jitter.zw - i.prevClip.xy / i.prevClip.z, 0, 0);
@@ -263,7 +287,7 @@ PsOut ps_near(VsOut i) {
     const float3 n = normalize(mul(normalize(ln - g), i.rotation));
 
     const float patches = noise2(p * shape.y), ao = i.aoWetSeed.x * saturate(1 + (lerp(A.a, B.a, mix) - .5) * 1.1 * close);
-    return output(i, surface(at.near, at, A, detail, patches, ao), surface(at.next, at, B, detail, patches, ao), mix, n, ao);
+    return output(i, surface(at.near, at, A, detail, patches, ao), surface(at.next, at, B, detail, patches, ao), mix, n, ao, hold(i, lerp(A.a, B.a, mix)));
 }
 
 // Farther away: colour only.
@@ -277,5 +301,5 @@ PsOut ps_far(VsOut i) {
     float4 B = A;
     [branch] if (mix > 0) B = triplanar(layers[at.next], p, dx, dy, weight, layers[at.next].noiseP.w);
     const float patches = noise(p * shape.y) * .8 + .1, ao = i.aoWetSeed.x * saturate(1 + (lerp(A.a, B.a, mix) - .5) * .8);
-    return output(i, surface(at.near, at, A, A.a, patches, ao), surface(at.next, at, B, B.a, patches, ao), mix, normalize(mul(ln, i.rotation)), ao);
+    return output(i, surface(at.near, at, A, A.a, patches, ao), surface(at.next, at, B, B.a, patches, ao), mix, normalize(mul(ln, i.rotation)), ao, hold(i, lerp(A.a, B.a, mix)));
 }

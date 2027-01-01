@@ -3619,6 +3619,7 @@ struct MudRig {
     ID3D11Buffer *vb[2] = {}, *ib[2] = {}, *instances = nullptr;
     ID3D11Buffer *globals[2] = {}, *frame = nullptr, *view = nullptr, *bones = nullptr;
     ID3D11RasterizerState* raster = nullptr;
+    ID3D11BlendState* blend = nullptr;
     ID3D11Texture2D *target[3] = {}, *staging = nullptr;
     ID3D11RenderTargetView* rtv[3] = {};
     HANDLE mapping = nullptr;
@@ -3669,6 +3670,7 @@ struct MudRig {
         SafeRelease(view);
         SafeRelease(bones);
         SafeRelease(raster);
+        SafeRelease(blend);
         SafeRelease(staging);
         SafeRelease(ctx);
         SafeRelease(device);
@@ -3687,6 +3689,8 @@ constexpr float kMudBar = .05f;            // the links' highest bar, below the 
 
 struct MudPicture {
     int stock = 0, clumps = 0, skirt = 0;
+    int faded = 0;    // clumps through which the game's magenta part shows
+    int rim[2] = {};  // solid and faded clumps that touch the game's part
     float dirt = -1;  // the game's own dirt amount as its shader saw it
     std::vector<uint8_t> albedo;  // alpha 0 where there is nothing
 
@@ -3824,6 +3828,8 @@ int MudDraw(MudRig& rig, bool wheels, bool dissolve, bool colourPass, MudPicture
     const D3D11_VIEWPORT viewport = {0, 0, kMudSize, kMudSize, 0, 1};
     ctx->RSSetViewports(1, &viewport);
     ctx->RSSetState(rig.raster);
+    const float factor[4] = {.1f, .2f, .3f, .4f};
+    ctx->OMSetBlendState(rig.blend, factor, 0x0fu);
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     const UINT stride = wheels ? 40 : 32, instanceStride = 36, zero = 0;
     if (!wheels) {
@@ -3940,7 +3946,12 @@ int MudDraw(MudRig& rig, bool wheels, bool dissolve, bool colourPass, MudPicture
     ctx->PSGetShaderResources(20, 2, srv);
     ctx->PSGetSamplers(10, 1, &sampler);
     ctx->RSGetState(&raster);
-    const bool same = vs == rig.vs[k] && ps == rig.ps && layout == rig.layout[k] && vb == rig.vb[k] && gotStride == stride && ib == rig.ib[k] &&
+    ID3D11BlendState* blend = nullptr;
+    float gotFactor[4] = {};
+    UINT mask = 0;
+    ctx->OMGetBlendState(&blend, gotFactor, &mask);
+    const bool same = blend == rig.blend && !std::memcmp(gotFactor, factor, sizeof(factor)) && mask == 0x0fu &&
+                      vs == rig.vs[k] && ps == rig.ps && layout == rig.layout[k] && vb == rig.vb[k] && gotStride == stride && ib == rig.ib[k] &&
                       format == DXGI_FORMAT_R16_UINT && (wheels || (instances == rig.instances && gotInstanceStride == 36)) && !cb[0] && !cb[1] &&
                       !srv[0] && !srv[1] && !sampler && raster == rig.raster;
     SafeRelease(vs);
@@ -3955,6 +3966,7 @@ int MudDraw(MudRig& rig, bool wheels, bool dissolve, bool colourPass, MudPicture
     SafeRelease(srv[1]);
     SafeRelease(sampler);
     SafeRelease(raster);
+    SafeRelease(blend);
     CHECK(same, "Track mud left its own state bound");
 
     if (rig.skirt) {
@@ -3988,10 +4000,23 @@ int MudDraw(MudRig& rig, bool wheels, bool dissolve, bool colourPass, MudPicture
             out.dirt = material[0] / 255.f;
         } else if (material[3] || albedo[0] || albedo[1] || albedo[2]) {
             ++out.clumps;
+            out.faded += std::min(albedo[0], albedo[2]) > albedo[1] + 40;
         }
     }
     out.albedo = pixels[1];
     for (size_t i = 0; i < pixels[1].size(); i += 4) out.albedo[i + 3] = pixels[0][i + 3] || pixels[1][i] ? 255 : 0;
+    const auto at = [&](int x, int y) { return &pixels[1][(static_cast<size_t>(y) * kMudSize + x) * 4]; };
+    const auto stock = [&](int x, int y) { return at(x, y)[0] == 255 && at(x, y)[1] == 0 && at(x, y)[2] == 255; };
+    const int size = static_cast<int>(kMudSize);
+    for (int y = 1; y < size - 1; ++y) {
+        for (int x = 1; x < size - 1; ++x) {
+            const uint8_t* p = at(x, y);
+            if (stock(x, y) || !(p[0] || p[1] || p[2])) continue;
+            bool beside = false;
+            for (int k = 0; k < 9 && !beside; ++k) beside = stock(x + k % 3 - 1, y + k / 3 - 1);
+            out.rim[std::min(p[0], p[2]) > p[1] + 40] += beside;
+        }
+    }
     CHECK(out.stock > (rig.skirt ? -1 : rig.aside ? 50 : 1000), "The game's own track or wheels are missing");
     return 0;
 }
@@ -4311,6 +4336,8 @@ int CheckTrackMud(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompil
     rd.CullMode = D3D11_CULL_NONE;
     rd.DepthClipEnable = TRUE;
     CHECK_HR(rig.device->CreateRasterizerState(&rd, &rig.raster), "Rasterizer state failed");
+    const CD3D11_BLEND_DESC opaque(D3D11_DEFAULT);
+    CHECK_HR(rig.device->CreateBlendState(&opaque, &rig.blend), "Blend state failed");
     D3D11_TEXTURE2D_DESC td = {kMudSize, kMudSize, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
     for (int i = 0; i < 3; ++i) {
         CHECK_HR(rig.device->CreateTexture2D(&td, nullptr, &rig.target[i]), "Target failed");
@@ -4391,12 +4418,20 @@ int CheckTrackMud(PFN_D3D11CreateDevice pCreateDevice, PFN_D3DCompile pD3DCompil
     CHECK(MudLastStatus() == "Track mud status: drawing", "The log does not tell that mud is drawn");
     CHECK(now[0].dirt == 1 && now[1].dirt == 1, "Dirty tracks lost the game's dirt");
     const int full = now[0].clumps;
+    std::printf("Track mud: %d of %d link and %d of %d wheel pixels fade at full amount\n", now[0].faded, now[0].clumps, now[1].faded, now[1].clumps);
+    for (const MudPicture& picture : now) CHECK(picture.faded < picture.clumps / 2, "Thick mud is see-through");
     if (CheckMudSkirt(rig) || CheckMudVelocity(rig)) return 1;
 
     Sleep(40);  // ticks last up to 16 ms
     MudPublish(rig, .4f, 1);
     if (draw()) return 1;
     CHECK(now[0].clumps < full && now[0].clumps > 0, "Less mud did not draw less");
+    std::printf("Track mud: %d of %d link and %d of %d wheel pixels fade into the metal\n", now[0].faded, now[0].clumps, now[1].faded, now[1].clumps);
+    for (const MudPicture& picture : now) {
+        const float faded = static_cast<float>(picture.rim[1]) / std::max(picture.faded, 1), solid = static_cast<float>(picture.rim[0]) / std::max(picture.clumps - picture.faded, 1);
+        std::printf("Track mud: %.0f %% of the faded and %.0f %% of the solid pixels lie beside the metal\n", faded * 100, solid * 100);
+        CHECK(picture.faded > picture.clumps / 50 && faded > solid * 1.5f, "Clumps do not fade out where they meet the metal");
+    }
     CHECK(std::fabs(now[0].dirt - .4f) < .01f && std::fabs(now[1].dirt - .4f) < .01f, "The game's dirt does not follow the amount");
     if (draw(true)) return 1;
     CHECK(now[0].clumps == 0 && now[1].clumps == 0, "A dissolving tank kept its clumps");

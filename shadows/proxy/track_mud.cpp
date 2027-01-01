@@ -29,6 +29,7 @@ constexpr uint32_t kStaleMs = 2000, kExtrapolateMs = 200, kRollGapMs = 500, kRel
 constexpr uint32_t kReportMs = 1000, kStatusHoldMs = 5000;
 constexpr uint32_t kMaxCapture = 8u << 20;
 
+constexpr uint32_t kAlbedo = 2;  // its place in the game's G-buffer
 constexpr uint32_t kTileMagic = 0x54544757u;  // "WGTT", written by shadows/track_mud_tiles.py
 constexpr uint32_t kTileVersion = 2u, kTiles = 7u;
 constexpr uint32_t kTileSize = 1024, kTileMips = 11, kTileHeights = 256 * 256, kTileBytes = 1398128;
@@ -50,8 +51,8 @@ constexpr Look kLooks[] = {
     {{.620f, .670f, .740f, 0}, {.900f, .920f, .940f, .6f}, {.22f, .16f, .25f, .42f}, {420, .55f, 13, 4.5f}, {.40f, .22f, .55f, .005f}, {0, .04f, 0, .003f}},
     {{.270f, .215f, .155f, 0}, {.560f, .465f, .360f, .8f}, {.07f, .04f, .04f, .14f}, {700, 1.0f, 15, 4.5f}, {.70f, .50f, .28f, .006f}, {0, .04f, 0, .003f}},
     {{.200f, .160f, .115f, 0}, {.330f, .265f, .195f, 1}, {.22f, .16f, .30f, .42f}, {420, .55f, 13, 5.8f}, {.60f, .40f, .55f, .005f}, {0, .04f, 0, .003f}},
-    {{.170f, .155f, .090f, 0}, {.325f, .305f, .165f, .85f}, {.13f, .08f, .15f, .30f}, {380, 1.2f, 11, 2.6f}, {.60f, .70f, .38f, .009f}, {0, .12f, 0, .003f}},
-    {{.245f, .248f, .245f, 0}, {.505f, .510f, .500f, .85f}, {.10f, .05f, .06f, .20f}, {380, 1.2f, 11, 3.4f}, {.60f, .45f, .40f, .010f}, {0, .06f, 0, .003f}},
+    {{.180f, .166f, .095f, 0}, {.300f, .282f, .152f, .60f}, {.13f, .08f, .15f, .30f}, {380, 1.2f, 11, 3.4f}, {.45f, .40f, .38f, .005f}, {0, .12f, 0, .003f}},
+    {{.262f, .264f, .258f, 0}, {.425f, .428f, .416f, .60f}, {.10f, .05f, .06f, .20f}, {380, 1.2f, 11, 4.6f}, {.45f, .30f, .40f, .006f}, {0, .06f, 0, .003f}},
 };
 static_assert(sizeof(kLooks) / sizeof(kLooks[0]) == kTiles, "one look per tile");
 
@@ -177,10 +178,11 @@ const D3D11_INPUT_ELEMENT_DESC kLinkLayout[] = {
     {"NORMAL", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0},
     {"ANCHOR", 0, DXGI_FORMAT_R8G8B8A8_SNORM, 0, 16, D3D11_INPUT_PER_VERTEX_DATA, 0},
     {"SEED", 0, DXGI_FORMAT_R8G8B8A8_UINT, 0, 20, D3D11_INPUT_PER_VERTEX_DATA, 0},
+    {"CLEAR", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, 24, D3D11_INPUT_PER_VERTEX_DATA, 0},
     {"TEXCOORD", 7, DXGI_FORMAT_R32G32B32_FLOAT, kInstanceSlot, 0, D3D11_INPUT_PER_INSTANCE_DATA, 1},
     {"TEXCOORD", 8, DXGI_FORMAT_R32G32B32_FLOAT, kInstanceSlot, 12, D3D11_INPUT_PER_INSTANCE_DATA, 1},
 };
-constexpr UINT kWheelElements = 4;
+constexpr UINT kWheelElements = 5;
 
 struct Built {
     volatile LONG state = 0;  // 0 not asked for, 1 queued, 2 mesh waits for upload, 3 usable, 4 failed
@@ -306,6 +308,11 @@ struct State {
         ID3D11RasterizerState* culled;
     } raster[4] = {};
     uint32_t nextRaster = 0;
+    struct Blend {
+        ID3D11BlendState* game;
+        ID3D11BlendState* faded;
+    } blend[4] = {};
+    uint32_t nextBlend = 0;
 
     // Status: how far a draw has got in this battle, and what the log says
     struct Progress {
@@ -327,6 +334,10 @@ struct State {
         for (Raster& r : raster) {
             SafeRelease(r.game);
             SafeRelease(r.culled);
+        }
+        for (Blend& b : blend) {
+            SafeRelease(b.game);
+            SafeRelease(b.faded);
         }
         SafeRelease(constants);
         SafeRelease(sampler);
@@ -887,6 +898,27 @@ struct State {
         r = {game, culled};
         return culled;
     }
+
+    // The game's state, null for the default one, but the colour fades into the part below by its alpha. The target's alpha stays 0.
+    ID3D11BlendState* Faded(ID3D11BlendState* game) {
+        for (const Blend& b : blend) {
+            if (b.faded && b.game == game) return b.faded;
+        }
+        D3D11_BLEND_DESC desc = CD3D11_BLEND_DESC(D3D11_DEFAULT);
+        if (game) game->GetDesc(&desc);
+        if (!desc.IndependentBlendEnable) std::fill_n(desc.RenderTarget + 1, 7, desc.RenderTarget[0]);
+        desc.IndependentBlendEnable = TRUE;
+        desc.RenderTarget[kAlbedo] = {TRUE, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_OP_ADD, D3D11_BLEND_ZERO, D3D11_BLEND_ZERO,
+                                      D3D11_BLEND_OP_ADD, desc.RenderTarget[kAlbedo].RenderTargetWriteMask};
+        ID3D11BlendState* faded = nullptr;
+        if (FAILED(device->CreateBlendState(&desc, &faded))) return nullptr;
+        Blend& b = blend[nextBlend++ % ARRAYSIZE(blend)];
+        SafeRelease(b.game);
+        SafeRelease(b.faded);
+        if (game) game->AddRef();
+        b = {game, faded};
+        return faded;
+    }
 };
 
 void Pass::RegisterVertexShader(const void* code, SIZE_T size, ID3D11VertexShader* shader) {
@@ -1181,8 +1213,13 @@ void Pass::AfterDrawSlow(ID3D11DeviceContext* ctx, UINT indexCount, UINT instanc
         ID3D11RasterizerState* gameRaster = nullptr;
         ctx->RSGetState(&gameRaster);
         ID3D11RasterizerState* culled = state.Culled(gameRaster);
+        ID3D11BlendState* gameBlend = nullptr;
+        FLOAT blendFactor[4];
+        UINT sampleMask = 0;
+        ctx->OMGetBlendState(&gameBlend, blendFactor, &sampleMask);
+        ID3D11BlendState* faded = state.Faded(gameBlend);
         D3D11_MAPPED_SUBRESOURCE mapped = {};
-        if (culled && SUCCEEDED(ctx->Map(state.constants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+        if (culled && faded && SUCCEEDED(ctx->Map(state.constants, 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
             memcpy(mapped.pData, &c, sizeof(c));
             ctx->Unmap(state.constants, 0);
 
@@ -1212,6 +1249,7 @@ void Pass::AfterDrawSlow(ID3D11DeviceContext* ctx, UINT indexCount, UINT instanc
             ctx->PSSetShaderResources(20, 1, &state.tiles);
             ctx->PSSetSamplers(10, 1, &state.sampler);
             ctx->RSSetState(culled);
+            ctx->OMSetBlendState(faded, blendFactor, sampleMask);
             if (link) {
                 // Every nth link shares a deposit: one draw per deposit that steps over n instances at a time.
                 // Counting starts at the link that was first when the track was first seen, so there are up to two runs.
@@ -1238,6 +1276,7 @@ void Pass::AfterDrawSlow(ID3D11DeviceContext* ctx, UINT indexCount, UINT instanc
                 }
             }
 
+            ctx->OMSetBlendState(gameBlend, blendFactor, sampleMask);
             ctx->RSSetState(gameRaster);
             ctx->PSSetSamplers(10, 1, &gameSampler);
             ctx->PSSetShaderResources(20, 1, &gameTiles);
@@ -1257,6 +1296,7 @@ void Pass::AfterDrawSlow(ID3D11DeviceContext* ctx, UINT indexCount, UINT instanc
             SafeRelease(gameSampler);
         }
         SafeRelease(gameRaster);
+        SafeRelease(gameBlend);
     }
     SafeRelease(vb);
     SafeRelease(ib);
