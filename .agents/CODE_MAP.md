@@ -7,7 +7,7 @@ core/errors.py: ErrorCode:8,GimError:24,+7
 core/migrations.py: normalize_shadows:29,migrate_config_dict:119,+2
 core/planner.py: particle_override_conflicts:81,core_archive_matches:142,+13
 core/publish.py: Package:43,meta_owner:49,+12
-core/recipe.py: core_shader_members:62,client_matches_manifest:68,+2
+core/recipe.py: core_shader_members:63,client_matches_manifest:69,+2
 core/schema.py: shadow_int:50,repair_shadows:63,+1
 core/storage.py: migrate_storage_folders:71,finalize_storage_migration_cleanup:243
 core_recipe.py: texture_rules:33,engine_settings:72,+1
@@ -42,7 +42,7 @@ setup_assistant.py: directml_version:55,webview2_version:77,+5
 types.py: ShadowsConfig:6,Config:31,+2
 unified_core.py: main:110
 uninstall_restore.py: read_applied_clients:11,drop_undo_files:22,+1
-verify_unified.py: get_git_info:93,get_unified_status:643,+2
+verify_unified.py: get_git_info:94,get_unified_status:644,+2
 worker.py: build_parser:1104,main:1181
 
 ## textures/scripts/
@@ -70,7 +70,7 @@ wot_lock.py: mutation_lock:14,remove_stale_build_temp_files:43
 
 ## shadows/
 asm_kernel.py: patch_asm_dxbc:122,patch_dynamic_dxbc:151,+2
-build.py: package_recipe:61,EffectSpec:75,+15
+build.py: package_recipe:62,EffectSpec:76,+15
 cpu_opt/build_cpu_opt.py: verify_cpu_opt_pe:36,build_artifacts:61,+7
 effect.py: extract_stages:87,replace_stages:92
 exe_patches.py: split_lambdas:79,BinaryInspection:164,+3
@@ -85,9 +85,10 @@ resource_probe.py: compile_resource_probe:43
 shadow_kernel.py: FilterRegisters:41,StockLayout:62,+3
 trace_analyze.py: fnv1a64:7,dxbc_blobs:14
 track_mud_tiles.py: make_tiles:87,file_header:94,+1
-validate_shader.py: check_bindings:31,shader_validator:37
-wet_shading.py: is_wet:330,patch_wet_dxbc:345
+validate_shader.py: check_bindings:32,shader_validator:38
+wet_shading.py: has_place:345,is_chassis:355,+4
 wet_tanks.py: soak_preset:31,make_wet_tank_presets:61
+wet_textures.py: water_heights:25,add_water:47,+1
 
 ## frame_inspector/
 frame.py: Problem:37,frames_folder:53,+16

@@ -57,6 +57,7 @@ from textures.scripts.verify_mod import (  # noqa: E402
 from unified.core.recipe import CLIENT_SPECIFIC_KEYS, client_matches_manifest, core_shader_members, effective_core_shadows  # noqa: E402
 from shadows.foam_textures import FOAM_MEMBERS  # noqa: E402
 from shadows.wet_tanks import WET_PRESETS  # noqa: E402
+from shadows.wet_textures import DIRT_MEMBERS  # noqa: E402
 from unified.core.schema import VFS_FEATURE_KEYS as _VFS_FEATURE_KEYS, shadow_int  # noqa: E402
 from unified.unified_core import (  # noqa: E402
     ATTACHMENT_WOTMOD,
@@ -877,6 +878,11 @@ def _check_unified_core(
                 required |= foam
             elif foam & names:
                 return False, f"{CORE_WOTMOD} still holds foam textures that are switched off. Apply to rebuild it."
+            dirt = {f"res/{member}" for members in DIRT_MEMBERS.values() for member in members}
+            if shadows["wet_tank_shading"]:
+                required |= dirt
+            elif dirt & names:
+                return False, f"{CORE_WOTMOD} still holds wet tank textures that are switched off. Apply to rebuild it."
             # Shaders must match the switches exactly, on or off; anything else is left from an older build.
             expected_shaders = {f"res/{member}" for member in core_shader_members(shadows)}
             required |= expected_shaders

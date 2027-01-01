@@ -40,22 +40,18 @@ Shipped to new, water pixels only. Flicker: frame-to-frame change after TAA over
 
 ## Realistic wet tanks
 
-`wet_tank_shading`, off by default. `shadows/wet_shading.py` patches the pixel shaders with a wet block in 15 `PBS_tank*.10` effects and `PBS_wheel_skinned.10` (`.11` has none) and inserts `wet_shading.hlsl` after the engine has blended the stickers in.
+`wet_tank_shading`, off by default. `shadows/wet_shading.py` patches the pixel shaders with a wet block in 15 `PBS_tank*.10` effects and `PBS_wheel_skinned.10` (`.11` has none) and inserts `wet_shading.hlsl` after the engine has blended the stickers in. `patch_vertex_dxbc` passes the place on the tank in free components.
 
-- Wet line, in all 978 wet shaders, instead of the game's, which wets the whole tank from half the level: paint is wet below `level * (1.2 + .25 * dirt texture)` of the tank's height (hull .2-.6, turret .6-1, gun about .8). On tanks, not on wheels: above level .22 it rises faster, so deep water reaches turret and gun; on level faces it lies higher from .17 on, so decks and roofs dry last. Fords up to .15 leave decks, turret and gun dry. Dry below a level of about .33: turret sides and gun; .29: upper hull sides; .24: decks and lower sides. After 2.4 m of water: .76, 7 s later .60, 14 s .50, 22 s .40.
-- One level per tank and no history: late in drying, deep water and a ford look the same, so pools cannot last longer.
-- Three stock constants (darkening, gloss, how easily open plates wet).
-- No texture. Running water is a wet track, at most one per 15 cm column: 3-5 cm wide, uneven, soft, darker, richer in colour and glossier in patches, ending in tips. Never draw a line along it: it looked like a thread or cable. Drops of 1-3 cm move, mostly small, with stops, at one of three fixed speeds by steepness (`g_time`): a smooth speed shifts them all at once.
-- 40% of the columns start below occluded paint 15-45 cm uphill. The rest run in pieces on any steep plate: occlusion is flat on side skirts.
-- Tracks outlast the paint around them by .08 of the height and darken light paint less. Gloss above .8 cuts black lines into sun highlights.
-- Still drops: a grid of 1.4 to 5.6 cm that grows with distance, hidden while its size changes; flat, with a small highlight, none inside a track. Puddles on level faces: noise hollows, seams and the foot of fittings (occlusion), a quarter of a deck, shrinking as it dries; damp paint between is dull (gloss up to .55). A film covers the deck only above level .66.
-- Pouring: clear ropes of uneven width (darker, glossier, rounded rims; never white: it looked painted), strongest low down, while depth (z) is below the lingering level (w, above .5). On land they thin out to trickles as w dries to .5, about 14 s. Height comes from the wet line, not the lake. A ford right after pours too.
-- `g_globalDirtNormalSml` has an empty blue channel: no water data.
-- Only shaders with both `tintMap` and `excludeMaskAndAOMap` get water: the others have no occlusion (green) to place it with. They get paint and stickers.
-- Stickers: the engine blends them over the wet paint with a dry finish of their own, so they seemed to float. They now follow the paint below, wet or dry. Registers come from the blending: 70 `_fade` and `_ao` shaders move the paint after the wet block.
-- Wheels (4 shaders) and 12 shaders of `_skinned_ao` and `_uvtransform_skinned_ao` have a shorter wet block: wet line and constants only. `PBS_tank_gdr` (12 shaders, two waterlines) and the seven `*preview*` effects stay stock.
-- Shader Model 4.0 programs become 5.0, so cards without DirectX 11.0 features cannot run them.
-- `tests/test_wet_shading.py` checks the registers and runs the wet line with numbers in every wet shader. The look is judged by eye on two captures.
-- Cost, all tank draws, one tank, 1440p, RX 9070 XT: deep +0.022 ms over 0.324, climbing out +0.027, drying (level .35) +0.018 to 0.021, dry +0.001. Time it with clamped constants, not literals.
-- Known leftovers: mud on stickers is unchecked. Columns follow one of 8 directions of the paint (T, B: one metre along u, -v); tracks are 30 cm pieces that turn to the real way down and fade before columns switch. Slopes: simulated offline only.
-- Track mud (GFX-017) relies on the `dirt_preset_<name>.xml` names and on unchanged vertex shaders, and scales x and y of `g_dirtWetParams`; this reads z and w. Seen together in one replay.
+- The game's own wet paint is the floor: its bumps break the sun into sparks. Never smooth, dim or tint it; gloss on upright plates mirrors the banks and looks like moss. Water is darker, richer paint low on the hull. Never white: falling water is clear and dark, with the sun on one edge.
+- Wet line: paint is wet below `level * (1.5 + .25 * dirt texture)` of the tank's height. Above level .22 it rises faster, so deep water reaches turret and gun; decks dry last. After 2.4 m of water: .76, 7 s later .60, 14 s .50, 22 s .40.
+- One level per tank and no history: `pour` (above .6) and `dryness` come from depth (z) below the lingering level (w). Standing in water has neither.
+- Runs follow ridges of a tiling height of water and start below occluded paint uphill. While it pours, waves travel down the same paths. Drying leaves islands: low places, seams and the strongest runs last.
+- The glint of the sun: where a stream's edge, or wet track, should mirror it, the normal turns to halfway between sun and camera, and the game lights it. As added albedo it also shone in shadows. Code in branches not taken still costs time here: registers and roots.
+- Wheels and tracks (`is_chassis`) only get dark and glossy, with sun on their edges. Turrets in a skinned effect without `_colourised` get that too.
+- `wet_textures.py` writes the height of water to the empty blue channel of `Dirt2NM.dds` and `Dirt3NM.dds`, RGBA8 instead of BC3: +4.2 MB each in the package and +4.2 MB of video memory per map.
+- Creeping drops: one row per 11 cm, three fixed speeds by steepness, as a smooth speed shifts them all at once. Still drops: a grid of 1.4 to 5.6 cm that grows with distance, flat, or they look like rivets.
+- Stickers take over some of the finish below. Registers come from the blending: 70 `_fade` and `_ao` shaders move the paint after the wet block.
+- Shaders with a shorter wet block only get the wet line. `PBS_tank_gdr` and `*preview*` stay stock. Shader Model 4.0 programs become 5.0.
+- Cost, all tank draws, one tank, 1440p, RX 9070 XT: ford +0.014 ms over 0.22, drying +0.029, deep +0.031, 15 s after leaving +0.034, the first seconds +0.038.
+- Track mud (GFX-017) scales x and y of `g_dirtWetParams`; this reads z and w.
+- Simulated offline only: two captures, one light.

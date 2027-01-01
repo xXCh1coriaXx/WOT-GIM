@@ -312,8 +312,10 @@ class CoreBuildToggleTests(unittest.TestCase):
         self.assertFalse(core.normalize_shadows({})["wet_tank_shading"])
         members = {f"res/{member}": b"fxo" for member in core_recipe.WET_SHADER_MEMBERS}
         self.fake_build.make_wet_tank_shading = lambda client: members
-        self.assertFalse(set(members) & self._build()[0])
-        self.assertLessEqual(set(members), self._build(wet_tank_shading=True)[0])
+        dirt = {f"res/{member}" for names in core_recipe.DIRT_MEMBERS.values() for member in names}
+        with mock.patch.object(core_recipe, "make_wet_textures", return_value=dict.fromkeys(dirt, b"dirt")):
+            self.assertFalse((set(members) | dirt) & self._build()[0])
+            self.assertLessEqual(set(members) | dirt, self._build(wet_tank_shading=True)[0])
         signatures = {core._core_config_signature(str(self.game), {"shadows": {"wet_tank_shading": value}})
                       for value in (False, True)}
         self.assertEqual(len(signatures), 2)

@@ -30,6 +30,7 @@ from shadows.shadow_kernel import COVERAGE_STAGE_INDICES, PATCHED_STAGE_INDICES,
 from shadows import wet_shading
 from shadows.validate_shader import (
     CREATE_PIXEL_SHADER_SLOT,
+    CREATE_VERTEX_SHADER_SLOT,
     D3D_FEATURE_LEVEL_10_0,
     D3D_FEATURE_LEVEL_11_0,
     check_bindings,
@@ -81,6 +82,7 @@ class EffectSpec:
     patch_fn: Callable[[bytes, int], bytes]
     probe_fn: Callable[[bytes, int], bytes]
     stage_slots: Mapping[int, int] = field(default_factory=dict)  # stages that are not pixel shaders
+    signature_fn: Callable[[bytes], bytes] = bytes  # the stock stage with the signature that the patched one must have
     shader_model_5: bool = False  # patched stages need Direct3D 11 hardware, also in the .10 effect
 
 
@@ -188,7 +190,7 @@ def build_effect(spec: EffectSpec, stock_fxo: bytes, *, probe: bool = False) -> 
                 label = f"{path}, stage {index}"
                 if replacement == stages[index]:
                     raise ValueError(f"Patch left {label} unchanged")
-                check_bindings(stages[index], replacement, label)
+                check_bindings(spec.signature_fn(stages[index]), replacement, label)
                 validate(replacement, label, spec.stage_slots.get(index, CREATE_PIXEL_SHADER_SLOT))
 
         output = BytesIO()
@@ -262,20 +264,29 @@ def make_soft_scenery_shadows(client: Path, *, reuse_verified: bool = True) -> d
 def make_wet_tank_shading(client: Path, *, reuse_verified: bool = True) -> dict[str, bytes]:
     """Build the hull shaders with running water and wet stickers as {member: contents}."""
     sha256s = dict(zip(wet_shading.MEMBERS, _CLIENT_MANIFEST["wet_tank_sha256"], strict=True))
-    patch = cache(wet_shading.patch_wet_dxbc)  # the effects share most of their shaders
+    # The effects share most of their shaders.
+    patches = cache(wet_shading.patch_wet_dxbc), cache(wet_shading.patch_vertex_dxbc)
+    return _make_effects(client, "wet-tanks", sha256s, lambda inputs: _build_spec_members(
+        [_wet_tank_spec(path, stock_fxo, *patches) for path, stock_fxo in zip(sha256s, inputs, strict=True)], inputs), reuse_verified)
 
-    def spec(path: str, stock_fxo: bytes) -> EffectSpec:
-        with ZipFile(BytesIO(stock_fxo)) as stock:
-            stages = extract_stages(stock.read("effect"))
-        wet = frozenset(index for index, stage in enumerate(stages) if wet_shading.is_wet(stage))
-        if not wet:
-            raise ValueError(f"No wet hull shaders in {path}")
-        return EffectSpec(path, sha256s[path], len(stages), wet, wet, lambda stage, _: patch(stage), lambda stage, _: patch(stage),
-                          shader_model_5=True)
 
-    return _make_effects(client, "wet-tanks", sha256s,
-                         lambda inputs: _build_spec_members([spec(*item) for item in zip(sha256s, inputs, strict=True)], inputs),
-                         reuse_verified)
+def _wet_tank_spec(path: str, stock_fxo: bytes, patch: Callable[[bytes, bool], bytes], patch_vertex: Callable[[bytes], bytes]) -> EffectSpec:
+    with ZipFile(BytesIO(stock_fxo)) as stock:
+        stages = extract_stages(stock.read("effect"))
+    wet = frozenset(index for index, stage in enumerate(stages) if wet_shading.is_wet(stage))
+    if not wet:
+        raise ValueError(f"No wet hull shaders in {path}")
+    # PBS_wheel_skinned only gets a wet line, which needs no place on the tank.
+    vertex = frozenset() if path.endswith("PBS_wheel_skinned.10.dx11.fxo") else frozenset(
+        index for index, stage in enumerate(stages) if wet_shading.has_place(stage))
+    chassis = wet_shading.is_chassis(path)
+
+    def replacement(stage: bytes, index: int) -> bytes:
+        return patch_vertex(stage) if index in vertex else patch(stage, chassis)
+
+    return EffectSpec(path, sha256(stock_fxo).hexdigest(), len(stages), wet | vertex, wet | vertex, replacement, replacement,
+                      stage_slots=dict.fromkeys(vertex, CREATE_VERTEX_SHADER_SLOT), signature_fn=wet_shading.with_place,
+                      shader_model_5=True)
 
 
 def _build_spec_members(specs: Collection[EffectSpec], inputs: Collection[bytes]) -> dict[str, bytes]:
