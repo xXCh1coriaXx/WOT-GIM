@@ -247,6 +247,20 @@ ID3D11DeviceContext* ProxyDevice::GetProxyImmediateContextNoAddRef() const {
     return m_immCtx;
 }
 
+bool ProxyDevice::StopLeavingOut() {
+    m_emptyPasses.Disable();
+    m_gradingCopy.Disable();
+    m_waterSkip.Disable();
+    m_depthRedo.Disable();
+    m_skyLight.Disable();
+    m_unreadCopy.Disable();
+    m_sceneryShadow.Disable();
+    m_repeatedUploads.Disable();
+    if (m_boneUploads.Disable(m_immCtx ? m_immCtx->Real() : nullptr)) return true;
+    ProxyLog(1, "SpreadBoneUploads: refused that interface to another thread, until the next write");
+    return false;
+}
+
 HRESULT STDMETHODCALLTYPE ProxyDevice::QueryInterface(REFIID riid, void** ppvObject) {
     if (!ppvObject) {
         return E_POINTER;
@@ -272,7 +286,10 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::QueryInterface(REFIID riid, void** ppvObj
         *ppvObject = static_cast<IDXGIDevice1*>(m_dxgiDev);
         return S_OK;
     }
-    if (LogExtendedIfaceRequest(riid)) StopLeavingOut();
+    if (LogExtendedIfaceRequest(riid) && !StopLeavingOut()) {
+        *ppvObject = nullptr;
+        return E_NOINTERFACE;
+    }
     return m_real->QueryInterface(riid, ppvObject);
 }
 

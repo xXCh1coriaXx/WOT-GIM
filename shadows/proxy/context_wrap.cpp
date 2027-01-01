@@ -239,9 +239,9 @@ HRESULT STDMETHODCALLTYPE ProxyContext::QueryInterface(REFIID riid, void** ppvOb
         return S_OK;
     }
     // Writes through the real context go unseen.
-    if (LogExtendedIfaceRequest(riid)) {
-        m_device->StopLeavingOut();
-        if (m_boneUploads) m_boneUploads->DisableNow(m_real);
+    if (LogExtendedIfaceRequest(riid) && !m_device->StopLeavingOut()) {
+        *ppvObject = nullptr;
+        return E_NOINTERFACE;
     }
     return m_real->QueryInterface(riid, ppvObject);
 }

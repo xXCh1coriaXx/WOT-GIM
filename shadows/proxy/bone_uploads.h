@@ -12,21 +12,24 @@ public:
     enum Stage { VS, PS, GS, HS, DS, CS, kStages };
 
 private:
-    static constexpr int kSources = 4, kCopies = 8;
-    static constexpr UINT kMinSize = 8192;  // the bones take 12288 bytes, every other one less than 6000
+    static constexpr int kSources = 16, kCopies = 8;
+    static constexpr UINT kMinSize = 8192;  // the bones take 12288 bytes, now and then 16384; the small ones less than 6000
     static constexpr UINT kSlots = D3D11_COMMONSHADER_CONSTANT_BUFFER_API_SLOT_COUNT;
     struct Source {
         ID3D11Buffer* copies[kCopies];  // [0] is the game's own. The reference keeps its address from being used again
         int current;                    // the copy that holds what the game wrote last
         bool mapped, noCopies;
+        bool copied;                    // the graphics card may still have to fill [0]
         uint16_t slots[kStages];        // where the game has it bound
+        uint16_t everVs, everOther;     // for the log: every slot it was ever bound in
     };
     Source m_sources[kSources] = {};
     volatile LONG m_count = 0;  // published after its source is written: the game creates buffers on any thread
     volatile LONG m_off = 0;
+    volatile LONG m_settled = 0;  // off, and every buffer of the game is bound and up to date
     SRWLOCK m_lock = SRWLOCK_INIT;
-    DWORD m_thread = 0;
-    uint64_t m_discards = 0;
+    volatile DWORD m_thread = 0;  // of the last Map
+    uint64_t m_discards = 0, m_others = 0, m_settles = 0;  // for the log
 
     int Count() const { return static_cast<int>(__atomic_load_n(&m_count, __ATOMIC_ACQUIRE)); }
     bool Off() const { return __atomic_load_n(&m_off, __ATOMIC_ACQUIRE) != 0; }
@@ -80,17 +83,56 @@ private:
         }
     }
 
-    static void Settle(ID3D11DeviceContext* ctx, Source& s) {
+    // A write with NO_OVERWRITE does not wait for the graphics card: a copy still to come would undo it.
+    static void WaitForCopy(ID3D11DeviceContext* ctx, Source& s) {
+        if (!s.copied) return;
+        s.copied = false;
+        ID3D11Device* device = nullptr;
+        ctx->GetDevice(&device);
+        const D3D11_QUERY_DESC desc{D3D11_QUERY_EVENT, 0};
+        ID3D11Query* done = nullptr;
+        if (SUCCEEDED(device->CreateQuery(&desc, &done))) {
+            ctx->End(done);
+            while (ctx->GetData(done, nullptr, 0, 0) == S_FALSE) SwitchToThread();
+            done->Release();
+        }
+        device->Release();
+    }
+
+    void Settle(ID3D11DeviceContext* ctx, Source& s) {
         if (!s.current || s.mapped) return;
+        ID3D11Predicate* predicate = nullptr;  // the game may have told the graphics card to skip copies for now
+        BOOL skipIf = FALSE;
+        ctx->GetPredication(&predicate, &skipIf);
+        if (predicate) ctx->SetPredication(nullptr, FALSE);
         ctx->CopyResource(s.copies[0], s.copies[s.current]);
+        if (predicate) {
+            ctx->SetPredication(predicate, skipIf);
+            predicate->Release();
+        }
+        ++m_settles;
+        s.copied = true;
         Use(ctx, s, 0);
+        if (Off()) WaitForCopy(ctx, s);  // the next write may go unseen
+    }
+
+    // On the thread that uses the context, once the feature is off.
+    void Stop(ID3D11DeviceContext* ctx) {
+        if (m_settled) return;
+        bool settled = true;
+        for (int i = 0, n = Count(); i < n; ++i) {
+            Settle(ctx, m_sources[i]);
+            settled &= !m_sources[i].current;  // a mapped one waits for its Unmap
+        }
+        if (settled) __atomic_store_n(&m_settled, 1, __ATOMIC_RELEASE);
     }
 
 public:
     // What to bind in place of what the game binds.
     class Binding {
     public:
-        Binding(BoneUploads* uploads, Stage stage, UINT start, UINT count, ID3D11Buffer* const* buffers) : m_use(buffers) {
+        Binding(BoneUploads* uploads, Stage stage, UINT start, UINT count, ID3D11Buffer* const* buffers)
+            : m_use(buffers) {
             if (!uploads || !buffers || start >= kSlots || count > kSlots - start) return;
             const UINT range = ((1u << count) - 1) << start;
             for (int i = 0, n = uploads->Count(); i < n; ++i) {
@@ -100,7 +142,9 @@ public:
                     if (buffers[k] == s.copies[0]) hits |= 1u << (start + k);
                 }
                 s.slots[stage] = static_cast<uint16_t>((s.slots[stage] & ~range) | hits);
-                if (!hits || !s.current) continue;
+                if (!hits) continue;
+                (stage == VS ? s.everVs : s.everOther) |= static_cast<uint16_t>(hits);
+                if (!s.current) continue;
                 if (m_use == buffers) {
                     for (UINT k = 0; k < count; ++k) m_own[k] = buffers[k];
                     m_use = m_own;
@@ -127,6 +171,8 @@ public:
             buffer->AddRef();
             m_sources[m_count].copies[0] = buffer;
             __atomic_store_n(&m_count, m_count + 1, __ATOMIC_RELEASE);
+        } else {
+            ProxyLog(1, "SpreadBoneUploads: more than %d large buffers, this one stays as it is", kSources);
         }
         ReleaseSRWLockExclusive(&m_lock);
     }
@@ -136,20 +182,32 @@ public:
              D3D11_MAPPED_SUBRESOURCE* out, HRESULT* hr) {
         Source* s = Find(resource);
         if (!s) return false;
-        m_thread = GetCurrentThreadId();
+        // Locked, so that Disable on another thread sees this thread, or this thread sees that the feature is off.
+        const DWORD thread = GetCurrentThreadId();
+        if (m_thread != thread) __atomic_exchange_n(&m_thread, thread, __ATOMIC_SEQ_CST);
+        const bool off = Off();
         int copy = s->current;
         if (type == D3D11_MAP_WRITE_DISCARD && !subresource && out && !s->mapped) {
-            copy = !Off() && MakeCopies(*s) ? (copy + 1) % kCopies : 0;
-        } else if (Off()) {
-            Settle(ctx, *s);
-            copy = s->current;
+            copy = !off && MakeCopies(*s) ? (copy + 1) % kCopies : 0;
+        } else {
+            ++m_others;
+            if (!copy && type != D3D11_MAP_WRITE_DISCARD) WaitForCopy(ctx, *s);
         }
         *hr = ctx->Map(s->copies[copy], subresource, type, flags, out);
         if (FAILED(*hr)) return true;
         s->mapped = true;
+        if (!copy) s->copied = false;  // waited for, or a fresh one after a discard
         if (copy != s->current) Use(ctx, *s, copy);
         if (copy && ((++m_discards & 0xFFFFF) == 0 || m_discards == 1000)) {
-            ProxyLog(1, "SpreadBoneUploads: %llu writes", static_cast<unsigned long long>(m_discards));
+            ProxyLog(1, "SpreadBoneUploads: %llu writes, %llu maps of another type, put back %llu times",
+                     static_cast<unsigned long long>(m_discards), static_cast<unsigned long long>(m_others),
+                     static_cast<unsigned long long>(m_settles));
+            for (int i = 0, n = Count(); i < n; ++i) {
+                D3D11_BUFFER_DESC desc;
+                m_sources[i].copies[0]->GetDesc(&desc);
+                ProxyLog(1, "SpreadBoneUploads: %u bytes, bound in vertex shader slots %04x, in other shaders %04x",
+                         desc.ByteWidth, m_sources[i].everVs, m_sources[i].everOther);
+            }
         }
         return true;
     }
@@ -159,7 +217,7 @@ public:
         if (!s) return false;
         ctx->Unmap(s->copies[s->current], subresource);
         if (!subresource) s->mapped = false;
-        if (Off()) Settle(ctx, *s);
+        if (Off()) Stop(ctx);
         return true;
     }
 
@@ -192,12 +250,13 @@ public:
         }
     }
 
-    // The game can use the buffers unseen from now on.
-    void Disable() { __atomic_store_n(&m_off, 1, __ATOMIC_RELEASE); }
-    // The same, with the context at hand. Another thread must not touch it: then the next write does this.
-    void DisableNow(ID3D11DeviceContext* ctx) {
-        Disable();
-        if (m_thread == GetCurrentThreadId()) BeforeAnyUse(ctx);
+    // Before the game can use the buffers unseen. False: not yet. Only the thread that uses the context may put the
+    // game's buffers back, and does so after its next write.
+    bool Disable(ID3D11DeviceContext* ctx) {
+        __atomic_exchange_n(&m_off, 1, __ATOMIC_SEQ_CST);
+        if (!m_thread || !ctx) return true;  // no write was moved yet, and none will be
+        if (m_thread == GetCurrentThreadId()) Stop(ctx);
+        return __atomic_load_n(&m_settled, __ATOMIC_ACQUIRE) != 0;
     }
 
     void Release() {

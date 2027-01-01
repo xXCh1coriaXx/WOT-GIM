@@ -180,17 +180,7 @@ public:
     }
     grading_copy::Pass& GradingCopy() { return m_gradingCopy; }
     // The game has a way past this proxy: it can use textures unseen.
-    void StopLeavingOut() {
-        m_emptyPasses.Disable();
-        m_gradingCopy.Disable();
-        m_waterSkip.Disable();
-        m_depthRedo.Disable();
-        m_skyLight.Disable();
-        m_unreadCopy.Disable();
-        m_sceneryShadow.Disable();
-        m_repeatedUploads.Disable();
-        m_boneUploads.Disable();
-    }
+    bool StopLeavingOut();  // false: a buffer of the game is still out of date
     empty_pass::Skipper& EmptyPasses() { return m_emptyPasses; }
     water_skip::Pass& WaterSkip() { return m_waterSkip; }
     depth_redo::Pass& DepthRedo() { return m_depthRedo; }
@@ -721,6 +711,8 @@ public:
 
     ProxyContext(const ProxyContext&) = delete;
     ProxyContext& operator=(const ProxyContext&) = delete;
+
+    ID3D11DeviceContext* Real() const { return m_real; }
 
     // IUnknown (3 methods)
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppvObject) override;

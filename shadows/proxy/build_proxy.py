@@ -1573,7 +1573,7 @@ def run_bone_uploads_test(out_dll: Path, out_test: Path, _client: Path | None = 
             shutil.copy2(out_dll, tmp / "d3d11.dll")
             shutil.copy2(out_test, tmp / "test_proxy.exe")
             (tmp / "eu_shadow_proxy.ini").write_text(f"[ShadowProxy]\nEnabled=1\nSpreadBoneUploads={on}\nLogLevel=1\n", encoding="ascii")
-            command = [str(tmp / "test_proxy.exe"), "--check-bone-uploads", str(on + 2 * bench)]
+            command = [str(tmp / "test_proxy.exe"), "--check-bone-uploads", str(on + 4 * bench)]
             env = {**os.environ, "EU_SHADOW_PROXY_TEST": "1"}
             if bench:
                 subprocess.run(command, env=env, cwd=tmp, check=True,  # shows the time
