@@ -18,6 +18,7 @@
 
 **Performance and fixes** (not tried in the game yet)
 
+- **Faster first start:** after installing, after a game update and after **Rescan**, looking up equipped 3D attachments takes about a quarter of the time it did (20 s to 5 s on the PC it was measured on).
 - **Faster bushes** is removed. It never skipped a leaf in the game and still cost about 0.02 ms of GPU time per frame. A working version saved nothing and left holes in bushes. The picture does not change, and saved settings drop the option by themselves.
 - **TAA V8:** no more fine weave pattern in skies and other even areas, or blocky, flickering smoke, on maps with an unusual exposure setting. Other maps look the same. No GPU cost.
 - **Crisp own-tank shadows** in replays no longer creates its working buffers again in every frame.
