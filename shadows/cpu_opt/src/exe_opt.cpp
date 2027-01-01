@@ -484,6 +484,8 @@ static void __fastcall Hook_As3MarkPlayList(void* rawNode) {
     g_fnAs3NotifyHash(movieRoot + 0x188, 0x1000016u);
 }
 
+unsigned long long GetDeferredHudUpdates() { return g_sfDeferred; }
+
 void SetBattleUiActive(bool active) {
     if (GetCurrentThreadId() != g_uiMainTid || active == g_battleUi) return;
     g_battleUi = active;
