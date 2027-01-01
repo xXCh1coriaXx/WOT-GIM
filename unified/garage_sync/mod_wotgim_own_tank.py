@@ -117,15 +117,6 @@ def merge_bounds(bounds_a, bounds_b):
     )
 
 
-def _normalize3(v):
-    x, y, z = v
-    length = math.sqrt(x * x + y * y + z * z)
-    if not 1e-6 < length < _INF:  # also false for NaN
-        return None
-    inv = 1.0 / length
-    return (x * inv, y * inv, z * inv, length)
-
-
 def padded_box(bmin, bmax, pad_neg, pad_pos):
     """(centre, half size) of padded bounds in the part's local space. Changes only with the model."""
     lo = [bmin[i] - pad_neg[i] for i in range(3)]
@@ -136,24 +127,31 @@ def padded_box(bmin, bmax, pad_neg, pad_pos):
 
 def place_box(origin, basis_x, basis_y, basis_z, box):
     """Build 16-float OBB payload: center.xyz/0, axisX.xyz/(1/hx), axisY.xyz/(1/hy), axisZ.xyz/(1/hz)."""
-    nx = _normalize3(basis_x)
-    ny = _normalize3(basis_y)
-    nz = _normalize3(basis_z)
-    if nx is None or ny is None or nz is None:
+    # Runs three times a frame: no helper calls here.
+    xx, xy, xz = basis_x
+    yx, yy, yz = basis_y
+    zx, zy, zz = basis_z
+    len_x = math.sqrt(xx * xx + xy * xy + xz * xz)
+    len_y = math.sqrt(yx * yx + yy * yy + yz * yz)
+    len_z = math.sqrt(zx * zx + zy * zy + zz * zz)
+    if not (1e-6 < len_x < _INF and 1e-6 < len_y < _INF and 1e-6 < len_z < _INF):  # also false for NaN
         return None
 
     (lcx, lcy, lcz), (hx, hy, hz) = box
-    cx = origin[0] + lcx * basis_x[0] + lcy * basis_y[0] + lcz * basis_z[0]
-    cy = origin[1] + lcx * basis_x[1] + lcy * basis_y[1] + lcz * basis_z[1]
-    cz = origin[2] + lcx * basis_x[2] + lcy * basis_y[2] + lcz * basis_z[2]
+    cx = origin[0] + lcx * xx + lcy * yx + lcz * zx
+    cy = origin[1] + lcx * xy + lcy * yy + lcz * zy
+    cz = origin[2] + lcx * xz + lcy * yz + lcz * zz
     if not (-_INF < cx < _INF and -_INF < cy < _INF and -_INF < cz < _INF):
         return None
 
+    inv_x = 1.0 / len_x
+    inv_y = 1.0 / len_y
+    inv_z = 1.0 / len_z
     return (
         cx, cy, cz, 0.0,
-        nx[0], nx[1], nx[2], 1.0 / (hx * nx[3]),
-        ny[0], ny[1], ny[2], 1.0 / (hy * ny[3]),
-        nz[0], nz[1], nz[2], 1.0 / (hz * nz[3]),
+        xx * inv_x, xy * inv_x, xz * inv_x, 1.0 / (hx * len_x),
+        yx * inv_y, yy * inv_y, yz * inv_y, 1.0 / (hy * len_y),
+        zx * inv_z, zy * inv_z, zz * inv_z, 1.0 / (hz * len_z),
     )
 
 
@@ -195,11 +193,11 @@ def _matrix_basis(mat):
             Math.Vector3(0.0, 0.0, 1.0),
         )
     ax, ay, az = _basis_axes
-    origin = _vec3(mat.translation)
-    bx = _vec3(mat.applyVector(ax))
-    by = _vec3(mat.applyVector(ay))
-    bz = _vec3(mat.applyVector(az))
-    return origin, bx, by, bz
+    origin = mat.translation
+    bx = mat.applyVector(ax)
+    by = mat.applyVector(ay)
+    bz = mat.applyVector(az)
+    return (origin.x, origin.y, origin.z), (bx.x, bx.y, bx.z), (by.x, by.y, by.z), (bz.x, bz.y, bz.z)
 
 
 def transform_bounds_to_target(src_bounds, src_mat, dst_inv_mat):
@@ -510,14 +508,16 @@ def _tick():
     next_delay = _IDLE_INTERVAL
     try:
         replay = _replay_playing()
-        veh = _find_own_vehicle()
+        # In a replay the proxy shades every tank and never reads the boxes (Pass::ReadShm): send only the flag.
+        veh = None if replay else _find_own_vehicle()
         if veh is not None:
             obbs = extract_vehicle_obbs(veh)
-            _publisher.write(bool(obbs), obbs, replay)
-            next_delay = _ACTIVE_INTERVAL
+            _publisher.write(bool(obbs), obbs)
         else:
             _publisher.write(False, (), replay)
             _clear_bounds_cache()  # do not keep a dead model alive
+        if replay or veh is not None:
+            next_delay = _ACTIVE_INTERVAL
     except Exception:
         try:
             _publisher.write(False, ())
