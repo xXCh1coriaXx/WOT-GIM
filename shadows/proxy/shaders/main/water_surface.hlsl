@@ -144,8 +144,8 @@ float2 froth(float2 xz,float2 along,float amount,float pixel){
     float2 seen=saturate(1.6-pixel*float2(22,60));
     lace=lerp(.5,lace,seen.x)*.62+lerp(.45,fine,seen.x)*.38;
     float a=saturate(amount*1.15+wide*.45-.1);
-    float cover=smoothstep(-.2,.16,a*.92-lace)*saturate(a*3);
-    return float2(cover*lerp(.45,1,a),lerp(.05,.17,saturate(.3+.55*a+grain*.8*seen.y-.6*lace)));
+    float cover=smoothstep(-.35,.45,a*.92-lace)*saturate(a*3);
+    return float2(cover*lerp(.45,1,a),lerp(.16,.52,saturate(.3+.55*a+grain*.8*seen.y-.6*lace)));
 }
 
 // Height, distance, zone and volumetric fog at p. rgb adds, a scales.
@@ -310,16 +310,7 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
     // Churned water around a tank: froth on top, most in the shallows and along the tracks, where the wake is highest.
     float cloud=churn*above,dull=1;
     [branch] if(cloud>.01){
-        // Something standing steeply out of the water close by: the hull, the tracks, a rock.
-        float near=0;
-        [unroll] for(int i=0;i<4;i++){
-            float a=i*2.4,reachOut=.18+.2*i;
-            float2 at=mapOf(clipOf(low+float3(cos(a)*reachOut,.25,sin(a)*reachOut)));
-            float3 stands=worldAt(at-cb1[3].xy,at*texScale)-low;
-            float away=length(stands.xz);
-            near+=saturate((stands.y-.3*away-.02)*12)*saturate(1.7-away*1.3);
-        }
-        float2 f=froth(low.xz,along,max(saturate(near*.45),crest*.55)+churn*.2,pixelSize);
+        float2 f=froth(low.xz,along,crest*.35+churn*.15,pixelSize);
         f.x*=above*smooth01(saturate(depth*9));
         bubbles=lerp(bubbles,f.y,f.x/max(f.x+foam,1e-3));
         foam=max(foam,f.x*FROTH);
@@ -365,7 +356,7 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
     refraction+=scatter*(saturate(-sun.y)*light*(shadow*.75+.25))*cb0[37].xyz*cb0[37].w;
 
     // Air and mud stirred up below the froth.
-    refraction=lerp(refraction,diffuse*CHURNED,cloud*.42*saturate(depth*1.5));
+    refraction=lerp(refraction,diffuse*CHURNED,cloud*.1*saturate(depth*1.5));
 
     // Sun glint.
     float gloss=1-.7*rough;gloss=.75*sqrt(gloss*sqrt(gloss));
