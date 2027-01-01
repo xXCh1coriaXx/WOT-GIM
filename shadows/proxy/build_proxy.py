@@ -1415,6 +1415,12 @@ def run_scenery_shadow_test(out_dll: Path, out_test: Path, client: Path) -> None
         # At least once per atlas: it starts, the sun comes out, and the shadows return.
         if any(log.count(f"Scenery shadow shortcut: {word}") < 2 for word in ("on", "left out", "used")):
             raise RuntimeError("The scenery shadow shortcut did not run, or did not follow the light")
+        # "used" ends a time without the shortcut, when the game's draws into the atlas must not be repeated.
+        repeats = {word: [int(n) for n in re.findall(rf"shortcut: {word}, \d+% dark, (\d+) draws repeated", log)]
+                   for word in ("left out", "used")}
+        print(f"Atlas draws repeated with the shortcut {repeats['left out']}, without it {repeats['used']}")
+        if any(repeats["used"]) or not any(repeats["left out"]):
+            raise RuntimeError("Draws into the scenery atlas were repeated for a shortcut that is left out, or never")
         # Also test the AMD filter-only replacement on both atlas details (no highest-depth pass).
         (tmp / "eu_shadow_proxy.log").unlink(missing_ok=True)
         run_cmd([str(tmp / "test_proxy.exe"), "--check-scenery-shadow", str(tmp), *vendor_option("amd")],
