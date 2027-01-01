@@ -13,6 +13,7 @@ from unified.types import ApplyPlan
 from typing import Any, Sequence
 
 from unified import game_data_cache
+from textures.scripts import app_paths
 from textures.scripts.wot_common import (
     CAMOS_META_ID,
     CAMOS_WOTMOD,
@@ -439,7 +440,7 @@ def plan_sync(
         return _plan_sync_impl(
             game_dir,
             out_dir,
-            config,
+            app_paths.edition_config(config),
             native_status=native_status,
             attachments_status=attachments_status,
             replay_studio_status=replay_studio_status,

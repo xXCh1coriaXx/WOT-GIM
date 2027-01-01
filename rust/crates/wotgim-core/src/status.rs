@@ -14,8 +14,8 @@ use crate::schema::{
     client_specific_vfs_keys, graphics_schema_json, native_feature_keys, shadow_int, vfs_feature_keys,
 };
 use crate::paths::{
-    default_storage_dirs, detect_client_paths, dir_size_and_free, file_stat_token, find_game_dirs,
-    load_gui_state, local_appdata_wotgim, normcase, normalize_paths_value, resolve_storage_paths,
+    default_storage_dirs, detect_client_paths, dir_size_and_free, edition_config,
+    file_stat_token, find_game_dirs, is_lite, load_gui_state, local_appdata_wotgim, normcase, normalize_paths_value, resolve_storage_paths,
     valid_ui_tab,
 };
 use crate::pkg_index::{
@@ -1476,6 +1476,7 @@ pub fn get_unified_status(
     app_root: &Path,
     include_diagnostics: bool,
 ) -> Value {
+    let cfg = &edition_config(cfg, app_root);
     let client_info = detect_client_paths(game_dir);
     let mods_dir = &client_info.mods_dir;
     let version = &client_info.version;
@@ -2144,7 +2145,7 @@ pub fn bootstrap_payload_result(
         "revision": rev,
         "status": status,
         "ui_state": Value::Object(ui_state),
-        "garage_summary": garage_summary(),
+        "garage_summary": if is_lite(app_root) { json!({"available": false}) } else { garage_summary() },
         "game_running": is_wot_running(),
         "available_models": list_installed_models(app_root),
         "fixed_models": fixed_models_json(),
@@ -2378,6 +2379,7 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path, runtime_
     let game_dir = cfg.get("game_dir").and_then(|v| v.as_str()).unwrap_or("");
     let client = detect_client_paths(game_dir);
     let client_ok = client.valid;
+    let lite = is_lite(app_root);
     let tools_dir = app_root.join("tools");
     let tools_ok = tools_dir.join("texconv.exe").is_file();
     let mode = cfg.get("upscale_mode").and_then(Value::as_str).unwrap_or("ai");
@@ -2428,7 +2430,7 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path, runtime_
             .collect::<Vec<_>>()
             .join(", ");
         items.push(json!({"id": "gpu", "title": "Graphics card", "state": "ok", "detail": gpu_text}));
-    } else if !fast {
+    } else if !fast && !lite {
         items.push(json!({
             "id": "gpu",
             "title": "Graphics card",
@@ -2583,6 +2585,11 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path, runtime_
         })),
     }
 
+    if lite {
+        // These rows are about upscaling.
+        items.retain(|i| !matches!(i["id"].as_str(), Some("tools" | "directml" | "models" | "disk")));
+    }
+
     let pending: Vec<String> = items
         .iter()
         .filter(|i| {
@@ -2594,7 +2601,7 @@ pub fn setup_assessment(cfg: &Value, app_root: &Path, data_root: &Path, runtime_
         .collect();
 
     let installed = normcase(&app_root.to_string_lossy()) != normcase(&data_root.to_string_lossy());
-    let ready = client_ok && tools_ok && models_ok && (fast || runtime_ok);
+    let ready = client_ok && (lite || (tools_ok && models_ok && (fast || runtime_ok)));
     json!({
         "items": items,
         "pending": pending,

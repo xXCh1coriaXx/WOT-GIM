@@ -1,7 +1,7 @@
 import { bindAudio, syncAmbience } from "/static/js/audio.js";
 import { bindAccountsAndAutomation, loadAutomation, renderAccountsUI, renderAutomationSettings, syncAccounts } from "/static/js/accounts.js";
 import { bindWorkspaces } from "/static/js/workspaces.js";
-import { state, toast } from "/static/js/state.js";
+import { isLite, state, toast } from "/static/js/state.js";
 import { apiFetch } from "/static/js/api.js";
 import { commitSavedConfig, connectSSE, renderAll, setReloading } from "/static/js/core.js";
 import { hasUnsavedEdits } from "/static/js/draft.js";
@@ -100,7 +100,7 @@ import { bindComparisonDialog } from "/static/comparison.js";
   const LOADING_TIPS = [
     "Nothing changes in the game until you press Apply.",
     "With Camera Studio on, press F4 in a replay to open it.",
-    "Star favorite tanks in the Garage to find them fast.",
+    ...(isLite ? [] : ["Star favorite tanks in the Garage to find them fast."]),
     "Tools → Check installation looks over your packages and game files.",
     "The app can stay in the tray when you close its window. See Settings.",
   ];
@@ -153,6 +153,12 @@ import { bindComparisonDialog } from "/static/comparison.js";
     });
     bindComparisonDialog();
     bindEvents();
+    if (isLite) {
+      // Graphics is the first tab: the saved default "tanks" means it here.
+      document.getElementById("tab-tanks").hidden = true;
+      document.getElementById("cfgStartupTab").options[0].textContent = "Graphics";
+      showPage("shadows", { restoring: true, skipApplyRender: true });
+    }
     bindAccountsAndAutomation();
     document.addEventListener("wotgim-draft-changed", () => {
       import("/static/js/draft.js").then((m) => m.updateApplyArea());
@@ -224,7 +230,7 @@ import { bindComparisonDialog } from "/static/comparison.js";
       );
       state.declinedCustom = new Set(boot.uiState?.declined_customization || []);
       await restoreSettingsSection(boot.uiState || {});
-      // A reload always lands on the main Garage page; normal launches follow startup_tab or last tab.
+      // A reload always lands on the first tab; normal launches follow startup_tab or last tab.
       if (reloaded) {
         if (state.page !== "tanks") showPage("tanks", { restoring: true, skipApplyRender: true });
       } else if (!applyStartupTab()) {
@@ -242,6 +248,7 @@ import { bindComparisonDialog } from "/static/comparison.js";
       // Defer background network refreshes until after first paint.
       const defer = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (fn) => setTimeout(fn, 0);
       defer(() => {
+        if (isLite) return; // no garage to sync, no background upscaling
         syncAccounts();
         loadAutomation();
       });

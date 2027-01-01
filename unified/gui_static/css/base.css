@@ -68,3 +68,8 @@ code {
   border: 0;
 }
 
+/* Editions: the server marks the page of WOT G.I.M Lite with data-edition="lite". */
+[data-edition="lite"] .full-only,
+:root:not([data-edition="lite"]) .lite-only {
+  display: none !important;
+}

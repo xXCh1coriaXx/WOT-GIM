@@ -43,7 +43,7 @@ from textures.scripts.wot_discovery import (  # noqa: E402
     resolve_camo_specs,
     selected_camo_paths,
 )
-from textures.scripts import hw_compute  # noqa: E402
+from textures.scripts import app_paths, hw_compute  # noqa: E402
 from textures.scripts.build_mod import DEFAULT_TEXCONV  # noqa: E402
 SHADOW_CLIENT_VERSION = json.loads((Path(__file__).resolve().parents[1] / "client_manifest.json").read_text(encoding="utf-8"))["MOD_DIRECTORY"]
 from textures.scripts.verify_mod import (  # noqa: E402
@@ -678,6 +678,7 @@ def _get_unified_status_impl(
     *,
     include_diagnostics: bool = True,
 ) -> Status:
+    config = app_paths.edition_config(config)
     client_info = detect_client_paths(game_dir)
     mods_dir = client_info.get("mods_dir", "")
     version = client_info.get("version", "")
@@ -1036,7 +1037,7 @@ def _run_unified_verification_impl(
     config: dict[str, Any] | None = None,
     progress_cb: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
-    cfg = config if config is not None else ensure_unified_config()
+    cfg = app_paths.edition_config(config if config is not None else ensure_unified_config())
     gdir = game_dir or cfg.get("game_dir", "")
     if out_dir is None:
         from textures.scripts.app_paths import resolve_storage_paths  # noqa: PLC0415

@@ -225,6 +225,7 @@ def apply_unified(
     deployment = ClientDeploymentTarget.capture(game_dir)
     deployment.require_current(game_closed=True)
 
+    config = app_paths.edition_config(config)
     camo_paths = selected_camo_paths(config) if config.get("include_camos", True) else set()
     camo_specs = resolve_camo_specs(game_dir, camo_paths, effective_camo_scale(config))
     mods_dir = client_info["mods_dir"]

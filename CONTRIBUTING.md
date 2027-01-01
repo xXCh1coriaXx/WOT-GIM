@@ -16,9 +16,12 @@ python scripts/dev/quick_check.py --fast         # smoke tests, JS, syntax, DOM 
 python scripts/dev/quick_check.py                # full Python + Rust test suite
 cargo test --manifest-path rust/Cargo.toml       # Rust unit tests
 python installer/build_installer.py              # stage from installer/dist_manifest.json and build installer (Inno Setup 6; --stage-only skips ISCC, --music FILE adds Garage music you may share)
+python installer/build_installer.py --edition lite   # WOT G.I.M Lite: no garage, no texture upscaling
 ```
 
 **CLI shortcuts:** `python -m unified.unified_core --apply` (same as **Apply to game**) · `--stock` (same as **Remove everything**).
+
+Every release ships **both installers** from the same commit: `WOT-GIM-Setup-<version>.exe` and `WOT-GIM-Lite-Setup-<version>.exe`. There is no second code base: `editions` in `installer/dist_manifest.json` lists the files Lite leaves out, and the `EDITION` file in the installed app switches the Garage and upscaling off. To try Lite from source, create a file named `EDITION` with the word `lite` in the repository folder, and do not commit it.
 
 The checks need Windows. Tests that need game files skip themselves when there is no client.
 

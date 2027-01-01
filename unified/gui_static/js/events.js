@@ -1,4 +1,4 @@
-import { $, PAGE_SIZE, debounce, state, toast } from "./state.js";
+import { $, PAGE_SIZE, debounce, isLite, state, toast } from "./state.js";
 import { apiFetch, getSession } from "./api.js";
 import {
   clearPendingLog, defaultScales, flushBeforeReload, flushUnsavedEdits, loadCamoCatalog, setReloading,
@@ -462,7 +462,7 @@ import { openTextureComparison } from "../comparison.js";
     $("btnRestoreStock").addEventListener("click", async () => {
       const ok = await confirmDialog({
         title: "Remove everything from the game?",
-        text: "This removes all WOT G.I.M packages and puts the original game files back. Your settings and finished upscales stay on this PC.",
+        text: `This removes all WOT G.I.M packages and puts the original game files back. Your settings${isLite ? "" : " and finished upscales"} stay on this PC.`,
         action: "Remove everything", danger: true,
       });
       if (ok) triggerAction("/api/actions/stock", {}, "Removing everything");

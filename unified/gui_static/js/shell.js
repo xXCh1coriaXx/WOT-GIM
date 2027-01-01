@@ -1,6 +1,6 @@
 import { syncAmbience } from "./audio.js";
 import { reviewControls } from "./modules.js";
-import { $, debounce, escapeHtml, state, toast } from "./state.js";
+import { $, debounce, escapeHtml, isLite, state, toast } from "./state.js";
 import { apiFetch } from "./api.js";
 import { computeConfigDiff, discardUnsavedEdits, flushPendingLog, flushUnsavedEdits, loadCamoCatalog, refreshStatus, renderPendingPage, triggerAction } from "./core.js";
 import { computeApplyState, pendingSetupSteps } from "./apply.js";
@@ -20,6 +20,13 @@ import { getGraphicsSchema, shadowInt } from "./graphics_schema.js";
 
 // Every page and the header tab that stays selected for it.
 export const PAGE_TAB = { tanks: "tanks", vehicles: "tanks", camos: "tanks", attachments: "tanks", shadows: "shadows", replays: "replays", settings: "settings", inspector: "replays", development: "development" };
+
+// The page to show for a request: a page this edition or mode doesn't have falls back to the first tab.
+export function availablePage(page, { lite = isLite, developer = Boolean(state.developerMode) } = {}) {
+  if (page === "inspector" && !developer) page = "replays";
+  if (!Object.hasOwn(PAGE_TAB, page) || (page === "development" && !developer)) page = "tanks";
+  return lite && PAGE_TAB[page] === "tanks" ? "shadows" : page;
+}
 
 function historyPayload() {
   return {
@@ -67,9 +74,7 @@ if (typeof window !== "undefined" && typeof window.addEventListener === "functio
 }
 
 export function showPage(page, { restoring = false, focusBack = false, fromHistory = false, skipApplyRender = false } = {}) {
-  if (page === "inspector" && !state.developerMode) page = "replays";
-  if (page === "development" && !state.developerMode) page = "tanks";
-  if (!Object.hasOwn(PAGE_TAB, page)) page = "tanks";
+  page = availablePage(page);
   const prevPage = state.page;
   if (prevPage === "tanks") {
     garageScrollY = (page === "vehicles" || page === "camos" || page === "attachments") ? (window.scrollY || 0) : 0;
@@ -480,7 +485,7 @@ function currentApplyState() {
     elapsedMs: state.jobElapsedMs, gameRunning: state.gameRunning, lastOutcome: state.lastOutcome, setup: state.setup, setupNote: state.setupNote,
     setupRunning: state.setupRunning, firstStart: state.firstStart,
     saving: state.savingAll, tankNames, shadows: state.draft?.shadows,
-    graphicsSchema: state.graphicsSchema,
+    graphicsSchema: state.graphicsSchema, lite: isLite,
   });
   if (diff.hasChanges && !model.groups.length) model.groups.push({ label: "Your edits", items: diff.items });
   if (model.groups.length && !model.buttons.some(b => b.id === "details")) {
@@ -573,7 +578,7 @@ function renderApplyInto(el, model, options) {
   if (focused) el.querySelector(`[data-apply-action="${focused}"]`)?.focus();
 }
 
-// Kinds that need the user's attention on pages other than the Garage.
+// Kinds that need the user's attention on pages other than the Garage. Lite has no Garage, so there the bar shows the rest too.
 const APPLY_BAR_KINDS = new Set(["changes", "save-only", "bad-folder", "game-running", "working", "failed", "blocked"]);
 
 // A session that begins with no game folder, missing parts or no tanks is a first start. Once the line that follows
@@ -649,6 +654,7 @@ export function renderApplyArea() {
   syncGamePolling(model);
   // Away from the Garage there is no hero, so anything that can be applied needs the bar.
   const showBar = APPLY_BAR_KINDS.has(model.kind)
+    || (isLite && (model.applied || !["loading", "up-to-date"].includes(model.kind)))
     || model.buttons.some(b => b.id === "save" || (b.id === "apply" && state.page !== "tanks"));
   hero.hidden = showBar;
   if (state.page === "tanks" && !showBar) renderApplyInto(hero, model, { compact: false });

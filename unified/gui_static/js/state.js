@@ -1,5 +1,8 @@
 export const $ = (id) => document.getElementById(id);
 
+// The Lite edition has no garage and no texture upscaling. The server marks its page; CSS hides .full-only parts.
+export const isLite = globalThis.document?.documentElement?.dataset?.edition === "lite";
+
 export const PAGE_SIZE = 60;
 export const MAX_LOG_LINES = 300;
 

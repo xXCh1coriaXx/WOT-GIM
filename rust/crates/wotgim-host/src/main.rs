@@ -22,7 +22,7 @@ use tray_icon::{Icon as TrayIconImg, MouseButton, MouseButtonState, TrayIconBuil
 use wotgim_core::config::{hex_lower, load_canonical_config};
 use wotgim_core::packed_xml::vehicle_facts;
 use wotgim_core::paths::{
-    load_window_placement, normcase, normalize_ui_prefs_value, resolve_app_root,
+    is_lite, load_window_placement, normcase, normalize_ui_prefs_value, resolve_app_root,
     resolve_data_root, resolve_storage_paths, save_window_placement, WindowPlacement,
 };
 use wotgim_core::pkg_index::{clear_all_pkg_caches, scan_vehicle_catalog};
@@ -36,7 +36,7 @@ use wotgim_core::win32::{
 use wotgim_core::worker::JobManager;
 use wry::WebViewBuilder;
 
-const APP_TITLE: &str = "WOT G.I.M — WoT 3.0";
+static APP_TITLE: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
 const DEFAULT_PORT: u16 = 8742;
 const CLOSE_JOB_PROMPT: &str =
     "A build or verification job is still running. Cancel it and close WOT G.I.M?";
@@ -285,7 +285,7 @@ fn create_webview_window(
     proxy: &EventLoopProxy<UserEvent>,
 ) -> Result<ActiveWindow, String> {
     let mut wb = WindowBuilder::new()
-        .with_title(APP_TITLE)
+        .with_title(app_title())
         .with_visible(false)
         .with_inner_size(LogicalSize::new(1280.0, 820.0))
         .with_min_inner_size(LogicalSize::new(900.0, 620.0));
@@ -441,6 +441,10 @@ fn run_readonly_benchmarks(app_root: &Path, data_root: &Path, config_path: &Path
     println!("{}", serde_json::to_string_pretty(&report).unwrap());
 }
 
+fn app_title() -> &'static str {
+    APP_TITLE.get().copied().unwrap_or("WOT G.I.M — WoT 3.0")
+}
+
 /// Hides the window behind the tray icon, keeping jobs running; an idle, clean page is released.
 fn hide_to_tray(
     a: &ActiveWindow,
@@ -454,8 +458,8 @@ fn hide_to_tray(
     let tip = server_state
         .job_mgr
         .tray_summary()
-        .map(|s| format!("{APP_TITLE} — {s}"))
-        .unwrap_or_else(|| APP_TITLE.to_string());
+        .map(|s| format!("{} — {s}", app_title()))
+        .unwrap_or_else(|| app_title().to_string());
     let truncated: String = tip.chars().take(120).collect();
     let _ = tray.set_tooltip(Some(truncated));
     if remember {
@@ -495,6 +499,13 @@ fn main() {
     let cli = parse_cli();
     let app_root = resolve_app_root();
     let data_root = resolve_data_root(&app_root);
+    if is_lite(&app_root) {
+        let _ = APP_TITLE.set("WOT G.I.M Lite — WoT 3.0");
+        // Window and welcome state stay apart from the full app's, which Lite can sit next to.
+        if std::env::var_os("WOT_GIM_GUI_STATE_PATH").is_none() {
+            std::env::set_var("WOT_GIM_GUI_STATE_PATH", data_root.join("gui_state.json"));
+        }
+    }
     let config_path = cli
         .config_path
         .unwrap_or_else(|| data_root.join("config.json"));
@@ -604,8 +615,9 @@ fn main() {
     // System Tray Icon + Menu
     let icon_rgba = build_app_icon_rgba();
     let menu = Menu::new();
-    let item_open = MenuItem::new("Open WOT G.I.M", true, None);
-    let item_quit = MenuItem::new("Quit WOT G.I.M", true, None);
+    let app_name = app_title().split(" — ").next().unwrap_or_default();
+    let item_open = MenuItem::new(format!("Open {app_name}"), true, None);
+    let item_quit = MenuItem::new(format!("Quit {app_name}"), true, None);
     let open_id = item_open.id().clone();
     let quit_id = item_quit.id().clone();
     let _ = menu.append(&item_open);
@@ -615,7 +627,7 @@ fn main() {
     let _tray = tray_icon_img.and_then(|img| {
         TrayIconBuilder::new()
             .with_menu(Box::new(menu))
-            .with_tooltip(APP_TITLE)
+            .with_tooltip(app_title())
             .with_icon(img)
             .build()
             .ok()
@@ -669,13 +681,13 @@ fn main() {
             let hwnd = active.as_ref().map(|a| window_hwnd(&a.window)).unwrap_or(0);
             if ask
                 && server_state.job_mgr.is_running()
-                && !confirm_yes_no_warning(hwnd, APP_TITLE, CLOSE_JOB_PROMPT)
+                && !confirm_yes_no_warning(hwnd, app_title(), CLOSE_JOB_PROMPT)
             {
                 return;
             }
             if ask
                 && server_state.has_unsaved_edits.load(Ordering::Acquire)
-                && !confirm_yes_no_warning(hwnd, APP_TITLE, CLOSE_DIRTY_PROMPT)
+                && !confirm_yes_no_warning(hwnd, app_title(), CLOSE_DIRTY_PROMPT)
             {
                 return;
             }
@@ -740,7 +752,7 @@ fn main() {
             }
             Event::UserEvent(UserEvent::Notify(title, message)) => {
                 if let Some(ref tray) = _tray {
-                    let tip = format!("{APP_TITLE} — {title}: {message}");
+                    let tip = format!("{} — {title}: {message}", app_title());
                     let truncated: String = tip.chars().take(120).collect();
                     let _ = tray.set_tooltip(Some(truncated));
                 }

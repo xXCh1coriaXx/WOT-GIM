@@ -124,17 +124,8 @@ def _shadow_support(game_dir: str) -> str | None:
         return str(err)
 
 
-def assess(cfg: dict[str, Any]) -> dict[str, Any]:
+def _upscaling_items(cfg: dict[str, Any], fast: bool) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
-    adapters = hw_compute.list_gpu_adapters()
-    fast = cfg.get("upscale_mode") == "fast"
-    if adapters:
-        gpu_text = ", ".join(f"{a['name']} ({_gib(a['vram_bytes'])})" for a in adapters)
-        items.append(_item("gpu", "Graphics card", "ok", gpu_text))
-    elif not fast:
-        items.append(_item("gpu", "Graphics card", "warning",
-                           "No graphics card was found. Upscaling will run on the CPU and be slow."))
-
     tools = missing_tools()
     items.append(_item("tools", "Texture converter", "action" if tools else "ok",
                        "Download texconv from Microsoft." if tools else "texconv is installed.",
@@ -157,6 +148,23 @@ def assess(cfg: dict[str, Any]) -> dict[str, Any]:
         items.append(_item("models", "AI models", "action" if needed else "ok",
                            ", ".join(needed) if needed else "All required models are installed.",
                            action="models" if needed else None, action_label="Download models", blocked=blocked if needed else None))
+    return items
+
+
+def assess(cfg: dict[str, Any]) -> dict[str, Any]:
+    items: list[dict[str, Any]] = []
+    adapters = hw_compute.list_gpu_adapters()
+    fast = cfg.get("upscale_mode") == "fast"
+    if adapters:
+        gpu_text = ", ".join(f"{a['name']} ({_gib(a['vram_bytes'])})" for a in adapters)
+        items.append(_item("gpu", "Graphics card", "ok", gpu_text))
+    elif not fast and not app_paths.is_lite():
+        items.append(_item("gpu", "Graphics card", "warning",
+                           "No graphics card was found. Upscaling will run on the CPU and be slow."))
+
+    lite = app_paths.is_lite()
+    if not lite:
+        items += _upscaling_items(cfg, fast)
 
     if frame_engine.ready():
         items.append(_item("renderdoc", "Frame Inspector (RenderDoc)", "ok", "Ready to save frames."))
@@ -210,7 +218,9 @@ def assess(cfg: dict[str, Any]) -> dict[str, Any]:
             free = shutil.disk_usage(probe_dir).free
     except OSError:
         free = None
-    if free is None:
+    if lite:
+        pass  # nothing large is kept
+    elif free is None:
         items.append(_item("disk", "Disk space", "warning", "Couldn't read the free space where finished upscales are kept."))
     elif free < MIN_FREE_BYTES:
         items.append(_item("disk", "Disk space", "warning",

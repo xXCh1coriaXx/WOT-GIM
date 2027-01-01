@@ -52,3 +52,5 @@ rust/target/
 *.fxo
 *.tmp
 diagnostics/
+# Marks a checkout as WOT G.I.M Lite for a local test
+/EDITION

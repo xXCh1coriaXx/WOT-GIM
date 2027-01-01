@@ -1,5 +1,8 @@
 ; Inno Setup 6 script for WOT G.I.M. Built by installer/build_installer.py, which passes
-; AppVersion, StageDir, OutputDir and OutputBase with /D.
+; AppVersion, StageDir, OutputDir and OutputBase with /D, and Lite for the edition without the
+; garage and texture upscaling. Lite has its own AppId, program folder and data folder, so both
+; editions can be installed side by side. They write the same mod files into the game: the last
+; "Apply to game" wins, and uninstalling either one puts the original game files back.
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
@@ -13,17 +16,27 @@
   #define OutputBase "WOT-GIM-Setup-" + AppVersion
 #endif
 
-#define AppName "WOT G.I.M"
-#define AppUserModelID "WOT.GIM.Desktop"
+; The AppIds never change: Windows uses them to find an earlier version to update.
+#ifdef Lite
+  #define AppName "WOT G.I.M Lite"
+  #define AppUserModelID "WOT.GIM.Lite.Desktop"
+  #define AppGuid "{B2E4C1D9-7A06-4F38-8C5D-91E3A60F2D74}"
+  #define DataFolder "WOT-GIM-Lite"
+#else
+  #define AppName "WOT G.I.M"
+  #define AppUserModelID "WOT.GIM.Desktop"
+  #define AppGuid "{6F0B8C7A-3D52-4E1B-9A47-5C2E8D1F7B93}"
+  #define DataFolder "WOT-GIM"
+#endif
 
 [Setup]
-AppId={{6F0B8C7A-3D52-4E1B-9A47-5C2E8D1F7B93}
+AppId={{#AppGuid}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
 VersionInfoVersion={#FileVersion}
 VersionInfoProductTextVersion={#AppVersion}
-DefaultDirName={localappdata}\Programs\WOT G.I.M
+DefaultDirName={localappdata}\Programs\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
@@ -112,7 +125,9 @@ const
   WebView2Url = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703';
   VCRedistUrl = 'https://aka.ms/vs/17/release/vc_redist.x64.exe';
   WebView2Guid = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+#ifndef Lite
   MinFreeGB = 20;
+#endif
 
 var
   DataPage: TInputDirWizardPage;
@@ -271,13 +286,18 @@ var
 begin
   DataPage := CreateInputDirPage(wpSelectDir, 'Data folder',
     'Where should {#AppName} keep your data?',
+#ifdef Lite
+    'This folder holds your settings and the mods you build. ' +
+    'If you also have the full WOT G.I.M, give Lite a folder of its own.' + #13#10#13#10 +
+#else
     'This folder holds your settings, the mods you build and the upscaled-texture cache. ' +
     'The cache can grow to 10 GB or more, so choose a drive with plenty of free space.' + #13#10#13#10 +
+#endif
     'It is kept when you update or uninstall.',
     False, '');
   DataPage.Add('Data folder:');
 
-  DefaultData := ExpandConstant('{localappdata}\WOT-GIM');
+  DefaultData := ExpandConstant('{localappdata}\{#DataFolder}');
   FromCmd := ExpandConstant('{param:DATADIR|}');
   Previous := GetPreviousData('DataDir', '');
   if Previous = '' then
@@ -344,8 +364,10 @@ end;
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
   Err: String;
+#ifndef Lite
   FreeMB, TotalMB: Cardinal;
   Drive: String;
+#endif
 begin
   Result := True;
   if CurPageID = DataPage.ID then
@@ -356,6 +378,7 @@ begin
       Result := False;
       Exit;
     end;
+#ifndef Lite
     Drive := ExtractFileDrive(DataPage.Values[0]);
     if Drive <> '' then
     begin
@@ -365,6 +388,7 @@ begin
           'and %d GB or more is recommended.'#13#10#13#10'Use this folder anyway?', [Drive, FreeMB div 1024, MinFreeGB]),
           mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
     end;
+#endif
   end;
 end;
 
@@ -383,10 +407,12 @@ begin
     AskPrereq('Microsoft Edge WebView2 Runtime was not found.'#13#10#13#10 +
       '{#AppName} uses it to show its own window. Without it the app opens in your web browser instead.'#13#10#13#10 +
       'Download and install it now?');
+#ifndef Lite
   NeedVCRedist := (not VCRedistInstalled) and
     AskPrereq('The Microsoft Visual C++ 2015-2022 (x64) runtime was not found.'#13#10#13#10 +
       'It is needed later by DirectML and ONNX Runtime for AI upscaling. Windows will ask for administrator approval.'#13#10#13#10 +
       'Download and install it now?');
+#endif
 
   if NeedWebView2 then
     DownloadAndRun(WebView2Url, 'MicrosoftEdgeWebview2Setup.exe', '/silent /install', 'Microsoft Edge WebView2 Runtime');

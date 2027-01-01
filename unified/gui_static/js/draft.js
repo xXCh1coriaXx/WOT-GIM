@@ -1,4 +1,4 @@
-import { $, escapeHtml, state } from "./state.js";
+import { $, escapeHtml, isLite, state } from "./state.js";
 import { installHealthLine, isRealFailure, patchDayLine } from "./apply.js";
 import { apiFetch } from "./api.js";
 import { computeConfigDiff } from "./core.js";
@@ -14,7 +14,7 @@ let dirtySyncSeq = 0;
   export function renderHeader() {
     if (!state.status) return;
     renderGameStatus();
-    const patchLine = patchDayLine(state.status);
+    const patchLine = patchDayLine(state.status, isLite);
     $("patchDayBanner").textContent = patchLine;
     $("patchDayBanner").hidden = !patchLine;
     const healthLine = installHealthLine(state.status);

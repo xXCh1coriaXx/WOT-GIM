@@ -634,7 +634,7 @@ def _run_build(args: argparse.Namespace, emitter: _JsonLineEmitter, cancel_event
 
     target = str(args.target or "all")
     with CONFIG_IO_LOCK:
-        cfg = ensure_unified_config(args.config)
+        cfg = app_paths.edition_config(ensure_unified_config(args.config))
         deployment = ClientDeploymentTarget.capture(cfg["game_dir"])
         camo_paths = selected_camo_paths(cfg)
         if target == "camos" and not camo_paths:

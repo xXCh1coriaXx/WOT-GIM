@@ -73,6 +73,20 @@
   "exclude_within_globs": [
     "shadows/proxy/test_proxy.cpp"
   ],
+  "editions": {
+    "lite": {
+      "exclude": [
+        "requirements-directml.txt",
+        "textures/scripts/cache_report.py",
+        "textures/scripts/fast_upscaler.py",
+        "textures/scripts/setup_models.py",
+        "textures/scripts/streaming_variant.py",
+        "tools/licenses/DirectXTex-LICENSE.txt",
+        "tools/texconv.exe",
+        "unified/garage_sync/mod_wotgim_garage.py"
+      ]
+    }
+  },
   "tools": [
     "tools/texconv.exe"
   ],

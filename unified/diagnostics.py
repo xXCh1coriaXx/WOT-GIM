@@ -110,7 +110,7 @@ def _support_summary(cfg: dict[str, Any], last_job: str) -> str:
     """Best-effort hardware names without device identifiers or external processes."""
     from textures.scripts.wot_discovery import detect_client_paths
 
-    lines = [f"WOT G.I.M. {app_paths.app_version()}", f"Latest job status: {last_job}"]
+    lines = [f"WOT G.I.M. {'Lite ' if app_paths.is_lite() else ''}{app_paths.app_version()}", f"Latest job status: {last_job}"]
     if cfg.get("game_dir") and os.path.isfile(os.path.join(cfg["game_dir"], "version.xml")):
         try:
             lines.append(f"Game: {detect_client_paths(cfg['game_dir']).get('version') or 'unknown'}")

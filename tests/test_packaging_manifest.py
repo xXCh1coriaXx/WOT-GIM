@@ -142,6 +142,50 @@ class PackagingManifestTests(unittest.TestCase):
         missing = sorted(required - files)
         self.assertEqual(missing, [], f"Required distributable files omitted: {missing}")
 
+    def test_lite_leaves_out_exactly_the_listed_files(self):
+        full = build_installer.load_dist_manifest(REPO_ROOT)
+        self.assertEqual(build_installer.load_dist_manifest(REPO_ROOT, "full"), full)
+        lite = build_installer.load_dist_manifest(REPO_ROOT, "lite")
+        drop = set(full["editions"]["lite"]["exclude"])
+        full_files = set(build_installer.select_dist_files(REPO_ROOT, full))
+        shipped = full_files | set(full["tools"]) | {f"tools/licenses/{name}" for name in full["licenses"]}
+        self.assertEqual(sorted(drop - shipped), [], "Lite leaves out files the full installer doesn't have")
+        self.assertEqual(set(build_installer.select_dist_files(REPO_ROOT, lite)), full_files - drop)
+        self.assertEqual(lite["tools"], [])
+        self.assertEqual(lite["licenses"], {})
+        self.assertFalse(drop & set(lite["required_stage_files"]))
+
+    def test_lite_files_are_not_imported_at_module_level_by_shipped_code(self):
+        full = build_installer.load_dist_manifest(REPO_ROOT)
+        drop = full["editions"]["lite"]["exclude"]
+        modules = [Path(rel).stem for rel in drop if rel.endswith(".py")]
+        pattern = re.compile(rf"^(?:from|import) .*\b(?:{'|'.join(modules)})\b", re.M)
+        for rel in build_installer.select_dist_files(REPO_ROOT, build_installer.load_dist_manifest(REPO_ROOT, "lite")):
+            if rel.endswith(".py"):
+                text = (REPO_ROOT / rel).read_text(encoding="utf-8")
+                self.assertIsNone(pattern.search(text), rel)
+
+    def test_each_edition_stages_its_own_marker(self):
+        for edition in ("full", "lite"):
+            with self.subTest(edition=edition), tempfile.TemporaryDirectory() as tmp:
+                stage = Path(tmp).resolve() / "stage"
+                names = ("stage_python", "stage_packages", "run", "stage_app", "stage_rust_host",
+                         "verify_stage_manifest", "smoke_check")
+                with mock.patch.object(build_installer, "STAGE", stage), \
+                        mock.patch.multiple(build_installer, **{name: mock.DEFAULT for name in names}):
+                    build_installer.main(["--stage-only", "--edition", edition])
+                marker = stage / "EDITION"
+                self.assertEqual(marker.read_text() if marker.exists() else "", "lite\n" if edition == "lite" else "")
+
+    def test_editions_install_side_by_side(self):
+        iss = (REPO_ROOT / "installer" / "wot-gim.iss").read_text(encoding="utf-8")
+        lite, full = iss.split("#ifdef Lite", 1)[1].split("#endif", 1)[0].split("#else")
+        for name in ("AppName", "AppUserModelID", "AppGuid", "DataFolder"):
+            values = [re.search(rf'#define {name} "(.+)"', part)[1] for part in (lite, full)]
+            self.assertNotEqual(*values)
+        # Changing this one would stop an update from finding the installed app.
+        self.assertIn("{6F0B8C7A-3D52-4E1B-9A47-5C2E8D1F7B93}", full)
+
     def test_images_named_by_the_page_are_shipped(self):
         files = set(build_installer.app_files(REPO_ROOT))
         page = (REPO_ROOT / "unified" / "gui_static" / "index.html").read_text(encoding="utf-8")

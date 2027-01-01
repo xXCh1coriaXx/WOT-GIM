@@ -30,6 +30,17 @@
 
 Everything is built on your PC from your own game files, and one button removes it all.
 
+### Two editions
+
+| | WOT G.I.M | WOT G.I.M Lite |
+|---|---|---|
+| Graphics, performance and replays | Yes | Yes |
+| Garage, sharper tank textures, camouflages and 3D attachments | Yes | No |
+| Installer | `WOT-GIM-Setup-<version>.exe` | `WOT-GIM-Lite-Setup-<version>.exe` |
+| Extra downloads and disk space | AI files, about 20 GB free | No AI files, little space |
+
+Use one at a time: both change the same game files, and the last **Apply to game** wins. [More about Lite](docs/GUIDE.md#wot-gim-lite)
+
 ## Before and after
 
 <img src="docs/images/compare-texture.jpg" alt="E 50 Ausf. M hull: original 2K game texture beside the WOT G.I.M 4x 8K upscale" width="100%" />
@@ -64,7 +75,7 @@ Replays on two PCs, game 2.4.2.2, average, 1% low and 0.1% low FPS. Your numbers
 3. Add a tank, close World of Tanks and press **Apply to game**.
 4. In the game, set **Texture Quality** to **Maximum**.
 
-You need Windows 10 or 11 (64-bit), World of Tanks EU and about 20 GB of free space. Game version 2.4.3 is not supported yet.
+You need Windows 10 or 11 (64-bit), World of Tanks EU and about 20 GB of free space (Lite needs far less). Game version 2.4.3 is not supported yet.
 
 ## Is it allowed?
 

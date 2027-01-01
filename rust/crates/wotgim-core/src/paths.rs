@@ -183,6 +183,24 @@ pub fn app_version(app_root: &Path) -> String {
         .unwrap_or_else(|| "0.0.0".to_string())
 }
 
+/// WOT G.I.M Lite: no garage, no texture upscaling. `build_installer.py` writes EDITION next to
+/// VERSION; without it this is the full app. Mirrors `app_paths.is_lite`.
+pub fn is_lite(app_root: &Path) -> bool {
+    fs::read_to_string(app_root.join("EDITION")).is_ok_and(|s| s.trim() == "lite")
+}
+
+/// The config to plan with. Lite never builds texture packs, even for a data folder that lists
+/// tanks, and leaves the saved list alone. Mirrors `app_paths.edition_config`.
+pub fn edition_config(cfg: &Value, app_root: &Path) -> Value {
+    let mut cfg = cfg.clone();
+    if let Some(obj) = cfg.as_object_mut().filter(|_| is_lite(app_root)) {
+        obj.insert("tanks".into(), Value::Array(Vec::new()));
+        obj.insert("include_camos".into(), Value::Bool(false));
+        obj.insert("attachment_ids".into(), Value::Array(Vec::new()));
+    }
+    cfg
+}
+
 pub fn local_appdata_wotgim() -> PathBuf {
     if let Ok(base) = std::env::var("LOCALAPPDATA") {
         if !base.trim().is_empty() {
@@ -814,6 +832,19 @@ pub fn detect_client_paths(game_dir: &str) -> ClientPaths {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_lite_marker_drops_texture_work() {
+        let root = std::env::temp_dir().join(format!("wotgim-edition-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let cfg = serde_json::json!({"tanks": [{"key": "a"}], "include_camos": true, "attachment_ids": [1], "x": 1});
+        let full = edition_config(&cfg, &root);
+        fs::write(root.join("EDITION"), "lite\n").unwrap();
+        let lite = edition_config(&cfg, &root);
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(full, cfg);
+        assert_eq!(lite, serde_json::json!({"tanks": [], "include_camos": false, "attachment_ids": [], "x": 1}));
+    }
 
     #[test]
     fn parses_paths_and_version_xml() {

@@ -292,13 +292,13 @@ export function textureCounter(job) {
 }
 
 // Patch day: the game changed, so options made for the verified version wait for an app update.
-export function patchDayLine(status) {
+export function patchDayLine(status, lite = false) {
   const patch = status?.client_patch;
   const paused = (patch?.paused || []).length;
   if (!patch || patch.match !== false || !paused) return "";
   const what = paused === 1 ? "1 graphics option is" : `${paused} graphics options are`;
   return `Game version ${status.client?.version || "unknown"} isn't supported yet: ${what} paused until WOT G.I.M is updated. `
-    + "Tank textures and Camera Studio still work.";
+    + `${lite ? "" : "Tank textures and "}Camera Studio still work${lite ? "s" : ""}.`;
 }
 
 // Install health: an interrupted install, a game update since the last Apply, missing or changed packages.
@@ -388,7 +388,7 @@ export function firstApplyReminder(status) {
 }
 
 // input: {status, plan, planError, diff, jobs, jobRunning, gameRunning, lastOutcome, setup, setupNote, firstStart,
-//         saving, tankNames, shadows}
+//         saving, tankNames, shadows, lite}
 export function computeApplyState(input) {
   const { status, plan = null, planError = "", gameRunning = false, lastOutcome = null, setup = null } = input;
   const diff = input.diff || { hasChanges: false, items: [], payload: {} };
@@ -497,7 +497,7 @@ export function computeApplyState(input) {
 
   // A new PC has unbuilt packages from the start. Those are no changes the user made, so before "changes ready"
   // come the missing parts and the first tank.
-  const noTanks = !(status.tanks || []).length && planReady && !diff.hasChanges
+  const noTanks = !input.lite && !(status.tanks || []).length && planReady && !diff.hasChanges
     && !(pending && isRealFailure(lastOutcome) && !setupFailure)
     && !(units.length === 1 && units[0].id === "data_cache")
     && !units.some((u) => u.id.startsWith("tank:"));
@@ -620,7 +620,7 @@ export function computeApplyState(input) {
   return {
     ...out, kind: "up-to-date", tone: "ok", title: applied ? "Your changes are in the game" : "Your game is up to date",
     text: applied ? (duration ? `Finished in ${duration}. Start World of Tanks to see your changes.` : "Start World of Tanks to see them.")
-      : `${enabled} ${enabled === 1 ? "tank" : "tanks"} · ${graphics} graphics ${graphics === 1 ? "option" : "options"} on`,
+      : `${input.lite ? "" : `${enabled} ${enabled === 1 ? "tank" : "tanks"} · `}${graphics} graphics ${graphics === 1 ? "option" : "options"} on`,
     notes: firstApplyNote ? [...out.notes, firstApplyNote] : out.notes, firstApply, applied,
   };
 }

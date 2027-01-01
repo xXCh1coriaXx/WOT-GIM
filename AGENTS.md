@@ -8,6 +8,7 @@ Follow workspace `AGENTS.md`. Ship existing features in `2.0 Release`. Keep othe
 - Shaders: `shadows/AGENTS.md` first.
 - Commit before handoff.
 - Merge to `dev/2.0` if asked and checks pass.
+- Each release ships two installers: `installer/build_installer.py` and the same with `--edition lite`.
 - Dev app first (`dev_build(target="private_host")`, then restart). Install only from `dev/2.0` via Apply.
 
 Use `wot_gim` MCP and Development; check checkout and `dev_instance` first (preview shares assets). See `gim_edit(op="help")` for guarded edits.

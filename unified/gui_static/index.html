@@ -56,7 +56,7 @@
       </div>
 
       <nav class="tab-nav" role="tablist" aria-label="Main sections">
-        <button class="tab-btn active" role="tab" id="tab-tanks" aria-selected="true" aria-controls="panel-tanks" tabindex="0" data-tab="tanks">
+        <button class="tab-btn active full-only" role="tab" id="tab-tanks" aria-selected="true" aria-controls="panel-tanks" tabindex="0" data-tab="tanks">
           Garage<span class="tab-dot" id="tabDotTanks" hidden aria-hidden="true"></span>
         </button>
         <button class="tab-btn" role="tab" id="tab-shadows" aria-selected="false" aria-controls="panel-shadows" tabindex="-1" data-tab="shadows">
@@ -77,7 +77,7 @@
           <button type="button" class="btn btn-secondary" id="btnTools" aria-haspopup="menu" aria-expanded="false" aria-controls="toolsMenu">Tools <span aria-hidden="true">▾</span></button>
           <div class="tools-popup popup-menu" id="toolsMenu" role="menu" aria-labelledby="btnTools" hidden>
             <button type="button" role="menuitem" class="tools-item popup-item" id="btnVerifyAll" title="Check the packages, graphics pack and game files">Check installation</button>
-            <button type="button" role="menuitem" class="tools-item popup-item" id="btnCacheCheck" title="Find damaged or unfinished upscaled textures and set them aside">Check texture cache</button>
+            <button type="button" role="menuitem" class="tools-item popup-item full-only" id="btnCacheCheck" title="Find damaged or unfinished upscaled textures and set them aside">Check texture cache</button>
             <button type="button" role="menuitem" class="tools-item popup-item" id="btnRebuildAll" title="Rebuild your packages and refresh the vehicle data cache">Rebuild everything</button>
             <button type="button" role="menuitem" class="tools-item popup-item" id="btnRestartGui" title="Load code updates by reloading the app">Reload app</button>
             <div class="popup-sep" role="separator"></div>
@@ -99,7 +99,7 @@
         <button type="button" class="btn btn-secondary" id="prevSetup" hidden>Back</button><button type="button" class="btn" id="stopSetup">Exit guide</button><button type="button" class="btn btn-go" id="nextSetup">Next</button>
       </div>
       <!-- Garage -->
-      <section class="tab-panel active" id="panel-tanks" role="tabpanel" aria-labelledby="tab-tanks">
+      <section class="tab-panel active full-only" id="panel-tanks" role="tabpanel" aria-labelledby="tab-tanks">
         <div class="garage-scene">
           <figure class="hangar-stage" id="hangarStage" aria-hidden="true" hidden>
             <figcaption><b id="hangarTier"></b><span id="hangarName"></span><small id="hangarFacts"></small></figcaption>
@@ -664,7 +664,7 @@
           <details class="fold danger-zone">
             <summary>Remove everything from the game</summary>
             <div class="fold-body">
-            <p class="muted">Removes all WOT G.I.M packages and puts the original game files back. Your settings and finished upscales stay on this PC.</p>
+            <p class="muted">Removes all WOT G.I.M packages and puts the original game files back. Your settings<span class="full-only"> and finished upscales</span> stay on this PC.</p>
             <div><button type="button" class="btn btn-danger-ghost" id="btnRestoreStock">Remove everything…</button></div>
             </div>
           </details>
@@ -1003,10 +1003,10 @@
             <!-- Quality -->
             <section class="settings-section" id="spanel-quality" role="tabpanel" aria-labelledby="stab-quality" hidden>
               <h2>Quality</h2>
-              <p class="muted">Choose the default detail for tanks and camouflages.</p>
-              <p class="muted" id="cfgQualityScope"></p>
+              <p class="muted full-only">Choose the default detail for tanks and camouflages.</p>
+              <p class="muted full-only" id="cfgQualityScope"></p>
 
-              <section class="card" id="hardwareRecCard" aria-labelledby="hardwareRecTitle">
+              <section class="card full-only" id="hardwareRecCard" aria-labelledby="hardwareRecTitle">
                 <div class="storage-head">
                   <h3 class="card-title" id="hardwareRecTitle">Recommended for this PC</h3>
                   <button type="button" class="btn btn-secondary btn-sm" id="btnApplyHardwareRec" hidden>Apply to draft</button>
@@ -1016,7 +1016,7 @@
                 <p class="field-hint">Rule-of-thumb suggestions based on detected hardware. Draft only; nothing changes in the game until Apply.</p>
               </section>
 
-              <section class="card" aria-labelledby="cfgUpscaleModeTitle">
+              <section class="card full-only" aria-labelledby="cfgUpscaleModeTitle">
                 <h3 class="card-title" id="cfgUpscaleModeTitle">Upscaling mode</h3>
                 <div class="choice-row" role="radiogroup" aria-labelledby="cfgUpscaleModeTitle" id="cfgUpscaleMode">
                   <label class="choice"><input type="radio" name="cfgUpscaleMode" value="ai"><span><strong>Full AI</strong><small>Use AI for color and surface detail. Downloads three models.</small></span></label>
@@ -1024,7 +1024,7 @@
                   <label class="choice"><input type="radio" name="cfgUpscaleMode" value="fast"><span><strong>Fast (No AI)</strong><small>Resize and sharpen locally. No AI downloads.</small></span></label>
                 </div>
               </section>
-              <section class="card" aria-labelledby="cfgDefTankAmTitle">
+              <section class="card full-only" aria-labelledby="cfgDefTankAmTitle">
                 <h3 class="card-title" id="cfgDefTankAmTitle">Color detail</h3>
                 <div class="choice-row" role="radiogroup" aria-labelledby="cfgDefTankAmTitle" id="cfgDefTankAm">
                   <label class="choice"><input type="radio" name="cfgDefTankAm" value="2"><span><strong>Sharp (2×)</strong><small>Twice the detail. Smaller files, less video memory.</small></span></label>
@@ -1032,7 +1032,7 @@
                 </div>
               </section>
 
-              <section class="card" aria-labelledby="cfgDefTankAnmTitle">
+              <section class="card full-only" aria-labelledby="cfgDefTankAnmTitle">
                 <h3 class="card-title" id="cfgDefTankAnmTitle">Surface detail</h3>
                 <div class="choice-row" role="radiogroup" aria-labelledby="cfgDefTankAnmTitle" id="cfgDefTankAnm">
                   <label class="choice"><input type="radio" name="cfgDefTankAnm" value="1"><span><strong>Original (1×)</strong><small>The game's own detail. Nothing extra to build.</small></span></label>
@@ -1041,7 +1041,7 @@
                 </div>
               </section>
 
-              <section class="card" aria-labelledby="cfgDefCamoScaleTitle">
+              <section class="card full-only" aria-labelledby="cfgDefCamoScaleTitle">
                 <h3 class="card-title" id="cfgDefCamoScaleTitle">Camouflage detail</h3>
                 <div class="choice-row" role="radiogroup" aria-labelledby="cfgDefCamoScaleTitle" id="cfgDefCamoScale">
                   <label class="choice"><input type="radio" name="cfgDefCamoScale" value="2"><span><strong>Sharp (2×)</strong><small>Twice the detail. Smaller files, less video memory.</small></span></label>
@@ -1050,7 +1050,7 @@
                 <label class="toggle-row" title="Builds and installs the camouflage package (wotgim_camos.wotmod)"><input type="checkbox" role="switch" id="cfgIncludeCamos"> Use sharper camouflages in the game</label>
               </section>
 
-              <section class="card" aria-labelledby="cfgDefAttachmentScaleTitle">
+              <section class="card full-only" aria-labelledby="cfgDefAttachmentScaleTitle">
                 <h3 class="card-title" id="cfgDefAttachmentScaleTitle">3D attachment detail</h3>
                 <div class="choice-row" role="radiogroup" aria-labelledby="cfgDefAttachmentScaleTitle" id="cfgDefAttachmentScale">
                   <label class="choice"><input type="radio" name="cfgDefAttachmentScale" value="2"><span><strong>Sharp (2×)</strong><small>Twice the detail. Smaller files, less video memory.</small></span></label>
@@ -1098,7 +1098,7 @@
                     <button type="button" class="btn btn-danger-ghost btn-sm" id="btnCleanStaleVersions" disabled>Remove…</button>
                   </div>
                 </div>
-                <div class="clean-block">
+                <div class="clean-block full-only">
                   <div>
                     <strong>Finished upscales you no longer use</strong>
                     <p class="muted">Deletes finished upscales that no tank, camouflage or 3D attachment you picked needs. Making them again takes a long time, up to hours.</p>
@@ -1109,7 +1109,7 @@
                     <button type="button" class="btn btn-danger-ghost btn-sm" id="btnPruneUnusedCache" disabled>Delete…</button>
                   </div>
                 </div>
-                <div class="clean-block">
+                <div class="clean-block full-only">
                   <div>
                     <strong>Finished upscales per tank</strong>
                     <p class="muted">Deletes the finished upscales of one tank. Files another tank also uses stay. The tank needs them again at its next build, which can take hours.</p>
@@ -1133,13 +1133,13 @@
                 <label class="field-inline setting-line" for="cfgStartupTab"><span>Open on</span>
                   <select id="cfgStartupTab" class="select">
                     <option value="tanks">Garage</option>
-                    <option value="vehicles">Tank page</option>
-                    <option value="shadows">Graphics</option>
+                    <option value="vehicles" class="full-only">Tank page</option>
+                    <option value="shadows" class="full-only">Graphics</option>
                     <option value="replays">Replays</option>
                   </select>
                 </label>
               </section>
-              <section class="card" aria-labelledby="appAutomationTitle">
+              <section class="card full-only" aria-labelledby="appAutomationTitle">
                 <h3 class="card-title" id="appAutomationTitle">Automation &amp; background processing</h3>
                 <p class="muted">Global for every EU account. Switching accounts only changes ownership views.</p>
                 <div class="choice-row" role="radiogroup" aria-labelledby="appAutomationTitle" id="cfgAutomationMode">
@@ -1190,7 +1190,7 @@
             <section class="settings-section" id="spanel-advanced" role="tabpanel" aria-labelledby="stab-advanced" hidden>
               <h2>Advanced</h2>
               <p class="hint simple-note" id="hiddenSettings"></p>
-              <section class="card" aria-labelledby="computeTitle">
+              <section class="card full-only" aria-labelledby="computeTitle">
                 <div class="storage-head">
                   <h3 class="card-title" id="computeTitle">Upscaling hardware</h3>
                   <div class="compute-badges" id="computeStatusBadges"></div>
@@ -1213,7 +1213,7 @@
                 <p class="muted" id="cfgGpuHint">Choose a card for Graphics card mode.</p>
               </section>
 
-              <section class="card" aria-labelledby="modelsTitle">
+              <section class="card full-only" aria-labelledby="modelsTitle">
                 <h3 class="card-title" id="modelsTitle">AI models</h3>
                 <p class="muted">Light AI uses only the color model. Fast mode skips all three.</p>
                 <table class="check-table"><caption class="sr-only">AI upscaling models</caption><tbody>
@@ -1239,7 +1239,7 @@
                   </div>
                   <label class="toggle-row"><input type="checkbox" role="switch" id="cfgCustomFolders"> Choose each folder separately</label>
                   <div class="custom-folders-group" id="customFoldersGroup" hidden>
-                    <div class="form-group">
+                    <div class="form-group full-only">
                       <label for="cfgCacheDir">Finished upscales</label>
                       <div class="path-input-row">
                         <input type="text" id="cfgCacheDir" class="input" placeholder="Default (in the storage folder)" />
@@ -1471,6 +1471,7 @@
         <p><strong>Building shadows</strong> · Sharper building shadows uses less CPU time.</p>
         <p><strong>Two CPU switches</strong> · New and experimental, off by default: Smoother tank animation uploads and Faster render-state lookup. Same picture. Find them on Graphics, Experimental.</p>
         <p><strong>Faster bushes</strong> · Removed. It had no effect in the game, so the picture does not change.</p>
+        <p><strong>New Lite edition</strong> · A second, smaller installer without the Garage and texture upscaling. Everything else is the same.</p>
         <p>After updating, click <strong>Apply to game</strong>.</p>
       </div>
       <div class="modal-footer">
@@ -1521,9 +1522,10 @@
     <div class="garage-kicker">World of Tanks · EU</div>
     <h2 id="welcomeTitle">Welcome to WOT G.I.M.</h2>
     <p id="detectedGame"></p>
-    <p>Sharper tanks in three steps: check your game, pick tanks, Apply. Nothing in the game changes until you press Apply.</p>
-    <p>Your first Apply also adds the graphics options, CPU optimizer and Camera Studio that are switched on. “Review changes” lists every change first. Camouflages and 3D attachments can be picked after that Apply, once you have opened the game’s Garage.</p>
-    <div class="action-row"><button class="btn btn-go" data-start="guide">Start</button><button class="btn btn-secondary" data-start="tanks">Skip to Garage</button></div>
+    <p class="full-only">Sharper tanks in three steps: check your game, pick tanks, Apply. Nothing in the game changes until you press Apply.</p>
+    <p class="lite-only">Better graphics in two steps: check your game, Apply. Nothing in the game changes until you press Apply.</p>
+    <p>Your first Apply <span class="full-only">also </span>adds the graphics options, CPU optimizer and Camera Studio that are switched on. “Review changes” lists every change first.<span class="full-only"> Camouflages and 3D attachments can be picked after that Apply, once you have opened the game’s Garage.</span></p>
+    <div class="action-row"><button class="btn btn-go" data-start="guide">Start</button><button class="btn btn-secondary full-only" data-start="tanks">Skip to Garage</button><button class="btn btn-secondary lite-only" data-start="shadows">Skip to Graphics</button></div>
   </dialog>
   <dialog class="modal details-dialog" id="qualityDialog" aria-labelledby="qualityTitle">
     <div class="modal-header"><h3 id="qualityTitle"></h3>

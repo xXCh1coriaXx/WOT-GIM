@@ -66,6 +66,26 @@ def app_version() -> str:
         return "0.0.0"
 
 
+def is_lite() -> bool:
+    """True for WOT G.I.M Lite: no garage, no texture upscaling.
+
+    installer/build_installer.py writes EDITION next to VERSION; without it this is the full app.
+    """
+    try:
+        with open(os.path.join(APP_ROOT, "EDITION"), "r", encoding="utf-8") as fh:
+            return fh.read().strip() == "lite"
+    except OSError:
+        return False
+
+
+def edition_config(cfg: dict[str, Any]) -> dict[str, Any]:
+    """The config a job should act on. Lite never builds texture packs, even for a data folder
+    that lists tanks, and leaves the saved list alone."""
+    if not is_lite():
+        return cfg
+    return {**cfg, "tanks": [], "include_camos": False, "attachment_ids": []}
+
+
 DATA_ROOT = resolve_data_root()
 CONFIG_PATH = os.path.join(DATA_ROOT, "config.json")
 OUT_DIR = os.path.join(DATA_ROOT, "MOD")

@@ -1,4 +1,4 @@
-import { $, escapeHtml, state, toast } from "./state.js";
+import { $, escapeHtml, isLite, state, toast } from "./state.js";
 import { apiFetch } from "./api.js";
 import { getGraphicsSchema } from "./graphics_schema.js";
 import { setDeveloperMode } from "./developer.js";
@@ -180,7 +180,7 @@ export function bindWorkspaces(ui) {
     return;
   }
   const welcome = $("welcome");
-  // Three steps to a first result. The guide only moves between pages; it never changes or applies anything.
+  // Three steps to a first result; Lite has no tanks to pick. The guide only moves between pages; it never changes or applies anything.
   const steps = [
     ["Your game", () => { showPage("settings"); showSettingsSection("game"); },
       () => {
@@ -189,12 +189,12 @@ export function bindWorkspaces(ui) {
           ? `Check the game folder, then press Install what's missing: ${joinNames(items.map((i) => i.title), 3)}${mb ? ` (about ${mb} MB)` : ""}.`
           : "Check the game folder below.";
       }],
-    ["Pick tanks", () => $("btnGoAddVehicle").click(), () => (state.garage?.available
+    ...(isLite ? [] : [["Pick tanks", () => $("btnGoAddVehicle").click(), () => (state.garage?.available
       ? "Press Add on the tanks you play most."
-      : "Open World of Tanks once and your tanks appear here, or search for one.")],
+      : "Open World of Tanks once and your tanks appear here, or search for one.")]]),
     ["Apply", () => showPage("tanks"), () => {
       if (pendingSetupSteps(state.setup).length) return "Press Install what's missing first, then Apply to game.";
-      return state.draft?.tanks?.length
+      return isLite || state.draft?.tanks?.length
         ? "Close World of Tanks, then press Apply to game."
         : "No tank added yet. Go Back to add one, or Apply the graphics on their own.";
     }],

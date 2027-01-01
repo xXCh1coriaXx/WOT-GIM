@@ -1,4 +1,4 @@
-import { $, escapeHtml, formatBytes, state, toast } from "./state.js";
+import { $, escapeHtml, formatBytes, isLite, state, toast } from "./state.js";
 import { apiFetch } from "./api.js";
 import {
   commitSavedConfig, computeConfigDiff, defaultScalesFor, refreshStatus, renderAll, storagePathsDiffers,
@@ -345,7 +345,7 @@ export function renderSetup({ skipApply = false } = {}) {
   }
 
   if (setup) {
-    $("appVersion").textContent = `${setup.version} (${setup.installed ? "installed copy" : "run from source"})`;
+    $("appVersion").textContent = `${setup.version} (${setup.installed ? "installed copy" : "run from source"}${isLite ? ", Lite" : ""})`;
     $("appDataDir").textContent = setup.data_dir;
   }
   $("gitCard").hidden = !(state.developerMode && setup && setup.installed === false);
@@ -523,7 +523,7 @@ function renderStorage() {
   $("cfgCacheDirMeta").textContent = formatFolderMeta(usage.cache_dir);
   $("cfgOutDirMeta").textContent = formatFolderMeta(usage.out_dir);
 
-  const { rows, total } = storageRows(usage);
+  const { rows, total } = storageRows(isLite ? { out_dir: usage?.out_dir } : usage);
   $("storageBar").innerHTML = rows.filter((r) => r.share > 0).map((r, i) =>
     `<span class="storage-seg storage-seg-${i}" style="width: ${r.share.toFixed(2)}%" title="${escapeHtml(`${r.label}: ${formatBytes(r.bytes)}`)}"></span>`).join("");
   $("storageBar").setAttribute("aria-label", rows.map((r) => `${r.label} ${formatBytes(r.bytes)}`).join(", ") || "Nothing stored yet");
@@ -619,7 +619,7 @@ async function moveStorage() {
     if (picked.cancelled || !picked.path) return;
     const ok = await confirmDialog({
       title: "Move your files?",
-      text: `Finished upscales, built packages and the AI model cache are copied to ${picked.path}, then the old copies are deleted. `
+      text: `${isLite ? "Built packages" : "Finished upscales, built packages and the AI model cache"} are copied to ${picked.path}, then the old copies are deleted. `
         + "A big cache can take a while, and the new drive needs enough free space. A folder that is a link keeps its original files. "
         + "Keep the app open until it's done.",
       action: "Move", danger: true,

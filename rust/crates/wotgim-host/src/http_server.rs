@@ -38,7 +38,7 @@ use wotgim_core::dds::{
 use wotgim_core::error::AppError;
 use wotgim_core::packed_xml::vehicle_facts;
 use wotgim_core::paths::{
-    detect_client_paths, expand_env_vars, load_gui_state, normcase, resolve_storage_paths,
+    detect_client_paths, expand_env_vars, is_lite, load_gui_state, normcase, resolve_storage_paths,
     update_gui_state, valid_ui_tab,
 };
 use wotgim_core::pkg_index::{
@@ -686,6 +686,31 @@ fn mime_for_path(path: &Path) -> &'static str {
     }
 }
 
+/// Names the page Lite and marks it before first paint; the style sheet and scripts key off
+/// `data-edition`.
+fn lite_index(html: &str) -> String {
+    html.replacen("<html ", "<html data-edition=\"lite\" ", 1)
+        .replace("WOT G.I.M", "WOT G.I.M Lite")
+        .replace(r"Default (%LOCALAPPDATA%\WOT-GIM)", r"Default (%LOCALAPPDATA%\WOT-GIM-Lite)")
+}
+
+/// Garage and upscaling requests, which WOT G.I.M Lite does not ship the code for.
+fn needs_full_edition(path: &str, payload: &Value) -> bool {
+    match path {
+        "/api/catalog" | "/api/tank-textures" | "/api/camo-textures" | "/api/texture-image"
+        | "/api/preview" | "/api/garage" | "/api/accounts" | "/api/automation"
+        | "/api/actions/cache-check" | "/api/maintenance/unused-cache"
+        | "/api/maintenance/prune-unused-cache" | "/api/storage/tanks" | "/api/storage/tanks/clear" => true,
+        "/api/actions/build" => !matches!(payload["target"].as_str(), None | Some("all" | "core" | "replay_studio")),
+        "/api/setup/run" => matches!(payload["action"].as_str(), Some("tools" | "directml" | "models")),
+        _ => path.starts_with("/api/accounts/") || path.starts_with("/api/automation/"),
+    }
+}
+
+fn refuse_lite(stream: &mut TcpStream, close: bool) -> bool {
+    send_json(stream, 404, &json!({"error": "WOT G.I.M Lite has no garage or texture upscaling"}), false, close)
+}
+
 fn serve_static(req: &HttpRequest, stream: &mut TcpStream, state: &ServerState, close: bool) -> bool {
     let mut clean = req.path.trim_start_matches('/');
     if let Some(rest) = clean.strip_prefix("static/") {
@@ -717,7 +742,8 @@ fn serve_static(req: &HttpRequest, stream: &mut TcpStream, state: &ServerState, 
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let etag = format!("\"{:x}-{:x}\"", meta.len(), mtime);
+    let lite_page = clean == "index.html" && is_lite(&state.app_root);
+    let etag = format!("\"{:x}-{:x}{}\"", meta.len(), mtime, if lite_page { "-lite" } else { "" });
     if let Some(inm) = req.headers.get("if-none-match") {
         if inm.split(',').any(|t| t.trim() == "*" || t.trim() == etag) {
             let hdr = format!(
@@ -729,9 +755,12 @@ fn serve_static(req: &HttpRequest, stream: &mut TcpStream, state: &ServerState, 
             return !close;
         }
     }
-    let Ok(bytes) = fs::read(&full) else {
+    let Ok(mut bytes) = fs::read(&full) else {
         return send_json(stream, 500, &json!({"error": "Read failed"}), false, close);
     };
+    if lite_page {
+        bytes = lite_index(&String::from_utf8_lossy(&bytes)).into_bytes();
+    }
     send_bytes(
         stream,
         200,
@@ -780,8 +809,14 @@ fn dispatch_request(
     }
 
     match req.method.as_str() {
+        "GET" if is_lite(&state.app_root) && needs_full_edition(&req.path, &Value::Null) => {
+            refuse_lite(stream, close)
+        }
         "GET" => handle_get(req, stream, state, gzip, close),
         "POST" | "PATCH" => match verify_mutating(req, state) {
+            Ok(payload) if is_lite(&state.app_root) && needs_full_edition(&req.path, &payload) => {
+                refuse_lite(stream, close)
+            }
             Ok(payload) => handle_mutating(req, &payload, stream, state, gzip, close),
             Err((code, msg)) => send_json(stream, code, &json!({"error": msg}), false, true),
         },
@@ -1309,7 +1344,7 @@ fn handle_get(
                     *state.setup_runtime_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 }
                 let mode = cfg.get("upscale_mode").and_then(|v| v.as_str()).unwrap_or("ai").to_string();
-                let runtime_ok = if mode == "fast" {
+                let runtime_ok = if mode == "fast" || is_lite(&state.app_root) {
                     true
                 } else {
                     const SETUP_RUNTIME_TTL: Duration = Duration::from_secs(60);
@@ -3306,6 +3341,31 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpStream;
+
+    #[test]
+    fn lite_page_is_marked_and_named() {
+        let page = include_str!("../../../../unified/gui_static/index.html");
+        let lite = lite_index(page);
+        assert!(!page.contains("data-edition"));
+        assert!(!page.contains("WOT G.I.M Lite"), "the host adds Lite itself");
+        assert!(lite.contains("<html data-edition=\"lite\" lang="));
+        assert!(lite.contains("<title>WOT G.I.M Lite"));
+    }
+
+    #[test]
+    fn lite_refuses_only_garage_and_upscaling_requests() {
+        let none = Value::Null;
+        for path in ["/api/garage", "/api/catalog", "/api/accounts/sync", "/api/automation", "/api/storage/tanks"] {
+            assert!(needs_full_edition(path, &none), "{path}");
+        }
+        for path in ["/api/bootstrap", "/api/config", "/api/actions/apply-core", "/api/actions/build", "/api/setup"] {
+            assert!(!needs_full_edition(path, &none), "{path}");
+        }
+        assert!(needs_full_edition("/api/actions/build", &json!({"target": "camos"})));
+        assert!(!needs_full_edition("/api/actions/build", &json!({"target": "core"})));
+        assert!(needs_full_edition("/api/setup/run", &json!({"action": "directml"})));
+        assert!(!needs_full_edition("/api/setup/run", &json!({"action": "renderdoc"})));
+    }
 
     #[test]
     fn sharpened_before_matches_the_hash_named_cache_file() {

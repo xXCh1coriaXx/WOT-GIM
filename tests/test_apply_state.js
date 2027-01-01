@@ -42,6 +42,17 @@ test("refreshing the vehicle data cache can be the only pending change", () => {
   assert.equal(main(run({ status: okStatus([]), plan, gameRunning: true })).disabled, true);
 });
 
+test("Lite never asks for a tank or upscaling tools", () => {
+  const status = okStatus([]);
+  const setup = { items: [{ id: "tools", title: "texconv", state: "action", action: "tools" }] };
+  const s = run({ status, setup, lite: true });
+  assert.equal(s.kind, "up-to-date");
+  assert.equal(s.text, "2 graphics options on");
+  assert.equal(run({ status, setup, lite: true, plan: { ...emptyPlan(), core_build: true } }).kind, "changes");
+  const patch = { client: { version: "9" }, client_patch: { match: false, paused: ["water_effects"] } };
+  assert.match(apply.patchDayLine(patch, true), /updated\. Camera Studio still works\.$/);
+});
+
 test("loading: no status yet", () => {
   const s = computeApplyState({ status: null });
   assert.equal(s.kind, "loading");

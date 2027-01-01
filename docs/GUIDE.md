@@ -2,13 +2,14 @@
 
 From download to your first sharper tank. Follow the numbers in each picture.
 
-[Install](#1-install) · [Get ready](#2-get-this-pc-ready) · [Add a tank](#3-add-a-tank) · [Graphics](#4-pick-graphics-options) · [Apply](#5-apply-to-the-game) · [Play](#6-play) · [Update](#update-from-an-earlier-version) · [After a game update](#after-a-game-update) · [Remove](#remove-the-mod)
+[Install](#1-install) · [Get ready](#2-get-this-pc-ready) · [Add a tank](#3-add-a-tank) · [Graphics](#4-pick-graphics-options) · [Apply](#5-apply-to-the-game) · [Play](#6-play) · [Update](#update-from-an-earlier-version) · [After a game update](#after-a-game-update) · [Lite](#wot-gim-lite) · [Remove](#remove-the-mod)
 
 You need Windows 10 or 11 (64-bit) and World of Tanks EU. Keep 20 GB free for finished textures.
 
 ## 1. Install
 
 1. Download `WOT-GIM-Setup-<version>.exe` from the [Releases page](https://github.com/xXCh1coriaXx/WOT-GIM/releases) and run it.
+   Only want the graphics options? Take `WOT-GIM-Lite-Setup-<version>.exe` instead, see [WOT G.I.M Lite](#wot-gim-lite).
 2. If Windows SmartScreen shows a warning, click **More info → Run anyway**. It appears because the installer is not signed.
 3. Choose a **data folder** on a drive with enough free space. Your settings and finished textures go there.
 4. Open **WOT G.I.M** and press **Start**.
@@ -81,6 +82,15 @@ Closing the window can leave the app running in the tray. **Tools → Quit** clo
 2. Open WOT G.I.M and press **Apply to game** again.
 
 If the new game version is not supported yet, **Game program** options pause until the next WOT G.I.M release. Tank textures keep working.
+
+## WOT G.I.M Lite
+
+Lite is the same app without the Garage and without texture upscaling. Use this guide without steps 2 and 3: check the game folder, pick your graphics options and press **Apply to game**. There is nothing else to download, and **Texture Quality** can stay as it is.
+
+Lite keeps its settings in its own folder, `%LOCALAPPDATA%\WOT-GIM-Lite`, and can be installed next to the full app. Both change the same game files, so use one at a time:
+
+- The last **Apply to game** wins. Applying with Lite removes the tank textures of the full app from the game. Applying with the full app puts them back.
+- Removing either app puts the original game files back. If you keep the other one, press **Apply to game** in it again.
 
 ## Remove the mod
 

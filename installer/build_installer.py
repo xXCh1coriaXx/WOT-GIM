@@ -1,7 +1,12 @@
 #!/usr/bin/env python
-"""Build the WOT G.I.M Windows installer (dist/installer/WOT-GIM-Setup-<version>.exe).
+"""Build a WOT G.I.M Windows installer. Every release ships both editions:
 
-Run with the dev Python 3.12 (stdlib only):  python installer/build_installer.py
+    python installer/build_installer.py                  dist/installer/WOT-GIM-Setup-<version>.exe
+    python installer/build_installer.py --edition lite   dist/installer/WOT-GIM-Lite-Setup-<version>.exe
+
+Lite has no garage and no texture upscaling. It is the same source tree: the "editions" entry in
+dist_manifest.json drops files, and the staged EDITION file tells the app which edition it is.
+Run with the dev Python 3.12 (stdlib only).
 
 Steps: download + stage an embedded Python 3.12.10,
 install the hash-pinned requirements, copy the explicitly listed distributable files from
@@ -64,13 +69,21 @@ def sha256_of(path: Path) -> str:
     return h.hexdigest()
 
 
-def load_dist_manifest(root: Path = ROOT) -> dict:
+def load_dist_manifest(root: Path = ROOT, edition: str = "full") -> dict:
+    """The distribution manifest, without the files that the edition leaves out."""
     manifest_file = root / "installer" / "dist_manifest.json"
     if not manifest_file.is_file():
         raise FileNotFoundError(f"Distribution manifest missing: {manifest_file}")
     data = json.loads(manifest_file.read_text(encoding="utf-8"))
     if data.get("schema_version") != 1:
         raise ValueError(f"Unsupported dist_manifest schema_version: {data.get('schema_version')!r}")
+    if edition != "full":
+        drop = set(data["editions"][edition]["exclude"])
+        data["exclude_within_globs"] += sorted(drop)
+        for group in (*data["categories"].values(), data["tools"], data["required_stage_files"]):
+            group[:] = [rel for rel in group if rel not in drop]
+        for name in [n for n in data["licenses"] if f"tools/licenses/{n}" in drop]:
+            del data["licenses"][name]
     return data
 
 
@@ -168,13 +181,16 @@ def stage_python(stage_dir: Path = STAGE) -> Path:
     return py
 
 
-def stage_packages(py: Path) -> None:
+def stage_packages(py: Path, edition: str = "full") -> None:
     site = py / "Lib" / "site-packages"
     run([sys.executable, "-m", "pip", "install", "--target", site, "--require-hashes",
          "--only-binary=:all:", "--platform", "win_amd64", "--python-version", "3.12",
          "--implementation", "cp", "--no-deps", "--no-compile", "--disable-pip-version-check",
          "-r", ROOT / "requirements.txt"])
     shutil.rmtree(site / "bin", ignore_errors=True)  # pip.exe & friends: not needed
+    if edition == "lite":  # the app uses pip only to install DirectML
+        for path in (site / "pip", *site.glob("pip-*.dist-info")):
+            shutil.rmtree(path)
 
 
 def copy_rel(rel: str, stage_dir: Path = STAGE) -> None:
@@ -204,8 +220,8 @@ def stage_app(stage_dir: Path = STAGE, manifest: dict | None = None) -> None:
     for rel in list(data.get("tools", ())) + list(data.get("runtime_binaries", ())):
         copy_rel(rel, stage_dir)
     lic = stage_dir / "tools" / "licenses"
-    lic.mkdir(parents=True, exist_ok=True)
     for name, url in data.get("licenses", {}).items():
+        lic.mkdir(parents=True, exist_ok=True)
         (lic / name).write_bytes(cached_download(url, name).read_bytes())
 
 
@@ -283,7 +299,7 @@ def write_stage_manifest(stage_dir: Path, out_path: Path) -> dict:
     return payload
 
 
-def smoke_check(stage_dir: Path = STAGE) -> None:
+def smoke_check(stage_dir: Path = STAGE, edition: str = "full") -> None:
     py = stage_dir / "python" / "python.exe"
     smoke_data = stage_dir.parent / "smoke-data"
     env = dict(os.environ)
@@ -292,7 +308,7 @@ def smoke_check(stage_dir: Path = STAGE) -> None:
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["WOT_GIM_DATA_DIR"] = str(smoke_data)
     checks = [
-        "import numpy, PIL, pip; print('imports ok')",
+        f"import numpy, PIL{'' if edition == 'lite' else ', pip'}; print('imports ok')",
         "from unified import unified_core, verify_unified, worker, diagnostics; print('app imports ok')",
     ]
     # Started the way the uninstaller, the app and the docs start them: no help with the import path.
@@ -301,7 +317,7 @@ def smoke_check(stage_dir: Path = STAGE) -> None:
         *([script, "--help"] for script in (
             "unified/unified_core.py", "unified/verify_unified.py", "unified/worker.py",
             "textures/scripts/build_mod.py", "textures/scripts/setup_models.py",
-            "frame_inspector/frame.py")),
+            "frame_inspector/frame.py") if (stage_dir / script).is_file() or edition == "full"),
     ]
     for command in commands:
         r = subprocess.run([str(py), *command], cwd=stage_dir, env=env, capture_output=True, text=True)
@@ -333,6 +349,8 @@ def find_iscc() -> str:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Stage and build the WOT G.I.M Windows installer.")
+    parser.add_argument("--edition", choices=("full", "lite"), default="full",
+                        help="lite leaves out the garage and texture upscaling (default: full).")
     parser.add_argument("--stage-only", action="store_true",
                         help="Build and smoke-test the staging directory without compiling the Inno Setup installer.")
     parser.add_argument("--stage-dir", type=Path, default=STAGE,
@@ -350,16 +368,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def build_stage(stage_dir: Path, args: argparse.Namespace, manifest: dict) -> None:
     py = stage_python(stage_dir)
-    stage_packages(py)
+    stage_packages(py, args.edition)
     if not args.skip_native_build:
         for builder in ("proxy/build_proxy.py", "cpu_opt/build_cpu_opt.py"):
             run([sys.executable, "-B", ROOT / "shadows" / builder])
     stage_app(stage_dir, manifest)
+    if args.edition != "full":  # app_paths.is_lite and paths.rs read it
+        (stage_dir / "EDITION").write_text(args.edition + "\n", encoding="ascii")
     stage_rust_host(stage_dir, manifest, skip_build=args.skip_native_build)
     if args.music is not None:
         stage_music(args.music, stage_dir)
     verify_stage_manifest(stage_dir, manifest)
-    smoke_check(stage_dir)
+    smoke_check(stage_dir, args.edition)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -380,7 +400,7 @@ def _build(args: argparse.Namespace) -> None:
     if not version:
         die("VERSION is empty")
     iscc = None if args.stage_only else find_iscc()
-    manifest = load_dist_manifest(ROOT)
+    manifest = load_dist_manifest(ROOT, args.edition)
     stage_dir = args.stage_dir.resolve()
     default = stage_dir == STAGE.absolute()
     if not default and stage_dir.exists() and (not stage_dir.is_dir() or any(stage_dir.iterdir())):
@@ -417,9 +437,9 @@ def _build(args: argparse.Namespace) -> None:
         return
     out_dir = args.out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
-    base = f"WOT-GIM-Setup-{version}" + ("-music" if args.music is not None else "")
+    base = f"WOT-GIM-{'Lite-' if args.edition == 'lite' else ''}Setup-{version}" + ("-music" if args.music is not None else "")
     run([iscc, f"/DAppVersion={version}", f"/DFileVersion={version.split('-')[0]}", f"/DStageDir={stage_dir}", f"/DOutputDir={out_dir}",
-         f"/DOutputBase={base}", INSTALLER / "wot-gim.iss"])
+         f"/DOutputBase={base}", *(["/DLite"] if args.edition == "lite" else []), INSTALLER / "wot-gim.iss"])
     exe = out_dir / f"{base}.exe"
     if not exe.is_file():
         die("ISCC did not produce the installer")
