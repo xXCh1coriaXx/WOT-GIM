@@ -14,14 +14,14 @@
 #define SOAK_DARKENS 0.50       // paint that was under water, light paint less; the game's own darkening counts towards it
 #define GAME_DARKENS 0.3
 #define SOAK_RICH 0.4           // and a little richer in colour
-#define RUN_DARKENS 0.30        // below running water, on top of that
+#define RUN_DARKENS 0.18        // below running water, on top of that
 #define SOAK_DULLS 0.45         // share of the mirrored banks that upright soaked plates lose: on dark paint they look like moss
 #define RUN_GLOSS 0.88
 #define RUN_GLINT 0.05          // light in the bulge of a run, on the side towards the top of the slope
 #define WHEEL_GLOSS 0.86
 #define WHEEL_DARKENS 0.65
 #define GLINT_GLOSS 0.50        // dull enough for a glint of the sun that does not blind
-#define THICK_DARKENS 0.28      // below water thicker than the bumps of the paint
+#define THICK_DARKENS 0.17      // below water thicker than the bumps of the paint
 #define THICK_GLOSS 0.89
 #define THICK_FLATTENS 0.4
 #define FALL_BULGE 25.0         // slope at the edge of falling water
@@ -253,12 +253,12 @@ void addWater(Input i, inout Output o) {
         [branch] if (steep > 0) {
             // Runs: threads that wander, split and join below whatever leads water to them, and give way to what stands in
             // their path. They stay where they are and dry from their ends.
-            float2 path = float2(plate.x + .2 * sin(plate.x * 3.1 + 1) + .016 * sin(plate.y * 5 + 5 * blots) + .007 * sin(plate.y * 17 + plate.x * 9) + .03 * hollow, plate.y) / float2(1.3, 15);
+            float2 path = float2(plate.x + .2 * sin(plate.x * 3.1 + 1) + .008 * sin(plate.y * 5 + 5 * blots) + .003 * sin(plate.y * 17 + plate.x * 9) + .03 * hollow, plate.y) / float2(1.3, 24);
             float mips = max(0, log2(footprint * WATER_MAP_SIZE / 1.3));
             ridge = waterMap.SampleLevel(wrap, path, mips).z;
             run = saturate((ridge - 1.05 + .10 * pour + .6 * (blots - .5) + .35 * fed + .22 * saturate(below * 2) - .55 * dryness - .08) * 13) * steep;
             float aside = ridge;
-            [branch] if (run > 0) aside = waterMap.SampleLevel(wrap, path + float2(.010, .0015), mips).z;
+            [branch] if (run > 0) aside = waterMap.SampleLevel(wrap, path + float2(.010, .0010), mips).z;
             rim = saturate((aside - ridge) * 5) * run;
             [branch] if (pour * run > 0) {
                 float extra = .45 * fed + .4 * (blots - .5) - .4 * hollow;
@@ -329,7 +329,7 @@ void addWater(Input i, inout Output o) {
     // The light that paint scatters gets darker; bare metal only mirrors, and keeps it.
     float metal = o.finish.y, grey = dot(o.albedo.xyz, float3(.3, .6, .1)), pale = saturate(grey), game = GAME_DARKENS * i.albedoWet.w;
     float soak = saturate((1 - SOAK_DARKENS * (1 - .25 * pale) * soaked) * (1 + game + 1.43 * game * game));    // over 1 - game
-    float3 shades = 1 - bare * (1 - .35 * pale) * float3(max(RUN_DARKENS * run, .45 * hollow * soaked), THICK_DARKENS * fall, POOL_DARKENS * pool);
+    float3 shades = 1 - bare * (1 - .35 * pale) * float3(max(RUN_DARKENS * run, .40 * hollow * soaked), THICK_DARKENS * fall, POOL_DARKENS * pool);
     float shade = lerp(1, soak, bare) * shades.x * shades.y * shades.z * (1 - TRACK_DARKENS * drops.track * damp) * (1 + drops.shade * damp);
     o.albedo.xyz = max(0, lerp(grey, o.albedo.xyz, 1 + SOAK_RICH * soaked * (1 - run) * (1 - metal)))
         * lerp(shade, 1 - SOAK_DULLS * max(soaked, run) * (1 - level), metal)
