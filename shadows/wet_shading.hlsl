@@ -230,11 +230,11 @@ void addWater(Input i, inout Output o) {
                 // Clear ropes of water of uneven width, in groups with bare paint between them. They sway as they fall.
                 // As the hull drains only the thickest are left, in pieces: trickles. Water has no colour: it shows
                 // as darker, glossier paint and by its rounded rims, which bend the reflections.
-                float fall = c.y + frameTime.x * 1.1;
+                float fall = c.y + frameTime.x * .45;
                 float2 gap = sin(c.x * float2(5.3, 11.9) + float2(1, 0));
-                float sway = 1.2 * sin(fall * 7 + c.x * 3 + 2 * gap.x);
+                float sway = sin(fall * 5 + c.x * 3 + 2 * gap.x);
                 float2 rope = sin(c.x * 41 + 2.4 * gap.y + sway + float2(0, 1.5708));  // y: the slope of x
-                float thick = saturate((.6 * rope.x + .15 * gap.y + .6 * gap.x + .12 * sway - 1.1 + 1.5 * pour) * 1.4);
+                float thick = saturate((.6 * rope.x + .15 * gap.y + .6 * gap.x + .14 * sway - 1.1 + 1.5 * pour) * 1.4);
                 tilt.x += rope.y * 4 * thick * (1 - thick) * STREAM_TILT;
                 lens -= STREAM_DARKENS * thick;
                 water = max(water, thick);
