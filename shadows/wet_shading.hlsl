@@ -20,7 +20,7 @@
 #define RUN_GLINT 0.05          // light in the bulge of a run, on the side towards the top of the slope
 #define WHEEL_GLOSS 0.86
 #define WHEEL_DARKENS 0.65
-#define GLINT_GLOSS 0.50        // dull enough for a glint of the sun that does not blind
+#define GLINT_GLOSS 0.60        // dull enough for a glint of the sun that does not blind
 #define THICK_DARKENS 0.17      // below water thicker than the bumps of the paint
 #define THICK_GLOSS 0.89
 #define THICK_FLATTENS 0.4
@@ -141,7 +141,7 @@ float4 falling(float2 place, float ridge, float aside, float pour, float footpri
     [branch] if (thick <= 0) return 0;
     // Round at its edges, and uneven on top.
     float3 small = water(place + float2(.05 * ridge, SHEET_SPEED * .8 * time), float2(.45, 2.8), footprint * .5 * SMOOTH);
-    return float4(thick, float2(clamp((aside - ridge) * FALL_BULGE, -3, 3) * (1.3 - thick), 0) + small.yz * SHEET_HEIGHT * thick, saturate(small.x * 4 - 1.7));
+    return float4(thick, float2(clamp((aside - ridge) * FALL_BULGE, -3, 3) * (1.3 - thick), 0) + small.yz * SHEET_HEIGHT * thick, saturate(small.x * 3 - 1.6));
 }
 
 struct Drops {
@@ -273,7 +273,7 @@ void addWater(Input i, inout Output o) {
                 float upright = 1.0001 - up * up, astray = dot(halfway, float3(-N.x * up, upright, -N.z * up)), meets = max(dot(surface, halfway), 0);
                 float share = meets * meets * upright / ((1 + flow.y * flow.y * upright) * (dot(halfway, halfway) * upright - astray * astray) + 1e-4);
                 share *= share; share *= share; share *= share;
-                glint = 3 * fall * flow.w * saturate(abs(flow.y) * 1.6 - .5) * flat * bare * share * saturate(-8 * dot(surface, sunlight.xyz));
+                glint = fall * fall * flow.w * saturate(abs(flow.y) * 1.6 - .5) * flat * bare * share * saturate(-8 * dot(surface, sunlight.xyz));
                 mirror = onPaint(i, halfway) * .55;
             }
         }
@@ -281,7 +281,7 @@ void addWater(Input i, inout Output o) {
         float holds = 1.1 * saturate(1 - height / .60) + .22 * ridge + .45 * (blots - .3) + .35 * hollow - .35 * saturate(up);
         soaked = damp * low * saturate((holds - 1.25 * dryness + .44) * 4);
         float keeps = damp * low;
-        run *= keeps * (.35 + .65 * lake); rim *= keeps * lake; fall *= keeps; glint = saturate(glint * keeps - .8);
+        run *= keeps * (.35 + .65 * lake); rim *= keeps * lake; fall *= keeps; glint = saturate(glint * keeps); glint *= glint * (2.7 - 1.8 * glint);
         [branch] if (level > 0) {
             float3 here = resting(plan, .70 - .4 * dryness, pour, footprint) * level;
             pool = here.x * wet * low;
