@@ -8,7 +8,7 @@ Follow workspace `AGENTS.md`. Ship existing features in `2.0 Release`. Keep othe
 - Shaders: `shadows/AGENTS.md` first.
 - Commit before handoff.
 - Merge to `dev/2.0` if asked and checks pass.
-- Each release ships two installers: `installer/build_installer.py` and the same with `--edition lite`.
+- Releases: build both installers (also `--edition lite`).
 - Dev app first (`dev_build(target="private_host")`, then restart). Install only from `dev/2.0` via Apply.
 
 Use `wot_gim` MCP and Development; check checkout and `dev_instance` first (preview shares assets). See `gim_edit(op="help")` for guarded edits.
@@ -20,7 +20,7 @@ Windows Python 3.12 + Rust GNU x64, PowerShell 5.1 (`;` to chain).
 
 ## Navigation
 
-1. Start with [.agents/INDEX.md](.agents/INDEX.md).
+1. Start with [INDEX](.agents/INDEX.md).
 2. Follow scoped `AGENTS.md` and index guides. UI: [GUI design](unified/docs/GUI_DESIGN.md). Preserve unrelated edits.
 3. Skip `docs/archive/` or `docs/findings/*/` unless auditing that topic.
 
@@ -32,10 +32,10 @@ Windows Python 3.12 + Rust GNU x64, PowerShell 5.1 (`;` to chain).
 
 ## Checks
 
-- `python -m pip install -e .` if needed.
+- `pip install -e .` if needed.
 - `python scripts/dev/quick_check.py --fast` (`quick_fast`); omit `--fast` for Python; `--full` builds proxy/CPU opt.
 - `scripts/dev/install_hooks.ps1` enables pre-push ruff + `quick_check --fast`.
-- `python scripts/dev/code_map.py` (`dev_build(target="code_map")`) refreshes [CODE_MAP](.agents/CODE_MAP.md).
+- `python scripts/dev/code_map.py` refreshes [CODE_MAP](.agents/CODE_MAP.md).
 
 ## Build & config invariants
 
