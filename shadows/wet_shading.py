@@ -1,17 +1,20 @@
-"""Wet hulls: darker and glossier paint, running water, and stickers that belong to the paint below them.
+"""Wet tanks: soaked paint with running water and drops low on the hull, and stickers that belong to the paint below them.
 
-Every shader of ``PBS_tank*.10.dx11.fxo`` and ``PBS_wheel_skinned.10.dx11.fxo`` that has the game's wet block gets three edits:
+Every pixel shader of ``PBS_tank*.10.dx11.fxo`` and ``PBS_wheel_skinned.10.dx11.fxo`` that has the game's wet block gets one of two edits:
 
-* its wet level, which follows how deep the tank is, and three constants for darker and glossier wet paint;
-* ``wet_shading.hlsl``, compiled and inserted after the engine has blended the stickers in;
-* painted tanks also get running and still drops from it, placed by the tank's own occlusion map.
+* ``wet_shading.hlsl``, compiled and inserted after the engine has blended the stickers in. The game's own wet paint stays
+  below it. Wheels and tracks get a short version;
+* shaders with a shortened wet block: only a wet level that follows how deep the tank is.
+
+The water needs the place on the tank, which pixel shaders do not know. Four outputs of the vertex shaders of tanks have
+a free component: ``patch_vertex_dxbc`` puts the vertex's own position there and how far it faces the side.
 
 Nothing depends on fixed instruction positions: registers are found from the constants around the block.
 The ``.11`` effects have no wet shaders. ``PBS_tank_gdr`` has a second waterline and stays stock, and so do the ``preview`` effects.
 """
 
 from pathlib import Path
-from struct import pack, unpack
+from struct import pack, pack_into, unpack, unpack_from
 
 from shadows.asm_kernel import INPUT_CBUFFER, INPUT_SAMPLER, INPUT_TEXTURE, _chunks, _compile, _reflection
 from shadows.shadow_kernel import _write_chunks
@@ -24,24 +27,26 @@ VARIANTS = (
 MEMBERS = (*(f"shaders/std_effects/PBS_tank{variant}.10.dx11.fxo" for variant in VARIANTS),
            "shaders/std_effects/PBS_wheel_skinned.10.dx11.fxo")
 
-ADD, ENDIF, IF, INE, MAD, MAX, MOV, MUL, RET, CUSTOM_DATA = 0, 21, 31, 39, 50, 52, 54, 56, 62, 53
+ADD, AND, ENDIF, IF, INE, MAD, MAX, MOV, MUL, RET, UTOF, CUSTOM_DATA = 0, 1, 21, 31, 39, 50, 52, 54, 56, 62, 86, 53
 SATURATE, NEGATE = 1 << 13, 0x41
 SAMPLES = frozenset((69, 74))  # sample, sample_b
-DCL_CBUFFER, DCL_INPUT_PS, DCL_TEMPS = 89, 98, 104
+DCL_CBUFFER, DCL_INPUT_PS, DCL_OUTPUT, DCL_TEMPS = 89, 98, 101, 104
 DECLARATIONS = frozenset((*range(88, 107), CUSTOM_DATA, *range(143, 163)))
 TEMP, INPUT, OUTPUT, LITERAL, SAMPLER, TEXTURE, CBUFFER, NULL = 0, 1, 2, 4, 6, 7, 8, 13
 XYZW = (0, 1, 2, 3)
 NORMAL_INPUT = 2  # of tanks; v5.w is the height
-FIRST_PATCH_INPUT = 6  # v0 to v5 are the game's own inputs
+FIRST_PATCH_INPUT = 7  # v0 to v6 are the game's own inputs
+# Outputs of the vertex shaders, {TEXCOORD: register}, whose w carries the place on the tank and the x of its normal.
+PLACE = {1: 2, 2: 3, 3: 4, 5: 6}
 # The wet line: paint is wet up to level * (WET_REACH + WET_RAGGED * dirt texture), as a share of the tank's height.
-WET_REACH, WET_RAGGED = 1.2, .25
+WET_REACH, WET_RAGGED, WET_TOP = 1.5, .25, .66
 # Deep water splashes over the turret and the gun: above SPLASH_START the line rises faster than the level.
-SPLASH_START, SPLASH_RISE = .22, 1.8
+SPLASH_START, SPLASH_RISE = .22, .7
 # Level faces hold water: from DECK_DRY on, the line there moves up to DECK_LEVEL, the roof. Shallow fords stay below it.
 DECK_LEVEL, DECK_DRY, DECK_FADE = .9, .17, 5.0
 DRAIN_START, DRAIN_SLOPE = .8, .45  # share of the level left on all faces once out of the water: start + slope * level
-DARKEN, GLOSS, SOAK = -.4, .84, 8.0  # of soaked paint, stock -.3, .8, 10; SOAK: how easily open plates get there
-WET_FADE = 4.5  # 1 / the share of the height over which wet turns to dry
+DARKEN = -.3  # the game's own, to find its wet paint
+WET_FADE = 14.0  # 1 / the share of the height over which wet turns to dry
 
 
 def _bits(value: float) -> int:
@@ -143,30 +148,12 @@ def _only(items, what: str):
     return items[0]
 
 
-def _soak(program: bytes) -> bytes:
-    """Darker and glossier wet paint that dries in the open first, by three constants of the game's own wet block."""
-    def floats(*values):
-        return pack(f"<{len(values)}f", *values)
-
-    waterline = floats(5) + pack("<I", 0x4001) + floats(1)
-    if program.count(floats(-.3)) != 1 or program.count(waterline) != 1:
-        raise ValueError("The wet block of this shader is not the known one")
-    darken, drain = program.index(floats(-.3)), program.index(waterline)
-    gloss, edge = program.find(floats(.8), darken, darken + 204), program.rfind(floats(10), drain - 80, drain)
-    if min(gloss, edge) < 0:
-        raise ValueError("The wet block of this shader is not the known one")
-    result = bytearray(program)
-    for at, value in ((darken, DARKEN), (gloss, GLOSS), (edge, SOAK)):
-        result[at:at + 4] = floats(value)
-    return bytes(result)
-
-
-def _wet_line(body, dirt_slot: int, spare: int) -> None:
+def _wet_line(body, dirt_slot: int, spare: int, short: bool) -> None:
     """Wet below a ragged line that follows the depth, then falls as the tank dries.
 
-    ``spare`` keeps the dirt texture's alpha in x and the height below the line in w.
+    ``spare`` keeps the dirt texture's alpha in x, the height in y and the height below the line in w.
 
-    The game wets the whole tank at half the level: its five instructions are replaced by four, on tanks by thirteen.
+    The game wets the whole tank at half the level and lets it fade evenly. That stays the least: paint is wet where either says so.
     """
     two = {_bits(2), _bits(-1)}
     at = _only([i for i, t in enumerate(body) if _opcode(t) == MAD and t[0] & SATURATE and two <= set(_literals(t))
@@ -179,6 +166,8 @@ def _wet_line(body, dirt_slot: int, spare: int) -> None:
     if level[0] >> 31 or height[0] >> 31:
         raise ValueError("Unexpected modifiers in the wet level")
     result = body[last][slice(*_direct(body[last])[0][::3])]
+    register, channels = _target(body[last])
+    line = [0x10000A | _only(channels, "the wet line") << 4, register]
 
     def instruction(opcode, *operands):
         words = [word for operand in operands for word in operand]
@@ -206,11 +195,14 @@ def _wet_line(body, dirt_slot: int, spare: int) -> None:
             instruction(ADD | SATURATE, to_w, [y[0] | 1 << 31, NEGATE, y[1]], literal(DECK_LEVEL)),
             instruction(MAD, to_y, z, w, y),
         ]
-    body[first:last + 1] = [
+    body[last + 1:last + 1] = [instruction(MOV, to_y, height)] if not short else [
         *lines,
         instruction(MAD, to_z, x, literal(WET_RAGGED), literal(WET_REACH)),
         instruction(MAD, to_w, y, z, [height[0] | 1 << 31, NEGATE, *height[1:]]),
-        instruction(MUL | SATURATE, result, w, literal(WET_FADE)),
+        instruction(MUL | SATURATE, to_z, w, literal(WET_FADE)),
+        instruction(MAD | SATURATE, to_y, height, literal(-5), literal(5 * WET_TOP)),
+        instruction(MUL, to_z, z, y),
+        instruction(MAX, result, line, z),
     ]
     at = _only([i for i, t in enumerate(body[:first]) if _opcode(t) in SAMPLES
                 and any(kind == TEXTURE and t[positions[0]] == dirt_slot for _, kind, positions, _ in _direct(t))][-1:], "the dirt texture")
@@ -271,7 +263,7 @@ def _sticker_block(body, first: int, slot: int, offset: int):
 
 
 def _relocate(snippet, temps: int, inputs: int, outputs: int):
-    """Give the compiled HLSL registers of its own. Its first six inputs are already the game's."""
+    """Give the compiled HLSL registers of its own. Its first seven inputs are already the game's."""
     reads = {}
     for instruction in snippet:
         for start, kind, positions, _ in _operands(instruction):
@@ -304,27 +296,109 @@ def _declare(declarations, snippet_declarations, constants: dict[int, int], temp
     _only([t for t in declarations if _opcode(t) == DCL_TEMPS], "the temporary registers")[1] = temps
 
 
-def _snippet(registers, constants):
+def _snippet(registers, constants, chassis: bool):
     offsets = constants["$Globals"][1]
-    names = {"TILING": "g_detailUVTiling", "DIRT_WET": "g_dirtWetParams", "WATER_LEVEL": "g_waterLevelWS"}
-    if registers[INPUT_CBUFFER, "$Globals"] or registers[INPUT_CBUFFER, "PerFrame"] != 1 or constants["PerFrame"][1]["g_time"] != 32:
+    names = {"DIRT_WET": "g_dirtWetParams", "WATER_LEVEL": "g_waterLevelWS"}
+    if registers[INPUT_CBUFFER, "$Globals"] or registers[INPUT_CBUFFER, "PerFrame"] != 1 or constants["PerFrame"][1]["g_time"] != 32 \
+            or constants["PerFrame"][1]["g_sunLight"] != 544 or constants["PerView"][1]["g_cameraPos"] != 1040:
         raise ValueError("Constant buffers of this shader moved")
-    defines = {}
+    defines = {name: globals()[name] for name in (
+        "WET_REACH", "WET_RAGGED", "WET_TOP", "WET_FADE", "SPLASH_START", "SPLASH_RISE", "DECK_LEVEL", "DECK_DRY", "DECK_FADE",
+        "DRAIN_START", "DRAIN_SLOPE")}
     for define, name in names.items():
         if offsets[name] % 16:
             raise ValueError(f"Unexpected offset of {name}")
         defines[define] = f"c{offsets[name] // 16}"
-    # Only painted tanks have a camouflage mask, and only their second map holds occlusion in green.
-    water = (INPUT_TEXTURE, "tintMap") in registers and (INPUT_TEXTURE, "excludeMaskAndAOMap") in registers
-    if water:
-        defines |= {
-            "WATER": "1",
-            "WRAP": f"s{registers[INPUT_SAMPLER, 'g_globalDirtNormalSml']}",
-            "OCCLUSION": f"t{registers[INPUT_TEXTURE, 'excludeMaskAndAOMap']}",
-        }
+    defines["VIEW"] = f"b{registers[INPUT_CBUFFER, 'PerView']}"
+    defines |= {"WATER_MAP": f"t{registers[INPUT_TEXTURE, 'g_globalDirtNormalSml']}", "WRAP": f"s{registers[INPUT_SAMPLER, 'g_globalDirtNormalSml']}"}
+    if (INPUT_TEXTURE, "excludeMaskAndAOMap") in registers:
+        defines["OCCLUSION"] = f"t{registers[INPUT_TEXTURE, 'excludeMaskAndAOMap']}"
+    if "g_detailUVTiling" in offsets:
+        defines["TILING"] = f"c{offsets['g_detailUVTiling'] // 16}"
+    if chassis:
+        defines["CHASSIS"] = 1
     header = "".join(f"#define {name} {value}\n" for name, value in defines.items())
     code = _chunks(_compile(header.encode("ascii") + SOURCE.read_bytes(), b"ps_5_0"))[b"SHEX"]
-    return water, _parse(code)
+    return _parse(code)
+
+
+def _signature(chunk: bytes):
+    """(name and number, register, where its component mask is) of each input or output."""
+    for at in range(8, 8 + 24 * unpack_from("<I", chunk)[0], 24):
+        name, number, _, _, register = unpack_from("<5I", chunk, at)
+        yield chunk[name:chunk.index(0, name)].decode() + str(number), register, at + 20
+
+
+def _widen(chunk: bytes, *, read: bool) -> bytes:
+    """A signature in which the four places also have a w. Of inputs its second mask says what is read, of outputs what is not written."""
+    result, left = bytearray(chunk), {f"TEXCOORD{number}": register for number, register in PLACE.items()}
+    for name, register, mask in _signature(chunk):
+        if name in left:
+            if left.pop(name) != register or chunk[mask] != 7:
+                raise ValueError(f"Unexpected {name} of this shader")
+            pack_into("<2B", result, mask, 15, chunk[mask + 1] | 8 if read else chunk[mask + 1] & 7)
+    if left:
+        raise ValueError("This shader does not pass the normal on")
+    return bytes(result)
+
+
+def has_place(stock: bytes) -> bool:
+    """Whether this is a vertex shader that draws what the wet pixel shaders shade."""
+    chunks = _chunks(stock)
+    program = chunks.get(b"SHEX") or chunks.get(b"SHDR")
+    if unpack_from("<I", program)[0] >> 16 != 1:
+        return False
+    outputs = {name: register for name, register, _ in _signature(chunks[b"OSGN"])}
+    return "TEXCOORD6" in outputs
+
+
+def is_chassis(member: str) -> bool:
+    """Whether an effect draws wheels or tracks. The hull is not skinned, and turret and gun are nearly always ``_colourised``."""
+    return "_tracks" in member or "_skinned" in member and "_colourised" not in member
+
+
+def _short(program: bytes) -> bool:
+    """Whether this is the shortened wet block of wheels and some _ao shaders. They only get the wet line."""
+    return pack("<f", -.6) not in program
+
+
+def with_place(stock: bytes) -> bytes:
+    """The stock shader with the signature its patched version has."""
+    chunks = _chunks(stock)
+    if not is_wet(stock):
+        chunks[b"OSGN"] = _widen(chunks[b"OSGN"], read=False)
+    elif not _short(chunks.get(b"SHEX") or chunks[b"SHDR"]):
+        chunks[b"ISGN"] = _widen(chunks[b"ISGN"], read=True)
+    return _write_chunks(chunks)
+
+
+def patch_vertex_dxbc(stock: bytes) -> bytes:
+    """Pass on where on the tank a vertex is, before bones and the tank's own movement, and the x of its normal there."""
+    chunks = _chunks(with_place(stock))
+    kind = b"SHEX" if b"SHEX" in chunks else b"SHDR"
+    instructions = _parse(chunks[kind])
+    split = next(i for i, t in enumerate(instructions) if _opcode(t) not in DECLARATIONS)
+    declarations, body = instructions[:split], instructions[split:]
+    if [_opcode(t) for t in body].count(RET) != 1 or _opcode(body[-1]) != RET:
+        raise ValueError("This vertex shader ends in more than one place")
+    inputs = {name: register for name, register, _ in _signature(chunks[b"ISGN"])}
+    temporary = _only([t for t in declarations if _opcode(t) == DCL_TEMPS], "the temporary registers")
+    spare, temporary[1] = temporary[1], temporary[1] + 1
+    for register in PLACE.values():
+        _only([t for t in declarations if _opcode(t) == DCL_OUTPUT and t[2] == register], "an output")[1] |= 1 << 7
+
+    def write(number, opcode, *operands):
+        words = [0x102082, PLACE[number], *operands]
+        return [opcode | len(words) + 1 << 24, *words]
+
+    position, packed, value = inputs["POSITION0"], inputs["NORMAL0"], [0x10000A, spare]
+    body[-1:-1] = [
+        *(write(number, MOV, 0x10100A | axis << 4, position) for number, axis in ((1, 0), (2, 1), (3, 2))),
+        [AND | 7 << 24, 0x100012, spare, 0x10100A, packed, 0x4001, 255],
+        [UTOF | 5 << 24, 0x100012, spare, *value],
+        write(5, MAD, *value, 0x4001, _bits(2 / 254), 0x4001, _bits(-1)),
+    ]
+    return _assemble(chunks, kind, unpack_from("<I", chunks[kind])[0], declarations, body, spare + 1)
 
 
 def is_wet(stock: bytes) -> bool:
@@ -342,21 +416,21 @@ def _assemble(chunks, kind: bytes, version: int, declarations, body, temps: int)
                           for key, data in chunks.items()})
 
 
-def patch_wet_dxbc(stock: bytes) -> bytes:
-    chunks = _chunks(stock)
+def patch_wet_dxbc(stock: bytes, chassis: bool = False) -> bytes:
+    chunks = _chunks(with_place(stock))
     kind = b"SHEX" if b"SHEX" in chunks else b"SHDR"
-    program = _soak(chunks[kind])
+    program = chunks[kind]
     instructions = _parse(program)
     split = next(i for i, t in enumerate(instructions) if _opcode(t) not in DECLARATIONS)
     declarations, body = instructions[:split], instructions[split:]
     registers, constants = _reflection(chunks[b"RDEF"])
     old_temps = next(t[1] for t in declarations if _opcode(t) == DCL_TEMPS)
     inputs, outputs = old_temps, old_temps + 6
-    _wet_line(body, registers[INPUT_TEXTURE, "g_globalDirtNormalSml"], inputs + 3)
-    if pack("<f", -.6) not in program:  # the shortened wet block of wheels and some _ao shaders: only the paint
+    _wet_line(body, registers[INPUT_TEXTURE, "g_globalDirtNormalSml"], inputs + 3, _short(program))
+    if _short(program):
         _only([t for t in declarations if _opcode(t) == DCL_TEMPS], "the temporary registers")[1] = inputs + 4
         return _assemble(chunks, kind, unpack("<I", program[:4])[0], declarations, body, inputs + 4)
-    water, snippet = _snippet(registers, constants)
+    snippet = _snippet(registers, constants, chassis)
 
     wet_end, (wet, wet_channel) = _wet_paint(body)
     first, last, (opacity, opacity_channel) = _sticker_block(
@@ -378,7 +452,7 @@ def patch_wet_dxbc(stock: bytes) -> bytes:
     new_body = [
         *body[:wet_end], _move(inputs, (3,), wet, (wet_channel,)),
         *body[wet_end:first],
-        load(inputs + 4, 0, albedo), load(inputs + 5, 0, gloss), load(inputs + 5, 1, metal),
+        load(inputs + 5, 0, gloss), load(inputs + 5, 1, metal),
         *body[first:last + 1],
         load(inputs, 0, albedo), load(inputs + 1, 0, gloss), load(inputs + 1, 1, metal), load(inputs + 2, 0, normal),
         _move(inputs + 4, (3,), opacity, (opacity_channel,)),

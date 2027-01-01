@@ -18,9 +18,7 @@ PACKAGE = Path(os.environ.get("WOT_GAME_DIR", r"C:\Games\World_of_Tanks_EU_(2)")
 ADD, ELSE, IF, LD = 0, 18, wet.IF, 45
 UNMOVED = (0, 1, 2)
 STICKER_PAINT = ("g_decalsBuffer2", "g_decalsBuffer0")
-CONSTANTS = {-.3: wet.DARKEN, .8: wet.GLOSS, 10: wet.SOAK}
 WET_LEVEL = [ADD, wet.MOV, wet.MAD, ADD, wet.MAD]
-TANK_LINE = [wet.MAD, wet.MUL, wet.MAX, wet.MAD, wet.MAD, wet.MUL, wet.MAD, ADD, ADD, wet.MAD, wet.MAD, wet.MAD, wet.MUL]
 FLAT, SLOPE, STEEP = 1.0, .8, 0.0  # vertical part of the surface normal
 
 
@@ -71,11 +69,15 @@ def writes(t):
     return set()
 
 
-def wetness(line, depth: float, level: float, up: float, height: float, dirt: float = 0.0) -> float:
+def wetness(line, depth: float, level: float, up: float, height: float, dirt: float = 0.0, game: float = 0.0) -> float:
     """Run the instructions of the wet line for one pixel; anything they should not read raises a KeyError."""
     spare = wet._target(line[0])[0]
-    height_input = line[-2][wet._direct(line[-2])[3][2][0]]
-    known = {(wet.TEMP, spare, 0): dirt, (wet.INPUT, wet.NORMAL_INPUT, 1): up, **{(wet.INPUT, height_input, c): height for c in range(4)}}
+    known = {(wet.TEMP, spare, 0): dirt, (wet.INPUT, wet.NORMAL_INPUT, 1): up}
+    known.update({(wet.TEMP, *at): game for at in writes(line[-1])})
+    for t in line:
+        for start, kind, positions, _ in wet._direct(t)[1:]:
+            if kind == wet.INPUT and t[positions[0]] != wet.NORMAL_INPUT:
+                known.update({(kind, t[positions[0]], c): height for c in range(4)})
 
     def value(t, operand, channel):
         start, kind, positions, end = operand
@@ -93,7 +95,32 @@ def wetness(line, depth: float, level: float, up: float, height: float, dirt: fl
         a, b, *c = (value(t, source, channel) for source in sources)
         result = {wet.MAD: lambda: a * b + c[0], wet.MUL: lambda: a * b, ADD: lambda: a + b, wet.MAX: lambda: max(a, b)}[wet._opcode(t)]()
         known[target[1], register, channel] = min(max(result, 0.0), 1.0) if t[0] & wet.SATURATE else result
-    return result if not line[-1][0] & wet.SATURATE else min(max(result, 0.0), 1.0)
+    return result
+
+
+def hlsl(start: str, end: str, result: str, **inputs) -> float:
+    """Run the plain arithmetic between two places of the shader."""
+    source = wet.SOURCE.read_text(encoding="utf-8")
+    names = {name: float(value) for name, value in re.findall(r"#define (\w+) ([\d.]+)\b", source)}
+    names |= {name: getattr(wet, name) for name in re.findall(r"\b[A-Z]+_[A-Z]+\b", source) if isinstance(getattr(wet, name, None), float)}
+    names |= {"saturate": lambda x: min(max(x, 0.0), 1.0), "max": max, **inputs}
+    code = source[source.index(start):]
+    for line in code[:code.index(end)].splitlines():
+        line = re.sub(r"^float ", "", line.split("//")[0].strip())
+        for statement in re.split(r"[;,] (?=\w+ =)|;", line):
+            exec(statement, names)
+    return names[result]
+
+
+def below(depth: float, level: float, up: float, height: float, dirt: float = 0.0) -> float:
+    """How far a place of the hull lies below its wet line, as a share of the tank's height."""
+    pixel = SimpleNamespace(N=SimpleNamespace(y=up), below=SimpleNamespace(x=dirt, y=height), world=SimpleNamespace(y=0))
+    return hlsl("    // The wet line follows the depth, splashes", "    [branch]", "below", i=pixel,
+                dirtWet=SimpleNamespace(z=depth, w=level), waterLevel=SimpleNamespace(x=0))
+
+
+def water_left(depth: float, level: float, name: str) -> float:
+    return hlsl("    // How much water is left. It pours", "    // Low parts were", name, dirtWet=SimpleNamespace(z=depth, w=level))
 
 
 @unittest.skipUnless(PACKAGE.is_file(), f"World of Tanks not found at {PACKAGE}")
@@ -154,79 +181,69 @@ class WetShadingTests(unittest.TestCase):
         changed = list(moves(body(wet.patch_wet_dxbc(blob))))
         results = [(outputs, UNMOVED), (outputs + 1, (0,)), (outputs + 1, (1,)), (outputs + 2, UNMOVED)]
         self.assertEqual([to for to, source in changed if source in results and to[0] < inputs], [*expected, normal])
-        # The same registers go in, before the stickers (paint) and after them.
-        for start in (inputs + 4, inputs):
+        # The same registers go in, before the stickers (only the finish) and after them.
+        for start, sources in ((inputs + 4, expected[1:]), (inputs, expected)):
             into = [(start, UNMOVED), (start + 1, (0,)), (start + 1, (1,))]
-            self.assertEqual([source for to, source in changed if to in into], expected)
+            self.assertEqual([source for to, source in changed if to in into], sources)
         self.assertEqual([source for to, source in changed if to == (inputs, (3,))], [wetness])
         self.assertEqual([source for to, source in changed if to == (inputs + 4, (3,))], [opacity])
         self.assertEqual([source for to, source in changed if to == (inputs + 3, (0,))], [dirt])
 
-    def test_the_wet_line_replaces_nothing_that_is_read_later(self):
-        for member, fxo in self.stock.items():
-            for blob in wet_stages(fxo):
-                with self.subTest(effect=member, shader=sha256(blob).hexdigest()[:8]):
-                    code = body(blob)
-                    start = wet_level(code)
-                    end = start + len(WET_LEVEL)
-                    self.assertEqual([wet._opcode(t) for t in code[start:end]], WET_LEVEL)
-                    lost = set().union(*map(writes, code[start:end - 1])) - writes(code[end - 1])
-                    depth = 0
-                    for t in code[end:]:
-                        self.assertFalse(lost & set(temp_reads(t)))
-                        depth += {IF: 1, wet.ENDIF: -1}.get(wet._opcode(t), 0)
-                        if not depth:
-                            lost -= writes(t)
-
-    def wet_line(self, blob, count):
-        """The new wet line of a shader, which must read the wet level and write the register the game's own did."""
-        code = body(blob)
-        start = wet_level(code) + 1  # the dirt texture's alpha is copied before it
-        result = wet._target(code[start + len(WET_LEVEL) - 2])
+    def short_line(self, blob):
+        """The line added to a shader with a shortened wet block, in which nothing else may change."""
+        before, after = body(blob), body(wet.patch_wet_dxbc(blob))
+        copy = next(i for i, (old, new) in enumerate(zip(before, after)) if old != new)
+        start = wet_level(before) + len(WET_LEVEL)
+        self.assertLess(copy, start)
+        self.assertEqual(wet._opcode(after.pop(copy)), wet.MOV)
+        line = after[start:start + len(after) - len(before)]
+        self.assertEqual(before, after[:start] + after[start + len(line):])
         registers, constants = _reflection(_chunks(blob)[b"RDEF"])
-        wet._wet_line(code, registers[INPUT_TEXTURE, "g_globalDirtNormalSml"], 99)
-        line = code[start:start + count]
         level = registers[INPUT_CBUFFER, "$Globals"], constants["$Globals"][1]["g_dirtWetParams"] // 16
         self.assertEqual({tuple(t[p] for p in o[2]) for t in line for o in wet._direct(t) if o[1] == wet.CBUFFER}, {level})
-        self.assertEqual(wet._target(line[-1]), result)
+        self.assertEqual(wet._target(line[-1]), wet._target(before[start - 1]))
         return line
 
-    def test_the_wet_line_of_every_tank_shader(self):
-        """Fords stay below the decks, deep water reaches the gun, and level faces dry last."""
+    def test_short_wet_blocks_get_a_wet_line_and_keep_the_game_s_level(self):
         for member, fxo in self.stock.items():
-            if "wheel" in member:
-                continue
-            for blob in wet_stages(fxo):
+            for blob in filter(wet._short, wet_stages(fxo)):
                 with self.subTest(effect=member, shader=sha256(blob).hexdigest()[:8]):
-                    line = self.wet_line(blob, len(TANK_LINE))
-                    self.assertEqual([wet._opcode(t) for t in line], TANK_LINE)
-                    for up in (STEEP, FLAT):
-                        self.assertEqual(wetness(line, 0, 0, up, .05), 0)       # dry tank
-                        self.assertEqual(wetness(line, .15, .15, up, .5), 0)    # ford: decks, turret and gun stay dry
-                        self.assertGreater(wetness(line, .47, .47, up, .8), .5)  # deep: turret and gun are wet
-                    self.assertGreater(wetness(line, .15, .15, STEEP, .05), .5)  # ford: the running gear is wet
-                    for level in (.45, .35, .3, .25):  # drying: never drier on a deck than on a side of the same height
-                        self.assertGreaterEqual(wetness(line, 0, level, FLAT, .5), wetness(line, 0, level, STEEP, .5))
-                    self.assertGreater(wetness(line, 0, .26, FLAT, .5), wetness(line, 0, .26, STEEP, .5))
-                    self.assertEqual(wetness(line, 0, .26, SLOPE, .5), wetness(line, 0, .26, STEEP, .5))  # not a deck
-                    self.assertLess(wetness(line, 0, .2, STEEP, .2), wetness(line, .2, .2, STEEP, .2))  # out of the water
-                    self.assertGreater(wetness(line, .3, .3, STEEP, .5), 0)  # splashes above the waterline
-                    self.assertGreater(wetness(line, .15, .15, STEEP, .19, dirt=1), wetness(line, .15, .15, STEEP, .19))
-                    self.assertEqual(wetness(line, .15, .15, STEEP, .3, dirt=1), 0)  # ragged, but only near the line
-                    falling = [wetness(line, 0, level / 100, STEEP, .3) for level in range(47, -1, -1)]
-                    self.assertEqual(falling, sorted(falling, reverse=True))
+                    line = self.short_line(blob)
+                    self.assertEqual(wetness(line, 0, 0, STEEP, .05), 0)
+                    self.assertGreater(wetness(line, .15, .15, STEEP, .05), .5)
+                    self.assertEqual(wetness(line, .15, .15, STEEP, .5), 0)
+                    self.assertEqual(wetness(line, .47, .47, STEEP, .9), 0)  # high up the game's own level is all there is
+                    self.assertAlmostEqual(wetness(line, .47, .47, STEEP, .9, game=.4), .4)
+                    self.assertGreaterEqual(wetness(line, 0, 0, STEEP, .05, game=.4), .4)
 
-    def test_only_painted_hulls_get_water(self):
-        for name, water in (("tank_tracks", False), ("tank_colourised", True)):
-            blob = wet_stages(self.stock[effect(name)])[0]
-            before, after = _chunks(blob), _chunks(wet.patch_wet_dxbc(blob))
-            self.assertEqual(b"excludeMaskAndAOMap" in before[b"RDEF"] and b"tintMap" in before[b"RDEF"], water)
-            self.assertGreater(len(after[b"SHEX"]) - len(before.get(b"SHEX", before.get(b"SHDR"))), 5000 if water else 0)
+    def test_the_wet_line_of_the_hull(self):
+        """Fords stay below the decks, deep water reaches the gun, and level faces dry last."""
+        for up in (STEEP, FLAT):
+            self.assertLessEqual(below(0, 0, up, .05), 0)       # dry tank
+            self.assertLess(below(.15, .15, up, .5), 0)         # ford: decks, turret and gun stay dry
+            self.assertGreater(below(.47, .47, up, .8), 0)      # deep: turret and gun are wet
+        self.assertGreater(below(.15, .15, STEEP, .05), 0)      # ford: the running gear is wet
+        for level in (.45, .35, .3, .25):  # drying: never drier on a deck than on a side of the same height
+            self.assertGreaterEqual(below(0, level, FLAT, .5), below(0, level, STEEP, .5))
+        self.assertGreater(below(0, .26, FLAT, .5), below(0, .26, STEEP, .5))
+        self.assertEqual(below(0, .26, SLOPE, .5), below(0, .26, STEEP, .5))  # not a deck
+        self.assertLess(below(0, .2, STEEP, .2), below(.2, .2, STEEP, .2))    # out of the water
+        self.assertGreater(below(.15, .15, STEEP, .19, dirt=1), below(.15, .15, STEEP, .19))
+        falling = [below(0, level / 100, STEEP, .3) for level in range(47, -1, -1)]
+        self.assertEqual(falling, sorted(falling, reverse=True))
+
+    def test_wheels_and_tracks_get_the_short_version(self):
+        sizes = {}
+        for name in ("tank", "tank_colourised", "tank_skinned_colourised", "tank_skinned", "tank_tracks"):
+            blob, chassis = wet_stages(self.stock[effect(name)])[0], wet.is_chassis(effect(name))
+            sizes[name] = chassis, len(body(wet.patch_wet_dxbc(blob, chassis))) - len(body(blob))
+        self.assertEqual([chassis for chassis, _ in sizes.values()], [False, False, False, True, True])
+        self.assertLess(max(size for chassis, size in sizes.values() if chassis),
+                        min(size for chassis, size in sizes.values() if not chassis) / 3)
 
     def test_the_water_shader_reads_what_it_is_given(self):
         """Components read of the six inputs the patch fills, in the order of ``patch_wet_dxbc``."""
-        water, snippet = wet._snippet(*_reflection(_chunks(wet_stages(self.stock[effect("tank_colourised")])[0])[b"RDEF"]))
-        self.assertTrue(water)
+        snippet = wet._snippet(*_reflection(_chunks(wet_stages(self.stock[effect("tank_colourised")])[0])[b"RDEF"]), chassis=False)
         read = {}
         for t in snippet:
             if wet._opcode(t) in wet.DECLARATIONS:
@@ -236,83 +253,55 @@ class WetShadingTests(unittest.TestCase):
                 if kind == wet.INPUT and t[positions[0]] >= wet.FIRST_PATCH_INPUT:
                     read.setdefault(t[positions[0]] - wet.FIRST_PATCH_INPUT, set()).update(wet._component(t[start], c) for c in channels)
         every = {0, 1, 2, 3}  # finish and normal are copied whole, the patch stores only what it filled
-        self.assertEqual(read, {0: every, 1: every, 2: every, 3: {0, 3}, 4: every, 5: {0, 1}})
+        self.assertEqual(read, {0: every, 1: every, 2: every, 3: {0, 1}, 4: {3}, 5: {0, 1}})
 
-    def test_water_pours_off_only_while_the_tank_leaves_deep_water(self):
-        source = wet.SOURCE.read_text(encoding="utf-8")
-        level, = re.findall(r"#define SHEET_LEVEL ([\d.]+)", source)
-        height, = re.findall(r"#define SHEET_HEIGHT ([\d.]+)", source)
-        # Every line that sets it, and nothing between them and the branch
-        self.assertEqual(len(re.findall(r"\bpour\s*(?:[-+*/]?=(?!=)|\+\+|--)", source)), 2)
-        found = re.findall(r"float pour = (.+);\n +pour \*= (.+);\n +\[branch\] if \(pour > 0\) \{", source)
-        self.assertEqual(len(found), 1)
-        code = compile("({}) * ({})".format(*found[0]), "wet_shading.hlsl", "eval")
+    def test_water_pours_off_after_deep_water_and_thins_out_as_the_tank_dries(self):
+        def pour(depth, level):
+            return water_left(depth, level, "pour")
 
-        def pour(depth, lingering, lake=.3, run=1, footprint=.004, water=0):
-            return eval(code, {"saturate": lambda x: min(max(x, 0.0), 1.0), "dirtWet": SimpleNamespace(z=depth, w=lingering),
-                               "SHEET_LEVEL": float(level), "SHEET_HEIGHT": float(height),
-                               "lake": lake, "run": run, "footprint": footprint, "water": water})
-
-        self.assertGreater(pour(.3, .7), .9)    # climbing out
-        self.assertGreater(pour(.2, .7), .7)
-        self.assertEqual(pour(0, .7), 0)        # out
-        for speed_bonus in (.026, .043, .069):  # 3, 5 and 8 m/s: ended before the depth jumps to 0
-            self.assertEqual(pour(speed_bonus, .7), 0)
+        self.assertGreater(pour(.3, .74), .9)   # climbing out
+        for speed_bonus in (.026, .043, .069):  # 3, 5 and 8 m/s: no step when the depth jumps to 0
+            self.assertEqual(pour(speed_bonus, .74), pour(0, .74))
+        self.assertGreater(pour(0, .74), pour(0, .66))  # 5 seconds later
+        self.assertGreater(pour(0, .66), pour(0, .62))
+        self.assertEqual(pour(0, .6), 0)                # 7 seconds later: over
         for depth in (.1, .2, .47, 1):
-            self.assertEqual(pour(depth, depth), 0)  # standing in water
-            self.assertEqual(pour(depth, .49), 0)    # dried a while, then into a ford
-        self.assertGreater(pour(.3, .7, lake=.3), pour(.3, .7, lake=.9))  # only just above the lake
-        self.assertEqual(pour(.3, .7, lake=1.3), 0)
-        self.assertEqual(pour(.3, .7, run=0), 0)           # not on level, rough or dry paint
-        self.assertEqual(pour(.3, .7, footprint=.04), 0)   # nor from afar
-        self.assertEqual(pour(.3, .7, water=1), 0)         # nor below a streak
+            self.assertEqual(pour(depth, depth), 0)     # standing in water
+            self.assertEqual(pour(depth, .49), 0)       # dried a while, then into a ford
 
-    def test_tracks_outlast_the_paint_only_after_deep_water(self):
-        source = wet.SOURCE.read_text(encoding="utf-8")
-        stays, = re.findall(r"#define TRACK_STAYS ([\d.]+)", source)
-        lift, = re.findall(r"i\.below\.w \+ (TRACK_STAYS \* .+?)\) \* 12\)", source)
-        code = compile(lift, "wet_shading.hlsl", "eval")
-
-        def height(level):
-            return eval(code, {"saturate": lambda x: min(max(x, 0.0), 1.0), "dirtWet": SimpleNamespace(w=level), "TRACK_STAYS": float(stays)})
-
-        for ford in (.05, .15, .2):
-            self.assertAlmostEqual(height(ford), 0)
-        self.assertGreater(height(.35), .05)
-        self.assertLess(height(1), .1)  # of the tank's height: never from the hull up to a dry turret
+    def test_runs_and_soaked_paint_dry_after_the_pouring_ends(self):
+        dryness = [water_left(0, level / 100, "dryness") for level in range(74, 0, -1)]
+        self.assertEqual(dryness, sorted(dryness))
+        self.assertEqual(water_left(0, .62, "dryness"), 0)
+        self.assertEqual(water_left(0, .22, "dryness"), 1)
+        self.assertEqual(water_left(.2, .2, "dryness"), 0)  # standing in a ford
 
     def test_the_shader_only_reads_the_two_levels_of_the_wetness(self):
         """The game and the track mud option change x and y of ``g_dirtWetParams``."""
         self.assertEqual(set(re.findall(r"dirtWet\.(\w+)", wet.SOURCE.read_text(encoding="utf-8"))), {"z", "w"})
 
-    def test_wheels_only_get_the_wet_line_and_other_constants(self):
-        for blob in wet_stages(self.stock[effect("wheel_skinned")]):
-            before, after = body(blob), body(wet.patch_wet_dxbc(blob))
-            start = wet_level(before)
-            copy = next(i for i, (old, new) in enumerate(zip(before, after)) if old != new)
-            self.assertLess(copy, start)
-            self.assertEqual(wet._opcode(after.pop(copy)), wet.MOV)
-            self.assertEqual([wet._opcode(t) for t in after[start:start + 4]], [wet.MAX, wet.MAD, wet.MAD, wet.MUL])
-            line = self.wet_line(blob, 4)
-            self.assertGreater(wetness(line, .15, .15, STEEP, .1), 0)
-            self.assertEqual(wetness(line, .15, .15, STEEP, .5), 0)
-            del before[start:start + 5], after[start:start + 4]
-            changes = {a: b for old, new in zip(before, after, strict=True) for a, b in zip(old, new, strict=True) if a != b}
-            self.assertEqual(changes, {wet._bits(a): wet._bits(b) for a, b in CONSTANTS.items()})
+    def test_vertex_shaders_pass_on_the_place_on_the_tank(self):
+        with ZipFile(BytesIO(self.stock[effect("tank_colourised")])) as archive:
+            stages = [blob for blob in dict.fromkeys(extract_stages(archive.read("effect"))) if wet.has_place(blob)]
+        self.assertTrue(stages)
+        for blob in stages:
+            before, after = body(blob), body(wet.patch_vertex_dxbc(blob))
+            added = len(after) - len(before)
+            self.assertEqual(after[:len(before) - 1] + after[-1:], before)
+            written = [(t[2], t[1] >> 4 & 15) for t in after[len(before) - 1:-1] if wet._direct(t)[0][1] == wet.OUTPUT]
+            self.assertEqual((added, written), (6, [(wet.PLACE[number], 8) for number in (1, 2, 3, 5)]))
 
     def test_effects_build_and_validate(self):
-        """One without water and one with it."""
-        for path in (effect("tank_tracks"), effect("tank_colourised")):
+        for path in (effect("tank_tracks"), effect("tank_colourised"), effect("wheel_skinned")):
             with self.subTest(effect=path):
                 original = self.stock[path]
+                spec = build._wet_tank_spec(path, original, wet.patch_wet_dxbc, wet.patch_vertex_dxbc)
                 with ZipFile(BytesIO(original)) as archive:
                     before = extract_stages(archive.read("effect"))
-                indices = frozenset(i for i, blob in enumerate(before) if wet.is_wet(blob))
-                spec = build.EffectSpec(path, sha256(original).hexdigest(), len(before), indices, indices,
-                                        lambda blob, _: wet.patch_wet_dxbc(blob), lambda blob, _: blob, shader_model_5=True)
                 with ZipFile(BytesIO(build.build_effect(spec, original))) as archive:
                     after = extract_stages(archive.read("effect"))
-                self.assertEqual({i for i, (a, b) in enumerate(zip(before, after, strict=True)) if a != b}, indices)
+                changed = {i for i, blob in enumerate(before) if wet.is_wet(blob) or "wheel" not in path and wet.has_place(blob)}
+                self.assertEqual({i for i, (a, b) in enumerate(zip(before, after, strict=True)) if a != b}, changed)
 
     def test_already_patched_shaders_are_refused(self):
         blob = wet_stages(self.stock[effect("tank_colourised")])[0]
