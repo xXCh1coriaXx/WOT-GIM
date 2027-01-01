@@ -15,7 +15,7 @@ CPU_OPT_INI_KEYS = frozenset({
     "timerres05ms", "disableecoqos", "pinthreads", "tbboptimize", "tbbthreads",
     "customallocator", "pythongcopt", "pythonenteropt", "rendersyncopt",
     "uipaceopt", "uihiddenopt", "autoexitbattlesec",
-    "markerhealthopt", "markeridleopt", "profilefromframe", "profilestartms", "profileeveryms",
+    "markerhealthopt", "markeridleopt", "pythonrefopt", "pythoncacheopt", "profilefromframe", "profilestartms", "profileeveryms",
     "processpriority", "threadpriority", "mmcss", "pinmainrender", "pintbbworkers", "tbbspin", "tbbworkerpriority",
 })
 RETIRED_INI_KEYS = frozenset({"volumetricgodrays", "asmstaticshadows", "upgradeasmdepth32", "pcoresonly",
