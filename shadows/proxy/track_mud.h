@@ -78,13 +78,9 @@ public:
     // The rest runs on the immediate context's thread.
     void UseConstants(ConstantShadow* constants) { m_constants = constants; }
     void BindShader(ID3D11Device* device, ID3D11DeviceContext* ctx, ID3D11VertexShader* shader);
-    void Mapped(ID3D11Resource* resource, void* data) {
-        if (resource == m_viewBuffer) {
-            m_view = resource;
-            m_viewData = static_cast<uint8_t*>(data);
-        } else if (m_kind != Kind::None) {
-            MappedSlow(resource, data);
-        }
+    // After a discard. Returns where the game writes, which is `data` unless this pass reads the buffer.
+    void* Mapped(ID3D11Resource* resource, void* data) {
+        return resource == m_viewBuffer || m_kind != Kind::None ? MappedSlow(resource, data) : data;
     }
     // True: the unmap is held back until the wheels' position is known.
     bool Unmapping(ID3D11DeviceContext* ctx, ID3D11Resource* resource) {
@@ -103,7 +99,7 @@ public:
     }
 
 private:
-    void MappedSlow(ID3D11Resource* resource, void* data);
+    void* MappedSlow(ID3D11Resource* resource, void* data);
     bool UnmappingSlow(ID3D11DeviceContext* ctx, ID3D11Resource* resource);
     void FlushSlow(ID3D11DeviceContext* ctx);
     void Report(ID3D11Device* device, uint32_t now);

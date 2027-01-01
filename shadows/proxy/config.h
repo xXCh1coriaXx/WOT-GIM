@@ -56,7 +56,7 @@ struct ProxyConfig {
     // Motion blur on tracks and road wheels only (track_blur.cpp).
     bool trackBlur;
     unsigned int trackBlurStrength;  // tenths of 1/80 s that the shutter is open
-    // Writes to the game's constant buffers that change nothing are left out (constant_shadow.h).
+    // The few constants that the mod reads back go through plain memory (constant_shadow.h).
     bool constantShadow;
 };
 

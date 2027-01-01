@@ -346,9 +346,9 @@ void LogSlowMaps() {
     ProxyLog(1, "Staging redirected=%ld slowWrites=%ld maxWriteTicks=%lld",
              redirected, slowWrites, maxWriteTicks);
     const ConstantCounters& c = g_constantCounters;
-    if (c.maps) {
-        ProxyLog(1, "Constant buffers in all: frames=%llu discards=%llu bytes=%llu same=%llu sameBytes=%llu realMaps=%llu realTicks=%llu refused=%llu",
-                 c.frames, c.maps, c.bytes, c.same, c.sameBytes, c.realMaps, c.realTicks, c.failed);
+    if (c.discards) {
+        ProxyLog(1, "Constant buffers in all: frames=%llu discards=%llu shadowed=%llu bytes=%llu direct=%llu",
+                 c.frames, c.discards, c.shadowed, c.bytes, c.direct);
     }
 }
 
@@ -374,17 +374,8 @@ HRESULT STDMETHODCALLTYPE ProxyContext::Map(
     }
     if (MapType != D3D11_MAP_READ) m_upload.invalidate(pResource);
     if (m_trackMud) m_trackMud->BeforeMap(m_real, pResource);
-    HRESULT hr = S_OK;
-    bool mapped = false;
-    if (m_constants) {
-        if (MapType == D3D11_MAP_WRITE_DISCARD && !Subresource && !MapFlags && pMappedResource) {
-            mapped = m_constants->Map(m_real, pResource, pMappedResource, &hr);
-        } else if (MapType != D3D11_MAP_READ) {
-            if (MapType == D3D11_MAP_WRITE_NO_OVERWRITE) m_constants->BeforeNoOverwrite(m_real, pResource);
-            m_constants->Written(pResource);
-        }
-    }
-    if (!mapped) hr = m_real->Map(pResource, Subresource, MapType, MapFlags, pMappedResource);
+    HRESULT hr = m_real->Map(pResource, Subresource, MapType, MapFlags, pMappedResource);
+    if (m_constants && SUCCEEDED(hr)) m_constants->Mapped(pResource, MapType == D3D11_MAP_WRITE_DISCARD);
     if (m_isImmediate && SUCCEEDED(hr) && (MapType == D3D11_MAP_WRITE || MapType == D3D11_MAP_READ_WRITE) &&
         GetProxyConfig().losslessGpuOpt) {
         m_device->Uploads().Mapped(pResource, Subresource, pMappedResource);
@@ -396,12 +387,15 @@ HRESULT STDMETHODCALLTYPE ProxyContext::Map(
         pMappedResource && pMappedResource->pData) {
         bool overflow = false;
         if (m_device->IsPerViewCbFast(pResource, &overflow) || (overflow && IsPerViewConstantBuffer(pResource))) {
+            if (m_constants && m_inShadowPass && MapType == D3D11_MAP_WRITE_DISCARD) {
+                pMappedResource->pData = m_constants->Open(pResource, pMappedResource->pData, kPerViewCbSize);
+            }
             m_mappedPerViewRes = pResource;
             m_mappedPerViewData = pMappedResource->pData;
         }
     }
     if (m_trackMud && MapType == D3D11_MAP_WRITE_DISCARD && SUCCEEDED(hr) && pMappedResource) {
-        m_trackMud->Mapped(pResource, pMappedResource->pData);
+        pMappedResource->pData = m_trackMud->Mapped(pResource, pMappedResource->pData);
     }
     return hr;
 }
@@ -417,7 +411,7 @@ void STDMETHODCALLTYPE ProxyContext::Unmap(ID3D11Resource* pResource, UINT Subre
     }
     if (m_isImmediate) m_device->Uploads().Unmapping(pResource, Subresource);
     if (m_trackMud && m_trackMud->Unmapping(m_real, pResource)) return;
-    if (m_constants && !Subresource && m_constants->Unmap(m_real, pResource)) return;
+    if (m_constants) m_constants->Close(pResource);
     m_real->Unmap(pResource, Subresource);
 }
 
@@ -759,7 +753,6 @@ void STDMETHODCALLTYPE ProxyContext::CopySubresourceRegion(
     if (m_isImmediate) m_device->FlushTaa(m_real);
     if (m_isImmediate) m_device->ResourceWritten(pDstResource);
     m_upload.invalidate(pDstResource);
-    if (m_constants) m_constants->Written(pDstResource);
     if (m_isImmediate) m_device->UnreadCopy().BeforeRead(m_real, pSrcResource);
     if (m_isImmediate) m_device->Uploads().Written(pDstResource);
     if (m_isImmediate) {
@@ -778,7 +771,6 @@ void STDMETHODCALLTYPE ProxyContext::CopyResource(ID3D11Resource* pDstResource, 
     if (m_isImmediate) m_device->FlushTaa(m_real);
     if (m_isImmediate) m_device->ResourceWritten(pDstResource);
     m_upload.invalidate(pDstResource);
-    if (m_constants) m_constants->Written(pDstResource);
     if (m_isImmediate) m_device->UnreadCopy().BeforeRead(m_real, pSrcResource);
     if (m_isImmediate && GetProxyConfig().losslessGpuOpt && m_device->Uploads().Skip(m_real, pDstResource, pSrcResource)) return;
     if (m_isImmediate && m_device->GradingCopy().SkipCopy(m_real, pDstResource, pSrcResource, nullptr)) return;
@@ -793,7 +785,6 @@ void STDMETHODCALLTYPE ProxyContext::UpdateSubresource(
     if (m_isImmediate) m_device->GradingCopy().BeforeUpdate(m_real, pDstResource);
     if (m_isImmediate) m_device->Uploads().Written(pDstResource);
     m_upload.invalidate(pDstResource);
-    if (m_constants) m_constants->Written(pDstResource);
     if (!g_binaryPatchAActive && m_inShadowPass && DstSubresource == 0 && !pDstBox && pSrcData) {
         bool overflow = false;
         const bool isPerView = m_device->IsPerViewCbFast(pDstResource, &overflow) ||
@@ -813,7 +804,6 @@ void STDMETHODCALLTYPE ProxyContext::CopyStructureCount(
     ID3D11Buffer* pDstBuffer, UINT DstAlignedByteOffset, ID3D11UnorderedAccessView* pSrcView) {
     if (m_trackMud) m_trackMud->Flush(m_real);
     m_upload.invalidate(pDstBuffer);
-    if (m_constants) m_constants->Written(pDstBuffer);
     m_real->CopyStructureCount(pDstBuffer, DstAlignedByteOffset, pSrcView);
 }
 
@@ -877,7 +867,6 @@ void STDMETHODCALLTYPE ProxyContext::ExecuteCommandList(
     if (m_isImmediate) m_device->Uploads().Clear();
     if (m_isImmediate) m_device->SceneryShadow().MarkAll();
     m_upload.invalidate();
-    if (m_constants) m_constants->AllWritten();
     FlushOwnTankSSS();
     m_real->ExecuteCommandList(pCommandList, RestoreContextState);
     if (!RestoreContextState) {

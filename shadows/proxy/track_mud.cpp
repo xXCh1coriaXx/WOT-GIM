@@ -1003,19 +1003,25 @@ void Pass::Report(ID3D11Device* device, uint32_t now) {
     m_state->Report(now, m_shaderCount > 0);
 }
 
-void Pass::MappedSlow(ID3D11Resource* resource, void* data) {
+void* Pass::MappedSlow(ID3D11Resource* resource, void* data) {
+    const auto open = [&](UINT size) { return static_cast<uint8_t*>(m_constants ? m_constants->Open(resource, data, size) : data); };
+    if (resource == m_viewBuffer) {
+        m_view = resource;
+        return m_viewData = open(kViewSize);
+    }
     D3D11_RESOURCE_DIMENSION dimension;
     resource->GetType(&dimension);
-    if (dimension != D3D11_RESOURCE_DIMENSION_BUFFER) return;
+    if (dimension != D3D11_RESOURCE_DIMENSION_BUFFER) return data;
     D3D11_BUFFER_DESC desc = {};
     static_cast<ID3D11Buffer*>(resource)->GetDesc(&desc);
-    if (!(desc.BindFlags & D3D11_BIND_CONSTANT_BUFFER)) return;
+    if (!(desc.BindFlags & D3D11_BIND_CONSTANT_BUFFER)) return data;
     m_bones = m_kind == Kind::Wheel && desc.ByteWidth == kBonesSize;
-    if (!m_bones && desc.ByteWidth != (m_kind == Kind::Link ? kLinkGlobals : kWheelGlobals)) return;
+    if (!m_bones && desc.ByteWidth != (m_kind == Kind::Link ? kLinkGlobals : kWheelGlobals)) return data;
     m_mapped = resource;
-    m_data = static_cast<uint8_t*>(data);
+    m_data = open(desc.ByteWidth);
     m_vehicle = nullptr;
     m_newWheels = false;
+    return m_data;
 }
 
 namespace {
@@ -1107,7 +1113,8 @@ bool Pass::UnmappingSlow(ID3D11DeviceContext* ctx, ID3D11Resource* resource) {
 
 void Pass::FlushSlow(ID3D11DeviceContext* ctx) {
     if (!m_held) return;
-    if (!m_constants || !m_constants->Unmap(ctx, m_held)) ctx->Unmap(m_held, 0);
+    if (m_constants) m_constants->Close(m_held);
+    ctx->Unmap(m_held, 0);
     m_held->Release();
     m_held = nullptr;
 }

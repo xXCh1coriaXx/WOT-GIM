@@ -1509,6 +1509,7 @@ def run_track_mud_test(out_dll: Path, out_test: Path) -> None:
                 raise RuntimeError("Proxy did not recognise the track and wheel shaders, or looked for them while off")
             if ("ground textures missing" in log) == textures:
                 raise RuntimeError(f"Wrong ground texture message in the proxy log:\n{log}")
+            check_constant_numbers(log, shadow, read=bool(on))
 
     print("--- Running WARP test: 3D track mud (on, off, no ground textures, no shaders, no diagnostic logs) ---")
     with ThreadPoolExecutor(3) as pool:
@@ -1517,8 +1518,23 @@ def run_track_mud_test(out_dll: Path, out_test: Path) -> None:
         without.result()
 
 
+def check_constant_numbers(log: str, shadow: int, read: bool) -> None:
+    """With ConstantShadow on, only what the mod reads (read: whether it does) may go through plain memory."""
+    numbers = re.search(r"Constant buffers in all: frames=\d+ discards=(\d+) shadowed=(\d+) bytes=(\d+) direct=(\d+)", log)
+    if not shadow:
+        if numbers:
+            raise RuntimeError("ConstantShadow ran while off")
+        return
+    if not numbers:
+        raise RuntimeError("Proxy did not log the numbers of its constant buffers")
+    discards, shadowed, size, direct = map(int, numbers.groups())
+    if not discards or bool(shadowed) != read or bool(size) != read or direct:
+        raise RuntimeError(f"Wrong constant buffers went through plain memory: {numbers[0]}")
+    print(f"[PASS] {shadowed} of {discards} discards went through plain memory, {size} bytes")
+
+
 def run_constants_test(out_dll: Path, out_test: Path, _client: Path | None = None) -> None:
-    """The GPU must read the same constants with and without ConstantShadow, which leaves out writes that change nothing."""
+    """The GPU must read the same constants with and without ConstantShadow, which must leave buffers alone that the mod does not read."""
     def run(shadow: int, blur: int = 0) -> str:
         with TemporaryDirectory(prefix="eu_shadow_proxy_constants_") as tmp_dir:
             tmp = Path(tmp_dir)
@@ -1528,29 +1544,29 @@ def run_constants_test(out_dll: Path, out_test: Path, _client: Path | None = Non
             run_cmd([str(tmp / "test_proxy.exe"), "--check-constants", str(shadow)],
                     env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
             log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
-            if f"TrackBlur={blur}, TrackBlurStrength=5, ConstantShadow={shadow}" not in log or ("Constant buffers in all:" in log) != bool(shadow):
-                raise RuntimeError("Proxy did not log the constant buffer setting or its numbers")
+            if f"TrackBlur={blur}, TrackBlurStrength=5, ConstantShadow={shadow}" not in log:
+                raise RuntimeError("Proxy did not log the constant buffer setting")
+            check_constant_numbers(log, shadow, read=True)
+            if shadow and " shadowed=1 bytes=1184 " not in log:
+                raise RuntimeError("Only the camera whose shadow bias is patched may go through plain memory")
             return (tmp / "result.txt").read_text(encoding="ascii")
 
     print("--- Running constant buffer test (stock, shadowed, both with track blur) ---")
     stock, ours = run(0), run(1)
     if (run(0, blur=1), run(1, blur=1)) != (stock, ours):
         raise RuntimeError("TrackBlur changed what the GPU reads")
-    # The shadow also defines what a write of only the first bytes leaves: those two lines are longer.
-    lines = [pair for pair in zip(stock.splitlines(), ours.splitlines(), strict=True) if pair[0] != pair[1]]
-    if len(lines) != 2 or any(not (a.startswith("bytes 64 ") and b.startswith("bytes 4096 ")) for a, b in lines):
-        raise RuntimeError(f"ConstantShadow changed what the GPU reads: {lines[:5]}")
+    if stock != ours:
+        raise RuntimeError("ConstantShadow changed what the GPU reads")
     print(f"[PASS] constant buffers: {len(stock.splitlines())} reads and pictures are the same")
 
 
 def bench_constants(out_dll: Path, out_test: Path) -> None:
-    for shadow in (0, 1, 0, 1):
+    for _ in range(3):
         with TemporaryDirectory(prefix="eu_shadow_proxy_constants_") as tmp_dir:
             tmp = Path(tmp_dir)
             shutil.copy2(out_dll, tmp / "d3d11.dll")
             shutil.copy2(out_test, tmp / "test_proxy.exe")
-            (tmp / "eu_shadow_proxy.ini").write_text(f"[ShadowProxy]\nEnabled=1\nConstantShadow={shadow}\nLogLevel=0\n", encoding="ascii")
-            print(f"--- ConstantShadow={shadow} ---", flush=True)
+            (tmp / "eu_shadow_proxy.ini").write_text("[ShadowProxy]\nEnabled=1\nLogLevel=0\n", encoding="ascii")
             result = subprocess.run([tmp / "test_proxy.exe", "--check-constants", "2"], capture_output=True, text=True, cwd=tmp,
                                     env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             print(result.stdout + result.stderr, flush=True)
@@ -1577,9 +1593,7 @@ def run_track_blur_test(out_dll: Path, out_test: Path, client: Path) -> None:
                 raise RuntimeError("Proxy did not log the TrackBlur settings")
             if ("Track blur: first picture" in log) != bool(on) or "Track blur: off" in log:
                 raise RuntimeError(f"Wrong track blur messages in the proxy log:\n{log}")
-            numbers = re.search(r"Constant buffers in all:.* same=(\d+)", log)
-            if bool(numbers) != bool(shadow) or (numbers and not int(numbers[1])):
-                raise RuntimeError("ConstantShadow left out nothing during the track blur test, or ran while off")
+            check_constant_numbers(log, shadow, read=bool(mud))
             lines = (tmp / "result.txt").read_text(encoding="ascii").splitlines()
             # Mud grows in by the real clock, so only its last pictures can be compared.
             return [line for line in lines if line.startswith("settled")] if mud else lines
@@ -1919,7 +1933,7 @@ def main() -> None:
     parser.add_argument("--skip-tests", action="store_true", help="skip automated WARP tests")
     parser.add_argument("--hardware", nargs="?", const="1", metavar="CARD",
                         help="also compare the test pictures on this PC's graphics card, or on the one with CARD in its name")
-    parser.add_argument("--bench-constants", action="store_true", help="measure constant buffer writes with ConstantShadow off and on")
+    parser.add_argument("--bench-constants", action="store_true", help="measure what reading constant buffers back costs, with and without plain memory")
     parser.add_argument("--shaders-only", type=Path, metavar="FOLDER", help="Export DXBC without building the DLL")
     args = parser.parse_args()
     if args.shaders_only and (args.install or args.uninstall or args.overwrite_ini):
