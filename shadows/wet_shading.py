@@ -45,7 +45,9 @@ SPLASH_START, SPLASH_RISE = .22, .7
 # Level faces hold water: from DECK_DRY on, the line there moves up to DECK_LEVEL, the roof. Shallow fords stay below it.
 DECK_LEVEL, DECK_DRY, DECK_FADE = .9, .17, 5.0
 DRAIN_START, DRAIN_SLOPE = .8, .45  # share of the level left on all faces once out of the water: start + slope * level
+DRY_ENDS, DRY_FADE = 26.0, 12.0  # seconds out of the water until a tank is dry, and over which the game's own wet paint fades
 DARKEN = -.3  # the game's own, to find its wet paint
+AGE_CHUNK = b"WGWA"  # in the patched vertex shaders, for proxy/wet_age.cpp: size of $Globals, then where the time goes, the tank's matrix is and the tilt goes
 WET_FADE = 14.0  # 1 / the share of the height over which wet turns to dry
 
 
@@ -148,12 +150,13 @@ def _only(items, what: str):
     return items[0]
 
 
-def _wet_line(body, dirt_slot: int, spare: int, short: bool) -> None:
+def _wet_line(body, dirt_slot: int, spare: int, short: bool, age: int) -> None:
     """Wet below a ragged line that follows the depth, then falls as the tank dries.
 
     ``spare`` keeps the dirt texture's alpha in x, the height in y and the height below the line in w.
 
     The game wets the whole tank at half the level and lets it fade evenly. That stays the least: paint is wet where either says so.
+    Both end with the time in $Globals at ``age``, which is 0 without the proxy.
     """
     two = {_bits(2), _bits(-1)}
     at = _only([i for i, t in enumerate(body) if _opcode(t) == MAD and t[0] & SATURATE and two <= set(_literals(t))
@@ -180,6 +183,7 @@ def _wet_line(body, dirt_slot: int, spare: int, short: bool) -> None:
     depth = [level[0] & ~0xFFC | 0x8 | 2 << 4, *level[1:]]
     x, y, z, w = ([0x10000A | c << 4, spare] for c in XYZW)
     to_x, to_y, to_z, to_w = ([0x100002 | 16 << c, spare] for c in XYZW)
+    clock = [level[0], level[1], age // 16]  # its w, like the level
     lines = [instruction(MAX, to_y, depth, level)]
     if height[1] == NORMAL_INPUT + 3:  # tanks; wheels have another input layout and no level faces
         up = [0x10101A, NORMAL_INPUT]
@@ -195,7 +199,13 @@ def _wet_line(body, dirt_slot: int, spare: int, short: bool) -> None:
             instruction(ADD | SATURATE, to_w, [y[0] | 1 << 31, NEGATE, y[1]], literal(DECK_LEVEL)),
             instruction(MAD, to_y, z, w, y),
         ]
-    body[last + 1:last + 1] = [instruction(MOV, to_y, height)] if not short else [
+    dry = [
+        instruction(AND, to_z, clock, [0x4001, 0x3FFFF]),
+        instruction(UTOF, to_z, z),
+        instruction(MAD | SATURATE, to_z, z, literal(-1 / 1024 / DRY_FADE), literal(DRY_ENDS / DRY_FADE)),
+        instruction(MUL, result, line, z),
+    ]
+    body[last + 1:last + 1] = [*dry, instruction(MOV, to_y, height)] if not short else [
         *lines,
         instruction(MAD, to_z, x, literal(WET_RAGGED), literal(WET_REACH)),
         instruction(MAD, to_w, y, z, [height[0] | 1 << 31, NEGATE, *height[1:]]),
@@ -203,6 +213,7 @@ def _wet_line(body, dirt_slot: int, spare: int, short: bool) -> None:
         instruction(MAD | SATURATE, to_y, height, literal(-5), literal(5 * WET_TOP)),
         instruction(MUL, to_z, z, y),
         instruction(MAX, result, line, z),
+        *dry,
     ]
     at = _only([i for i, t in enumerate(body[:first]) if _opcode(t) in SAMPLES
                 and any(kind == TEXTURE and t[positions[0]] == dirt_slot for _, kind, positions, _ in _direct(t))][-1:], "the dirt texture")
@@ -296,7 +307,33 @@ def _declare(declarations, snippet_declarations, constants: dict[int, int], temp
     _only([t for t in declarations if _opcode(t) == DCL_TEMPS], "the temporary registers")[1] = temps
 
 
-def _snippet(registers, constants, chassis: bool):
+def age_offset(offsets) -> int:
+    """Four bytes of $Globals that the game leaves free. The proxy (proxy/wet_age.cpp) writes there how long the tank is out of the water."""
+    offset = offsets["g_dirtWetParams"] + 44
+    if offset % 16 != 12 or offset in offsets.values() or offsets.get("g_dirtLevel") != offset - 4:
+        raise ValueError("The gap for the time since the water is gone")
+    return offset
+
+
+def free_places(rdef: bytes) -> tuple[int, ...]:
+    """The first six gaps of four bytes in $Globals, for how the tank tilted lately. The proxy fills them too."""
+    count, at = unpack_from("<2I", rdef)
+    entry = 40 if rdef[28:32] == b"RD11" else 24
+    for buffer in range(at, at + 24 * count, 24):
+        name, variables, first, size = unpack_from("<4I", rdef, buffer)
+        if rdef[name:rdef.index(0, name)] == b"$Globals":
+            taken = set()
+            for variable in range(first, first + entry * variables, entry):
+                _, start, length = unpack_from("<3I", rdef, variable)
+                taken.update(range(start // 4, (start + length + 3) // 4))
+            free = [4 * i for i in range(size // 4) if i not in taken]
+            if len(free) < 7:       # the last one is for the time
+                raise ValueError("No room for the tilt of the tank")
+            return tuple(free[:6])
+    raise ValueError("This shader has no $Globals")
+
+
+def _snippet(registers, constants, places, chassis: bool):
     offsets = constants["$Globals"][1]
     names = {"DIRT_WET": "g_dirtWetParams", "WATER_LEVEL": "g_waterLevelWS"}
     if registers[INPUT_CBUFFER, "$Globals"] or registers[INPUT_CBUFFER, "PerFrame"] != 1 or constants["PerFrame"][1]["g_time"] != 32 \
@@ -304,11 +341,15 @@ def _snippet(registers, constants, chassis: bool):
         raise ValueError("Constant buffers of this shader moved")
     defines = {name: globals()[name] for name in (
         "WET_REACH", "WET_RAGGED", "WET_TOP", "WET_FADE", "SPLASH_START", "SPLASH_RISE", "DECK_LEVEL", "DECK_DRY", "DECK_FADE",
-        "DRAIN_START", "DRAIN_SLOPE")}
+        "DRAIN_START", "DRAIN_SLOPE", "DRY_ENDS", "DRY_FADE")}
     for define, name in names.items():
         if offsets[name] % 16:
             raise ValueError(f"Unexpected offset of {name}")
         defines[define] = f"c{offsets[name] // 16}"
+    defines["WET_AGE"] = f"c{age_offset(offsets) // 16}"
+    defines |= {f"WET_WAY{i}": f"c{place // 16}.{'xyzw'[place % 16 // 4]}" for i, place in enumerate(places)}
+    if "g_world" not in offsets:
+        defines["TURRET"] = 1       # skinned effects draw turrets and guns
     defines["VIEW"] = f"b{registers[INPUT_CBUFFER, 'PerView']}"
     defines |= {"WATER_MAP": f"t{registers[INPUT_TEXTURE, 'g_globalDirtNormalSml']}", "WRAP": f"s{registers[INPUT_SAMPLER, 'g_globalDirtNormalSml']}"}
     if (INPUT_TEXTURE, "excludeMaskAndAOMap") in registers:
@@ -363,10 +404,13 @@ def _short(program: bytes) -> bool:
 
 
 def with_place(stock: bytes) -> bytes:
-    """The stock shader with the signature its patched version has."""
+    """The stock shader with the signature its patched version has, and in vertex shaders the place of the time."""
     chunks = _chunks(stock)
     if not is_wet(stock):
         chunks[b"OSGN"] = _widen(chunks[b"OSGN"], read=False)
+        size, offsets = _reflection(chunks[b"RDEF"])[1]["$Globals"]
+        # Skinned effects do not know their tank's matrix, and get what the proxy saw in its hull.
+        chunks[AGE_CHUNK] = pack("<9I", size, age_offset(offsets), offsets.get("g_world", 0), *free_places(chunks[b"RDEF"]))
     elif not _short(chunks.get(b"SHEX") or chunks[b"SHDR"]):
         chunks[b"ISGN"] = _widen(chunks[b"ISGN"], read=True)
     return _write_chunks(chunks)
@@ -426,11 +470,14 @@ def patch_wet_dxbc(stock: bytes, chassis: bool = False) -> bytes:
     registers, constants = _reflection(chunks[b"RDEF"])
     old_temps = next(t[1] for t in declarations if _opcode(t) == DCL_TEMPS)
     inputs, outputs = old_temps, old_temps + 6
-    _wet_line(body, registers[INPUT_TEXTURE, "g_globalDirtNormalSml"], inputs + 3, _short(program))
+    size, offsets = constants["$Globals"]
+    _wet_line(body, registers[INPUT_TEXTURE, "g_globalDirtNormalSml"], inputs + 3, _short(program), age_offset(offsets))
+    constant = _only([t for t in declarations if _opcode(t) == DCL_CBUFFER and t[2] == registers[INPUT_CBUFFER, "$Globals"]], "the constants")
+    constant[3] = max(constant[3], age_offset(offsets) // 16 + 1)
     if _short(program):
         _only([t for t in declarations if _opcode(t) == DCL_TEMPS], "the temporary registers")[1] = inputs + 4
         return _assemble(chunks, kind, unpack("<I", program[:4])[0], declarations, body, inputs + 4)
-    snippet = _snippet(registers, constants, chassis)
+    snippet = _snippet(registers, constants, free_places(chunks[b"RDEF"]), chassis)
 
     wet_end, (wet, wet_channel) = _wet_paint(body)
     first, last, (opacity, opacity_channel) = _sticker_block(

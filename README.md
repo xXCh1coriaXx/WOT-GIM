@@ -105,7 +105,7 @@ You need Windows 10 or 11 (64-bit), World of Tanks EU and about 20 GB of free sp
 | <!--opt:track_mud-->**3D mud and snow on tracks** | Tracks start clean and pick up soil, grass, sand, stones or snow from the ground ¹ | Game program, experimental |
 | <!--opt:track_blur-->**Track motion blur** | Moving tracks and wheels blur like on film, everything else stays sharp ¹ | Game program, experimental |
 | <!--opt:particle_optimization-->**Particle optimization V3** | Cheaper smoke and fire | Mod, experimental |
-| <!--opt:wet_tank_shading-->**Realistic wet tanks** | Dark, soaked armor after water, with clear water pouring off, creeping drops and glistening tracks | Mod, experimental |
+| <!--opt:wet_tank_shading-->**Realistic wet tanks** | Dark, soaked armor after water, a film of water that breaks into streams and drops, and glistening tracks | Mod, experimental |
 | <!--opt:water_wakes-->**New wake and foam** | Tanks in water leave ripples, white broken froth and muddy water ² | Game program, experimental |
 | <!--opt:fast_taa-->**TAA V8** | Faster anti-aliasing with adjustable sharpening ¹ | Game program, experimental |
 | <!--opt:spread_bone_uploads-->**Smoother tank animation uploads** | Can reduce stutter in big fights on some graphics cards ¹ | Game program, experimental |

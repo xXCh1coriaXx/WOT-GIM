@@ -6,7 +6,7 @@ import unittest
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
-from struct import pack, unpack
+from struct import pack, unpack, unpack_from
 from types import SimpleNamespace
 from zipfile import ZipFile
 
@@ -69,7 +69,7 @@ def writes(t):
     return set()
 
 
-def wetness(line, depth: float, level: float, up: float, height: float, dirt: float = 0.0, game: float = 0.0) -> float:
+def wetness(line, depth: float, level: float, up: float, height: float, dirt: float = 0.0, game: float = 0.0, since: float = 0.0) -> float:
     """Run the instructions of the wet line for one pixel; anything they should not read raises a KeyError."""
     spare = wet._target(line[0])[0]
     known = {(wet.TEMP, spare, 0): dirt, (wet.INPUT, wet.NORMAL_INPUT, 1): up}
@@ -84,7 +84,10 @@ def wetness(line, depth: float, level: float, up: float, height: float, dirt: fl
         if kind == wet.LITERAL:
             return unpack("<f", pack("<I", t[start + 1 if end - start == 2 else start + 1 + channel]))[0]
         component = wet._component(t[start], channel)
-        found = {2: depth, 3: level}[component] if kind == wet.CBUFFER else known[kind, t[positions[0]], component]
+        if kind == wet.CBUFFER:
+            found = round(since * 1024) | 1 << 26 if wet._opcode(t) == wet.AND else {2: depth, 3: level}[component]
+        else:
+            found = known[kind, t[positions[0]], component]
         if t[start] >> 31 and t[start + 1] != wet.NEGATE:
             raise ValueError("Unexpected modifier in the wet line")
         return -found if t[start] >> 31 else found
@@ -92,10 +95,20 @@ def wetness(line, depth: float, level: float, up: float, height: float, dirt: fl
     for t in line:
         target, *sources = wet._direct(t)
         register, (channel,) = wet._target(t)
-        a, b, *c = (value(t, source, channel) for source in sources)
-        result = {wet.MAD: lambda: a * b + c[0], wet.MUL: lambda: a * b, ADD: lambda: a + b, wet.MAX: lambda: max(a, b)}[wet._opcode(t)]()
+        a, b, *c = (*(value(t, source, channel) for source in sources), None)
+        result = {wet.MAD: lambda: a * b + c[0], wet.MUL: lambda: a * b, ADD: lambda: a + b, wet.MAX: lambda: max(a, b),
+                  wet.AND: lambda: a & wet._bits(b), wet.UTOF: lambda: float(a)}[wet._opcode(t)]()
         known[target[1], register, channel] = min(max(result, 0.0), 1.0) if t[0] & wet.SATURATE else result
     return result
+
+
+def saturate(x: float) -> float:
+    return min(max(x, 0.0), 1.0)
+
+
+def smoothstep(low: float, high: float, x: float) -> float:
+    share = saturate((x - low) / (high - low))
+    return share * share * (3 - 2 * share)
 
 
 def hlsl(start: str, end: str, result: str, **inputs) -> float:
@@ -103,7 +116,7 @@ def hlsl(start: str, end: str, result: str, **inputs) -> float:
     source = wet.SOURCE.read_text(encoding="utf-8")
     names = {name: float(value) for name, value in re.findall(r"#define (\w+) ([\d.]+)\b", source)}
     names |= {name: getattr(wet, name) for name in re.findall(r"\b[A-Z]+_[A-Z]+\b", source) if isinstance(getattr(wet, name, None), float)}
-    names |= {"saturate": lambda x: min(max(x, 0.0), 1.0), "max": max, **inputs}
+    names |= {"saturate": saturate, "smoothstep": smoothstep, "max": max, **inputs}
     code = source[source.index(start):]
     for line in code[:code.index(end)].splitlines():
         line = re.sub(r"^float ", "", line.split("//")[0].strip())
@@ -119,8 +132,17 @@ def below(depth: float, level: float, up: float, height: float, dirt: float = 0.
                 dirtWet=SimpleNamespace(z=depth, w=level), waterLevel=SimpleNamespace(x=0))
 
 
-def water_left(depth: float, level: float, name: str) -> float:
-    return hlsl("    // How much water is left. It pours", "    // Low parts were", name, dirtWet=SimpleNamespace(z=depth, w=level))
+def guessed_age(depth: float, level: float) -> float:
+    """Seconds since the tank left the water, as the shader guesses them without the proxy."""
+    return hlsl("        // No proxy: guess", "    }", "since", dirtWet=SimpleNamespace(z=depth, w=level), pow=pow)
+
+
+def after(seconds: float, name: str) -> float:
+    """What the hull shows that long after a place came out of the water: its dryness, or the share of streams or trickles."""
+    place = {"ageAt": lambda _: seconds, "i": SimpleNamespace(below=SimpleNamespace(y=.3))}
+    if name in ("dryness", "pour"):
+        return hlsl("    // Out of the water it first pours off", "    // Low parts were", name, **place)
+    return hlsl("        float streams =", "        [branch] if (streams", name, age=seconds, dryness=after(seconds, "dryness"), source=0)
 
 
 @unittest.skipUnless(PACKAGE.is_file(), f"World of Tanks not found at {PACKAGE}")
@@ -200,7 +222,8 @@ class WetShadingTests(unittest.TestCase):
         self.assertEqual(before, after[:start] + after[start + len(line):])
         registers, constants = _reflection(_chunks(blob)[b"RDEF"])
         level = registers[INPUT_CBUFFER, "$Globals"], constants["$Globals"][1]["g_dirtWetParams"] // 16
-        self.assertEqual({tuple(t[p] for p in o[2]) for t in line for o in wet._direct(t) if o[1] == wet.CBUFFER}, {level})
+        clock = level[0], wet.age_offset(constants["$Globals"][1]) // 16
+        self.assertEqual({tuple(t[p] for p in o[2]) for t in line for o in wet._direct(t) if o[1] == wet.CBUFFER}, {level, clock})
         self.assertEqual(wet._target(line[-1]), wet._target(before[start - 1]))
         return line
 
@@ -215,6 +238,9 @@ class WetShadingTests(unittest.TestCase):
                     self.assertEqual(wetness(line, .47, .47, STEEP, .9), 0)  # high up the game's own level is all there is
                     self.assertAlmostEqual(wetness(line, .47, .47, STEEP, .9, game=.4), .4)
                     self.assertGreaterEqual(wetness(line, 0, 0, STEEP, .05, game=.4), .4)
+                    self.assertAlmostEqual(wetness(line, 0, .47, STEEP, .9, game=.4, since=10), .4)
+                    self.assertAlmostEqual(wetness(line, 0, .47, STEEP, .9, game=.4, since=20), .2)
+                    self.assertEqual(wetness(line, 0, .47, STEEP, .05, game=.4, since=26.01), 0)
 
     def test_the_wet_line_of_the_hull(self):
         """Fords stay below the decks, deep water reaches the gun, and level faces dry last."""
@@ -243,7 +269,8 @@ class WetShadingTests(unittest.TestCase):
 
     def test_the_water_shader_reads_what_it_is_given(self):
         """Components read of the six inputs the patch fills, in the order of ``patch_wet_dxbc``."""
-        snippet = wet._snippet(*_reflection(_chunks(wet_stages(self.stock[effect("tank_colourised")])[0])[b"RDEF"]), chassis=False)
+        rdef = _chunks(wet_stages(self.stock[effect("tank_colourised")])[0])[b"RDEF"]
+        snippet = wet._snippet(*_reflection(rdef), wet.free_places(rdef), chassis=False)
         read = {}
         for t in snippet:
             if wet._opcode(t) in wet.DECLARATIONS:
@@ -255,26 +282,33 @@ class WetShadingTests(unittest.TestCase):
         every = {0, 1, 2, 3}  # finish and normal are copied whole, the patch stores only what it filled
         self.assertEqual(read, {0: every, 1: every, 2: every, 3: {0, 1}, 4: {3}, 5: {0, 1}})
 
-    def test_water_pours_off_after_deep_water_and_thins_out_as_the_tank_dries(self):
-        def pour(depth, level):
-            return water_left(depth, level, "pour")
-
-        self.assertGreater(pour(.3, .74), .9)   # climbing out
-        for speed_bonus in (.026, .043, .069):  # 3, 5 and 8 m/s: no step when the depth jumps to 0
-            self.assertEqual(pour(speed_bonus, .74), pour(0, .74))
-        self.assertGreater(pour(0, .74), pour(0, .66))  # 5 seconds later
-        self.assertGreater(pour(0, .66), pour(0, .62))
-        self.assertEqual(pour(0, .6), 0)                # 7 seconds later: over
+    def test_without_the_proxy_the_time_since_the_water_comes_from_the_level(self):
+        ages = [guessed_age(0, level / 100) for level in range(76, 0, -1)]
+        self.assertEqual(ages[0], 0)
+        self.assertEqual(ages, sorted(ages))
+        self.assertGreater(ages[-1], 66)                    # dry in the end
+        self.assertLess(guessed_age(0, .74), 2)             # climbing out
+        for speed_bonus in (.026, .043, .069):              # 3, 5 and 8 m/s: no step when the depth jumps to 0
+            self.assertEqual(guessed_age(speed_bonus, .74), guessed_age(0, .74))
         for depth in (.1, .2, .47, 1):
-            self.assertEqual(pour(depth, depth), 0)     # standing in water
-            self.assertEqual(pour(depth, .49), 0)       # dried a while, then into a ford
+            self.assertEqual(guessed_age(depth, depth), 0)  # standing in water
+            self.assertEqual(guessed_age(depth, .49), 0)    # dried a while, then into a ford
 
-    def test_runs_and_soaked_paint_dry_after_the_pouring_ends(self):
-        dryness = [water_left(0, level / 100, "dryness") for level in range(74, 0, -1)]
+    def test_water_runs_off_as_a_sheet_then_in_streams_then_in_trickles(self):
+        for seconds, streams, trickles in ((.3, 0, 0), (1.5, 1, 0), (4, 0, 1), (12, 0, 1)):
+            with self.subTest(seconds=seconds):
+                self.assertEqual((after(seconds, "streams") > .2, after(seconds, "trickles") > .1), (streams, trickles))
+        self.assertGreater(after(4, "trickles"), 2 * after(20, "trickles"))
+        self.assertEqual(after(26, "trickles"), 0)
+        for name in ("streams", "trickles"):                # blends, never switches: no frame at 60 FPS changes much
+            shares = [after(frame / 60, name) for frame in range(600)]
+            self.assertLess(max(abs(b - a) for a, b in zip(shares, shares[1:])), .03)
+
+    def test_soaked_paint_dries_after_the_streams(self):
+        dryness = [after(seconds, "dryness") for seconds in range(0, 70)]
         self.assertEqual(dryness, sorted(dryness))
-        self.assertEqual(water_left(0, .62, "dryness"), 0)
-        self.assertEqual(water_left(0, .22, "dryness"), 1)
-        self.assertEqual(water_left(.2, .2, "dryness"), 0)  # standing in a ford
+        self.assertEqual((dryness[4], dryness[25] < 1, dryness[26]), (0, True, 1))
+        self.assertEqual((after(0, "pour"), after(2, "pour")), (1, 0))
 
     def test_the_shader_only_reads_the_two_levels_of_the_wetness(self):
         """The game and the track mud option change x and y of ``g_dirtWetParams``."""
@@ -290,6 +324,23 @@ class WetShadingTests(unittest.TestCase):
             self.assertEqual(after[:len(before) - 1] + after[-1:], before)
             written = [(t[2], t[1] >> 4 & 15) for t in after[len(before) - 1:-1] if wet._direct(t)[0][1] == wet.OUTPUT]
             self.assertEqual((added, written), (6, [(wet.PLACE[number], 8) for number in (1, 2, 3, 5)]))
+
+    def test_the_place_of_the_time_since_the_water_is_free_in_every_effect(self):
+        for member in wet.MEMBERS:
+            with ZipFile(BytesIO(self.stock[member])) as archive:
+                stages = list(dict.fromkeys(extract_stages(archive.read("effect"))))
+            pixel = [blob for blob in stages if wet.is_wet(blob)]
+            vertex = [blob for blob in stages if wet.has_place(blob)] if "wheel" not in member else []
+            places = set()
+            for blob in pixel + vertex:
+                size, offsets = _reflection(_chunks(blob)[b"RDEF"])[1]["$Globals"]
+                free = wet.free_places(_chunks(blob)[b"RDEF"])
+                self.assertNotIn(wet.age_offset(offsets), free)
+                places.add((size, wet.age_offset(offsets), offsets.get("g_world", 0), *free))
+            with self.subTest(effect=member):
+                self.assertEqual(len(places), 1)
+                for blob in vertex[:1]:
+                    self.assertEqual({unpack_from("<9I", _chunks(wet.patch_vertex_dxbc(blob))[wet.AGE_CHUNK])}, places)
 
     def test_effects_build_and_validate(self):
         for path in (effect("tank_tracks"), effect("tank_colourised"), effect("wheel_skinned")):

@@ -52,16 +52,16 @@ Shipped to new, water pixels only. Flicker: frame-to-frame change after TAA over
 
 `wet_tank_shading`, off by default. `shadows/wet_shading.py` patches the pixel shaders with a wet block in 15 `PBS_tank*.10` effects and `PBS_wheel_skinned.10` (`.11` has none) and inserts `wet_shading.hlsl` after the engine has blended the stickers in. `patch_vertex_dxbc` passes the place on the tank in free components.
 
-- The game's own wet paint is the floor: its bumps break the sun into sparks. Never smooth, dim or tint it; gloss on upright plates mirrors the banks and looks like moss. Water is darker, richer paint low on the hull. Never white: falling water is clear and dark, with the sun on one edge.
-- Wet line: paint is wet below `level * (1.5 + .25 * dirt texture)` of the tank's height. Above level .22 it rises faster, so deep water reaches turret and gun; decks dry last. After 2.4 m of water: .76, 7 s later .60, 14 s .50, 22 s .40.
-- One level per tank and no history: `pour` (above .6) and `dryness` come from depth (z) below the lingering level (w). Standing in water has neither.
-- Runs follow ridges of a tiling height of water and start below occluded paint uphill. While it pours, waves travel down the same paths. Drying leaves islands: low places, seams and the strongest runs last.
-- The glint of the sun: where a stream's edge, or wet track, should mirror it, the normal turns to halfway between sun and camera, and the game lights it. It must swell and fade along the run: with a cutoff it looked like chipped paint. As added albedo it shone in shadows. Code in branches not taken still costs time here: registers and roots.
+- The game's own wet paint is the floor: its bumps break the sun into sparks. Never smooth, dim or tint it; gloss on upright plates mirrors the banks: moss. Never white: falling water is clear, with the sun on one edge.
+- Wet line: paint is wet below `level * (1.5 + .25 * dirt texture)` of the tank's height. Above level .22 it rises faster, up to turret and gun. After 2.4 m of water: .76, 7 s later .60, 14 s .50, 22 s .40.
+- Three phases that blend, by seconds since each height left the water (`ageAt`): sheet to 1.15, streams to 4.8, then trickles. The proxy (`wet_age.cpp`) writes the time to a free float, +44 in `g_dirtWetParams`, which vertex shaders name in a `WGWA` chunk. 0 (no proxy): guessed from the level. For hulls it also keeps the tilt and the push of driving over 3.6 s (`Ways`, six free floats): threads bend. Turrets and guns get their hull's.
+- Sheet: clear film, a few broad fronts, no fine ripples. Streams and trickles are analytic threads (`running`): thick heads run fast and evenly, thin ones stick and slip. From .020 to .034 m per pixel they fade. More below seams (occlusion map). Dry after 26 s, sunny open plates first, seams last.
+- The glint of the sun: where water should mirror it, the normal turns to halfway between sun and camera, and the game lights it. As albedo it shone in shadows.
 - Wheels and tracks (`is_chassis`) only get dark and glossy, with sun on their edges. Turrets in a skinned effect without `_colourised` get that too.
 - `wet_textures.py` writes the height of water to the empty blue channel of `Dirt2NM.dds` and `Dirt3NM.dds`, RGBA8 instead of BC3: +4.2 MB each in the package and +4.2 MB of video memory per map.
-- Creeping drops: one row per 11 cm, three fixed speeds by steepness, as a smooth speed shifts them all at once. Still drops: a grid of 1.4 to 5.6 cm that grows with distance, flat, or they look like rivets.
+- Three fixed speeds by steepness: a smooth one shifts all threads. Still drops: a grid of 1.4 to 5.6 cm by distance, flat, not like rivets.
 - Stickers take over some of the finish below. Registers come from the blending: 70 `_fade` and `_ao` shaders move the paint after the wet block.
 - Shaders with a shorter wet block only get the wet line. `PBS_tank_gdr` and `*preview*` stay stock. Shader Model 4.0 programs become 5.0.
-- Cost, all tank draws, one tank, 1440p, RX 9070 XT: ford +0.014 ms over 0.22, drying +0.029, deep +0.031, 15 s after leaving +0.034, the first seconds +0.038.
+- Cost, one tank, 1440p, RX 9070 XT: bending threads at own distance +0.29 over 0.76, close-ups +0.34 to .69 over 0.91 to 1.36; far +0.09 to .21; dry +0.02 to .05.
 - Track mud (GFX-017) scales x and y of `g_dirtWetParams`; this reads z and w.
 - Judge in game or on a whole replayed frame: offline pictures had one light and a nearly still tank.

@@ -165,9 +165,9 @@ import { patchDayLine } from "./apply.js";
       detail: "Holdout ratio 0.786× when combined with Better reflections. On its own it costs slightly more GPU time than stock water reflections.",
     },
     wet_tank_shading: {
-      gpu: "+0.01 to 0.04 ms GPU (wet tank)",
-      scope: "Two saved frames · RX 9070 XT · 1440p",
-      detail: "Over 0.22 ms for drawing the tanks in stock, one wet tank adds about 0.014 ms after a shallow ford, 0.031 ms in deep water, 0.038 ms in the first seconds after it and 0.029 ms while it dries. Several wet tanks close by cost more. Live FPS not measured.",
+      gpu: "+0.3 to 0.7 ms GPU (wet tank)",
+      scope: "Four saved frames · RX 9070 XT · 1440p",
+      detail: "One wet tank adds up to 0.29 ms at the usual camera distance (0.76 and 0.80 ms in stock) and 0.34 or 0.69 ms when it fills the screen (0.91 and 1.36 ms in stock), most while streams bend. Without the streams, as on tanks farther away, the same frames add 0.09 to 0.21 ms, and a dry tank 0.02 to 0.05 ms; a far tank covers less of the screen and costs less. Several wet tanks close by cost more. Live FPS and CPU cost not measured.",
     },
     water_wakes: {
       gpu: "+0.08 ms GPU (wake in view)",
