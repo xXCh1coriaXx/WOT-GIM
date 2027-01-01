@@ -1,5 +1,6 @@
 #include "frame_tracker.h"
 #include "config.h"
+#include "exe_opt.h"
 #include "hook_utils.h"
 #include "os_sched.h"
 
@@ -132,7 +133,9 @@ static void CheckFullscreen(IDXGISwapChain* chain) {
     if (frame != 120 && (frame == 0 || (frame & 2047) != 0)) return;
     BOOL fs = FALSE;
     const HRESULT hr = chain->GetFullscreenState(&fs, nullptr);
-    OptLog(1, "DXGI SwapChain FullscreenState=%d frame=%lld", SUCCEEDED(hr) && fs ? 1 : 0, frame);
+    // The shutdown summary is lost when the game process is ended, so the count is also logged here.
+    OptLog(1, "DXGI SwapChain FullscreenState=%d frame=%lld hudDeferred=%llu", SUCCEEDED(hr) && fs ? 1 : 0, frame,
+           GetDeferredHudUpdates());
 }
 
 static HRESULT STDMETHODCALLTYPE Hook_Present(IDXGISwapChain* self, UINT SyncInterval, UINT Flags) {
