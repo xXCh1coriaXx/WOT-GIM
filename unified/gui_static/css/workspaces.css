@@ -147,6 +147,11 @@
 #welcome .action-row { margin-top:24px; }
 @media(max-height:760px) { #welcome { padding-top:84px; } }
 @media(prefers-reduced-motion:reduce) { #welcome[open] { animation:none; } }
+/* The open activity panel takes a side of the window: stack the preview under the options while both no longer fit. */
+@media (min-width:1051px) and (max-width:1500px) {
+  .app-shell:has(.activity-drawer:not(.collapsed)) .graphics-layout { grid-template-columns:minmax(0,1fr); }
+  .app-shell:has(.activity-drawer:not(.collapsed)) .graphics-side { position:static; max-height:none; }
+}
 @media(max-width:1200px) {
   .graphics-page { grid-template-columns:1fr; }
   .graphics-nav { position:static; flex-direction:row; flex-wrap:wrap; }
