@@ -118,6 +118,7 @@ static void ParseIniFileImpl(const wchar_t* iniPath) {
         else if (_stricmp(key, "MarkerHealthOpt") == 0) g_cfg.markerHealthOpt = ParseBoolVal(val);
         else if (_stricmp(key, "UiPaceOpt") == 0) g_cfg.uiPaceOpt = ParseBoolVal(val);
         else if (_stricmp(key, "UiHiddenOpt") == 0) g_cfg.uiHiddenOpt = ParseBoolVal(val);
+        else if (_stricmp(key, "PipelineHashOpt") == 0) g_cfg.pipelineHashOpt = ParseBoolVal(val);
     }
     fclose(f);
 }

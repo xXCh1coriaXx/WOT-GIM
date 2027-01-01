@@ -44,6 +44,9 @@ struct CpuOptConfig {
     // Track F: UI Frame-Budget Pacing
     bool uiPaceOpt = false;
     bool uiHiddenOpt = false;
+
+    // Track G: Draw recording
+    bool pipelineHashOpt = false;
 };
 
 void InitCpuOptConfigAndLog(HMODULE selfModule);

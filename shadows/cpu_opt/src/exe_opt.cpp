@@ -4,6 +4,7 @@
 #include "frame_tracker.h"
 #include "hook_utils.h"
 #include "hidden_ui.h"
+#include "key_hash.h"
 #include "generated_manifest.h"
 #include "os_sched.h"
 #include "ui_pacer.h"
@@ -81,6 +82,26 @@ static void __fastcall Hook_GfxNodeChanges(void* hal, void* context, uint8_t** p
         return (g_fnNodeData(hidden_ui::At<void*>(node, 0x28))[0xa] & 1) != 0;
     }, g_fnQueueUpdate);
     g_origNodeChanges(hal, context, pages, viewportChanged);
+}
+
+// See key_hash.h. Only the draw recorder's call is remembered: loading hashes other, long data on many threads.
+static const void* g_pipelineHashReturn = nullptr;
+static volatile LONG g_keyMemos = 0;
+static thread_local key_hash::Memo* t_keyMemo = nullptr;
+static thread_local bool t_keyMemoAsked = false;
+
+static __attribute__((noinline)) void MakeKeyMemo() {
+    t_keyMemoAsked = true;
+    // Never freed: the main thread and the workers record, and they live as long as the game.
+    if (InterlockedIncrement(&g_keyMemos) > 32) return;
+    t_keyMemo = static_cast<key_hash::Memo*>(
+        VirtualAlloc(nullptr, sizeof(key_hash::Memo), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+}
+
+static uint64_t __fastcall Hook_HashBytes(const uint8_t* bytes, size_t size) {
+    if (__builtin_return_address(0) != g_pipelineHashReturn) return key_hash::Fnv1a(bytes, size);
+    if (!t_keyMemoAsked) MakeKeyMemo();
+    return t_keyMemo ? t_keyMemo->Hash(bytes, size) : key_hash::Fnv1a(bytes, size);
 }
 
 static uint8_t* g_optRebuildTail = nullptr;
@@ -721,6 +742,28 @@ void InitHiddenUiSkip() {
         g_origUpdateTransform = reinterpret_cast<PFN_GfxUpdateTransform>(origUpdate);
     }
     OptLog(1, "Hidden HUD skip=%d", ok);
+}
+
+void InitPipelineHash() {
+    uintptr_t imgBase = 0;
+    if (!IsExpectedWotExe(&imgBase)) {
+        OptLog(1, "Pipeline hash off: EXE signature mismatch");
+        return;
+    }
+    static const uint8_t kHash[] = { // all of it: 64-bit FNV-1a
+        0x45,0x33,0xc9, 0x48,0xb8,0x25,0x23,0x22,0x84,0xe4,0x9c,0xf2,0xcb, 0x48,0x85,0xd2, 0x74,0x22,
+        0x49,0xba,0xb3,0x01,0x00,0x00,0x00,0x01,0x00,0x00, 0x0f,0x1f,0x40,0x00,
+        0x46,0x0f,0xb6,0x04,0x09, 0x49,0xff,0xc1, 0x49,0x33,0xc0, 0x49,0x0f,0xaf,0xc2, 0x4c,0x3b,0xca, 0x72,0xec, 0xc3
+    };
+    auto* hash = reinterpret_cast<uint8_t*>(imgBase + RVA_CPU_HASH_BYTES);
+    auto* call = reinterpret_cast<uint8_t*>(imgBase + RVA_CPU_PIPELINE_HASH_CALL);
+    int32_t distance;
+    memcpy(&distance, call + 1, sizeof(distance));
+    g_pipelineHashReturn = call + 5;
+    void* unused = nullptr;
+    const bool ok = memcmp(hash, kHash, sizeof(kHash)) == 0 && *call == 0xe8 && call + 5 + distance == hash &&
+                    InstallDetour64(hash, reinterpret_cast<void*>(&Hook_HashBytes), 16, &unused);
+    OptLog(1, "Pipeline hash=%d", ok);
 }
 
 void ShutdownUiPacer() {

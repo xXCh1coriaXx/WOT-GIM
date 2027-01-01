@@ -7,5 +7,6 @@
 void InitUiPacer(DWORD mainThreadId);
 void ShutdownUiPacer();
 void InitHiddenUiSkip();
+void InitPipelineHash();
 void SetBattleUiActive(bool active);
 unsigned long long GetDeferredHudUpdates();  // main thread only

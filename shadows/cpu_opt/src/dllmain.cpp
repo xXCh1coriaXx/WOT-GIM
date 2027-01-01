@@ -72,6 +72,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID lpvReserved) {
             if (cfg.tbbOptimize) InitTbbOptimizer();
             if (cfg.uiPaceOpt) InitUiPacer(mainTid);
             if (cfg.uiHiddenOpt) InitHiddenUiSkip();
+            if (cfg.pipelineHashOpt) InitPipelineHash();
             InitPythonOptimizer();
             InitFrameTracker(mainTid);
             InitSpikeProfiler();

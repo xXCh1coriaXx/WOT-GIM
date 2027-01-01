@@ -45,3 +45,5 @@ constexpr unsigned RVA_CPU_GFX_QUEUE_UPDATE = 0x18a8d70u;
 constexpr unsigned RVA_CPU_GFX_NODE_DATA = 0x17e1270u;
 constexpr unsigned RVA_CPU_GFX_TEXT_LIST_WALK = 0x17e9718u;
 constexpr unsigned RVA_CPU_GFX_CHILDREN_OPT = 0x184eb30u;
+constexpr unsigned RVA_CPU_HASH_BYTES = 0x2effbf0u;
+constexpr unsigned RVA_CPU_PIPELINE_HASH_CALL = 0x1787f64u;
