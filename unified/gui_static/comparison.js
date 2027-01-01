@@ -164,7 +164,7 @@ const GALLERIES = {
   },
   ssr: {
     button: "compareSsr",
-    labels: ["Stock", "SSR v3.5 + water"],
+    labels: ["Stock", "Better reflections + water"],
     files: ["Stock", "New"],
     scenes: [
       { file: "CliffWater", name: "Cliff · Waves, foam and rocky shore", note: "Frame 4377 · Water" },

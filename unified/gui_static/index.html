@@ -533,7 +533,7 @@
               <input type="checkbox" role="switch" id="shWetTanks" aria-describedby="shWetTanksDesc" />
               <span class="option-text">
                 <strong>Realistic wet tanks</strong>
-                <span class="option-desc" id="shWetTanksDesc">Armor gets wet as high as the water reached, and deep water soaks turret and gun too. Water pours off while the tank climbs out, then runs down as soft wet tracks with separate drops and stays in pools on level plates, which dry last.</span>
+                <span class="option-desc" id="shWetTanksDesc">Armor gets wet as high as the water reached, and deep water soaks turret and gun too. Water pours off while the tank climbs out, then runs down as soft wet trails with separate drops and stays in pools on level plates, which dry last.</span>
               </span>
             </label>
             <details class="option-more"><summary>More</summary><p>Decals also take on the finish of the paint below them, which should stop them from looking like they float. Tracks, wheels and unpainted parts get no running water. A wet tank costs about 0.02 to 0.03 ms of GPU time, measured on saved frames. Adds about 50 MB to the mod files, and the first Apply takes longer.</p></details>
@@ -1425,13 +1425,30 @@
         <p><strong>Tank shadows</strong> · Steadier edges on a moving tank when zoomed, finer shadows with the camera close to a tank, and correct aim on large maps.</p>
         <p><strong>Water</strong> · Less shimmer with enhanced water, and no holes or ghosts around moving tanks in reflections.</p>
         <p><strong>Wet hulls</strong> · With water trails for every tank, a hull stays wet much longer after a ford.</p>
-        <p><strong>Mud on tracks</strong> · New and experimental, off by default: tracks and wheels pick up mud, soil, snow or sand from the ground. Find it on Graphics, Experimental.</p>
-        <p><strong>Track blur</strong> · New and experimental, off by default: moving tracks and wheels blur along their motion. Find it on Graphics, Experimental.</p>
+        <p><strong>Realistic wet tanks</strong> · New and experimental, off by default: armor gets wet as high as the water reached. Find it on Graphics, Experimental.</p>
+        <p><strong>3D mud and snow on tracks</strong> · New and experimental, off by default: tracks and wheels pick up mud, soil, snow or sand from the ground. Find it on Graphics, Experimental.</p>
+        <p><strong>Track motion blur</strong> · New and experimental, off by default: moving tracks and wheels blur along their motion. Find it on Graphics, Experimental.</p>
         <p><strong>Building shadows</strong> · Sharper building shadows uses less CPU time.</p>
         <p><strong>Faster bushes</strong> · Removed. It had no effect in the game, so the picture does not change.</p>
+        <p>After updating, click <strong>Apply to game</strong>.</p>
       </div>
       <div class="modal-footer">
         <button type="submit" class="btn btn-primary btn-sm" autofocus>Got it</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal confirm-dialog" id="enableAll" aria-labelledby="enableAllTitle" aria-describedby="enableAllText">
+    <form method="dialog" class="confirm-form">
+      <div class="modal-header"><h3 id="enableAllTitle">Woohoo! Let’s make it gorgeous!</h3></div>
+      <div class="modal-body" id="enableAllText">
+        <p>A whole bunch of lovely graphics features are ready and waiting for you!</p>
+        <p>One button turns on every stable one. Then press <strong>Apply to game</strong> and enjoy the view. You can change it back any time on Graphics.</p>
+        <p>Feeling adventurous? The experimental extras live on Graphics, Experimental.</p>
+      </div>
+      <div class="modal-footer">
+        <button type="submit" value="later" class="btn btn-secondary btn-sm">Maybe later</button>
+        <button type="submit" value="on" class="btn btn-primary btn-sm" autofocus>Turn everything on</button>
       </div>
     </form>
   </dialog>

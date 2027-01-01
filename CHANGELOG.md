@@ -4,17 +4,27 @@
 
 Beta 4 was not published; its changes are part of this version.
 
+### Release note
+
+- **For:** World of Tanks EU **v.2.4.2.2 #1018**. Game version 2.4.3 is not supported yet.
+- **Updating from beta 3:** close the game and WOT G.I.M (including the tray icon), run the new installer, keep your data folder, then click **Apply to game**.
+- **Pre-release builds:** if you used one with track mud turned on, click **Apply to game** once, because the old ground data is rejected.
+- **Highlights:** experimental realistic wet tanks, 3D mud and snow on tracks and track motion blur (all off by default), steadier water, better tank shadows, and less CPU time for sharper building shadows.
+- **Unsigned:** Windows SmartScreen or an antivirus program may warn about the installer and the native DLLs.
+
+### Changes
+
 **Water and wet tanks** (measured on captured frames; water checked in a battle on Lakeville)
 
 - **Steadier water:** with **Enhanced water surface, waves & foam** on, glints and reflections on moving water shimmer about 10 to 20% less in most captured views, at the same GPU cost. Water that was already calm stays the same. Distant small waves look a little flatter.
 - **Moving tanks in water reflections** no longer leave holes in front of them and a ghost behind them.
 - **Reflection brightness:** the blurriest reflections were about 5% too dark and slightly yellow; they now keep the scene's brightness.
 - **Wet hulls last longer:** with **Water trails for every tank** on, a tank that leaves a ford dries over about a minute, exposed plates first and crevices last, instead of being dry after about 20 seconds. A tank standing in water stays wet. No GPU cost.
-- **Realistic wet tanks** (new, experimental, off by default; checked in one replay): armor gets wet only as high as the water reached, with an uneven edge, and turns darker and glossier there. Deep water also soaks turret and gun. Pale, foamy water pours off the lower hull only while the tank climbs out of deep water; after that, only drops and wet tracks are left. The tracks are darker, glossy bands of uneven width that run down from seams, edges and fittings, over open side plates and over the decals; single drops creep down them, and they dry last. Still drops stay on the paint, and level plates hold shallow pools. Turret sides and gun dry first, then the hull sides, decks and pools last. Decals also take on the finish of the paint below them, wet or dry, which should stop them from looking like they float. About 0.02 ms of GPU time for a tank deep in water or drying, 0.03 ms while it climbs out, in captured frames (RX 9070 XT), about 50 MB more mod files.
+- **Realistic wet tanks** (new, experimental, off by default; checked in one replay): armor gets wet only as high as the water reached, with an uneven edge, and turns darker and glossier there. Deep water also soaks turret and gun. Pale, foamy water pours off the lower hull only while the tank climbs out of deep water; after that, only drops and wet trails are left. The trails are darker, glossy bands of uneven width that run down from seams, edges and fittings, over open side plates and over the decals; single drops creep down them, and they dry last. Still drops stay on the paint, and level plates hold shallow pools. Turret sides and gun dry first, then the hull sides, decks and pools last. Decals also take on the finish of the paint below them, wet or dry, which should stop them from looking like they float. About 0.02 ms of GPU time for a tank deep in water or drying, 0.03 ms while it climbs out, in captured frames (RX 9070 XT), about 50 MB more mod files.
 
-**3D mud, snow and sand on tracks** (new, experimental, off by default; drawn in a replay, movement and pause fixes not tried in the game yet)
+**3D mud and snow on tracks** (new, experimental, off by default; drawn in a replay, movement and pause fixes not tried in the game yet)
 
-- Tracks and wheels start every battle clean and pick up chunks of the ground they drive over: mud, dry soil, snow mixed with dirt, or sand, depending on the map. Soft ground sticks most, hard ground only a little, and driving through water washes it off.
+- Tracks and wheels start every battle clean and pick up what the tank drives over: soil, grass, sand, stones or snow, changing over about 15 m. Little sticks on stone and roads, much on soft or wet ground. Water makes it wet, and a longer wade washes it off.
 - Your tank gets the full detail and other tanks a cheaper version that they share by tank type. It cost 0.02 to 0.09 ms of GPU time on four saved frames. Needs **High-resolution shadows**.
 - The switch is on **Graphics > Experimental**. After a game, its status tooltip says whether mud was drawn, or what was missing.
 
@@ -22,15 +32,20 @@ Beta 4 was not published; its changes are part of this version.
 
 - Moving track links, wheels and the mud on them blur along their motion, like on film. The top of the track blurs most, the part on the ground stays nearly sharp, and everything else stays sharp. A slider sets the strength.
 - Slow replays blur as much as normal speed. Works with any anti-aliasing setting. It cost 0.15 to 0.3 ms of GPU time in a replay (RX 9070 XT, 1440p). Needs **High-resolution shadows**.
+- **Known issue:** track motion blur can smear water spray over the wheels when a tank leaves water.
 
 **Performance and fixes** (not tried in the game yet)
 
+- **Turn everything on:** after **Welcome** or **What's new**, a pop-up offers the **Everything stable** preset once, unless it is already on. It asks for the same confirmation as the preset button and changes nothing in the game until **Apply to game**.
 - **Faster first start:** after installing, after a game update and after **Rescan**, looking up equipped 3D attachments takes about a quarter of the time it did (20 s to 5 s on the PC it was measured on).
 - **Sharper building shadows** uses less CPU time: its shadow job took 0.79 ms per frame in a heavy part of one Cliff replay and now takes 0.36 ms (0.19 ms with the option off). The list of scenery it draws is updated instead of rebuilt. Offline the result is byte-identical; frame rate lows stayed within run-to-run noise (one run each).
 - **Faster bushes** is removed. It never skipped a leaf in the game and still cost about 0.02 ms of GPU time per frame. A working version saved nothing and left holes in bushes. The picture does not change, and saved settings drop the option by themselves.
 - **TAA V8:** no more fine weave pattern in skies and other even areas, or blocky, flickering smoke, on maps with an unusual exposure setting. Other maps look the same. No GPU cost.
 - **Crisp own-tank shadows** in replays no longer creates its working buffers again in every frame.
-- The small game script that follows your tank for **Crisp own-tank shadows** no longer runs every frame when that option is off.
+- The small game script that follows your tank for **Crisp own-tank shadows** no longer runs every frame when that option is off, and does less work per frame when it is on.
+- **NVIDIA cards, sunny scenes:** scenery shadows are no longer drawn a second time for a shortcut that is not in use.
+- **Preview pictures** of camouflages, textures and attachments show a loading ring until they appear.
+- **Comparison pictures:** new ones for **Realistic wet tanks**, **3D mud and snow on tracks** and **Track motion blur**, and updated ones for the water reflections.
 - **Better reflections** asks the graphics driver for the current target once per target, not before every draw.
 - **CPU & frame-time optimizer** no longer remembers an outdated colour-blind setting.
 - **Intel graphics:** a shortcut that skips repeated texture uploads could leave the game with an out-of-date texture on Intel cards. It is now off there; NVIDIA and AMD cards keep it.
@@ -41,6 +56,7 @@ Beta 4 was not published; its changes are part of this version.
 - **Zoomed and moving:** the sharp shadow area now stays still while a tank moves inside it, so shadow edges flicker much less.
 - **Large maps:** the sharp area was aimed at the wrong distance on maps with a longer view range. It now lands on the tank at every zoom level.
 - **Wide camera close to a tank:** the sharp area ends just behind that tank, for up to 3.6 times finer shadows with the same video memory.
+- **First sniper zoom:** the shaders for the sharp shadow area are now made before you zoom, so the first zoom no longer waits for them.
 - **Backing the camera up:** a tank 20 to 40 m away no longer drops to the coarser shadow area as soon as it passes 20 m.
 - **Lit armour** no longer shows fine stripes where the shadow map is coarse.
 - **Crisp own-tank shadows** in replays now cover every tank near the camera, with longer and finer shadows. A two-pass compute tile cull and 8-step depth chunking cut replay contact-shadow GPU time by ~72–73% on an RX 9070 XT (median 0.469 to 0.125–0.130 ms, every capture faster) while a monotonic ray-end envelope stops multi-step tail hits from compounding back to solid black at the ray end.

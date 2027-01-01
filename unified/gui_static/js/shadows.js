@@ -138,7 +138,7 @@ import { patchDayLine } from "./apply.js";
   export const FEATURE_COSTS = {
     dynamic_shadows: {
       gpu: "−18% to −36% shadow pass",
-      scope: "Saved frames · SHD-007",
+      scope: "Saved frames",
       detail: "Median shadow-resolve savings on saved frames (RX 9070 XT): dyn7 −17.85%, dyn18 −30.6%, vol1 −36.45%. Live FPS and VRAM delta not measured.",
     },
     sharp_scenery_shadows: {
@@ -149,17 +149,17 @@ import { patchDayLine } from "./apply.js";
     screen_space_reflections: {
       gpu: "−22% GPU time",
       scope: "Saved frames · RX 9070 XT · 1440p",
-      detail: "SSR-020 holdout: 0.185 ms vs 0.238 ms stock (0.78×, 0 slower frames); SSR-021 holdout ratio 0.791×. Saved frames only; live-game check open.",
+      detail: "Holdout: 0.185 ms vs 0.238 ms stock (0.78×, 0 slower frames); a later holdout ratio was 0.791×. Saved frames only; live-game check open.",
     },
     ssr_surface_reflections: {
       gpu: "−24% ice/glossy",
       scope: "Saved frames · RX 9070 XT · 1440p",
-      detail: "SSR-020 holdout ratio 0.765× on ice and glossy surfaces (with Better reflections). Saved frames only.",
+      detail: "Holdout ratio 0.765× on ice and glossy surfaces (with Better reflections). Saved frames only.",
     },
     ssr_water_reflections: {
       gpu: "−21% water (with SSR)",
       scope: "Saved frames · RX 9070 XT · 1440p",
-      detail: "SSR-020 holdout ratio 0.786× when combined with Better reflections. On its own it costs slightly more GPU time than stock water reflections.",
+      detail: "Holdout ratio 0.786× when combined with Better reflections. On its own it costs slightly more GPU time than stock water reflections.",
     },
     wet_tank_shading: {
       gpu: "+0.02 to 0.03 ms GPU (wet tank)",
@@ -179,8 +179,8 @@ import { patchDayLine } from "./apply.js";
     fast_taa: {
       vram: "~70 MB VRAM (1440p)",
       gpu: "−11.5% GPU time",
-      scope: "Saved frames · 1440p · DEV-013",
-      detail: "TAA V8 across 7 interleaved scenes: 175.4 µs vs 198.3 µs stock (DEV-013). About 70 MB VRAM at 2560×1440. Saved frames only; live check open.",
+      scope: "Saved frames · 1440p",
+      detail: "TAA V8 across 7 interleaved scenes: 175.4 µs vs 198.3 µs stock. About 70 MB VRAM at 2560×1440. Saved frames only; live check open.",
     },
     cpu_opt: {
       status: "No fixed VRAM/GPU cost",
@@ -242,12 +242,21 @@ import { patchDayLine } from "./apply.js";
     return name === "stable" || opt.tier === "mod";
   }
 
+  const presetInput = (opt) => document.querySelector(`#panel-shadows .option[data-option="${opt.key}"] input[type="checkbox"]`);
+
+  // True when the preset has nothing left to turn on. Game program options don't count on a blocked game version.
+  export function hasPreset(name) {
+    const blocked = versionBlocksNative();
+    return getGraphicsSchema(state).options.every((opt) => opt.type !== "bool" || opt.tier === "diagnostic"
+      || !presetValue(opt, name) || (blocked && opt.tier === "program") || (presetInput(opt)?.checked ?? true));
+  }
+
   // Draft only; Apply does the rest.
   export function applyPreset(name) {
     const blocked = versionBlocksNative();
     for (const opt of getGraphicsSchema(state).options) {
       if (opt.type !== "bool" || opt.tier === "diagnostic") continue;
-      const input = document.querySelector(`#panel-shadows .option[data-option="${opt.key}"] input[type="checkbox"]`);
+      const input = presetInput(opt);
       if (!input) continue;
       const on = presetValue(opt, name);
       if (on && blocked && opt.tier === "program" && !input.checked) continue;
