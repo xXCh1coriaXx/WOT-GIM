@@ -55,15 +55,50 @@ inline void UpdateChangedText(uint8_t* movie, WalkOrder* order, Update update) {
     }
 }
 
+// Several walks start at different nodes of one list, so the hint for a node is found by its address: the node that came
+// a few steps later in the last walk over it. Never dereferenced; an old hint or a clash costs one useless prefetch.
+class JumpHints {
+    static constexpr unsigned kAhead = 12, kBits = 13;
+public:
+    class Walk {
+    public:
+        explicit Walk(JumpHints& hints) : hints_(hints) {}
+        const uint8_t* Visit(const uint8_t* node) {
+            const uint8_t** slot = hints_.Slot(node);
+            const uint8_t** const behind = slots_[at_];
+            if (behind && *behind != node) *behind = node;
+            slots_[at_] = slot;
+            at_ = (at_ + 1) % kAhead;
+            return *slot;
+        }
+    private:
+        JumpHints& hints_;
+        const uint8_t** slots_[kAhead]{};
+        unsigned at_ = 0;
+    };
+
+private:
+    const uint8_t** Slot(const uint8_t* node) {
+        return &next_[(reinterpret_cast<uintptr_t>(node) >> 4) * 0x9e3779b97f4a7c15ull >> (64 - kBits)];
+    }
+    const uint8_t* next_[1u << kBits]{};
+};
+
 // Both #1011 variants read the outgoing link *after* possible timeline cleanup.
 template<unsigned Offset, class Cleanup>
-inline void MarkTail(uint8_t* node, Cleanup cleanup) {
+inline void MarkTail(uint8_t* node, JumpHints& hints, Cleanup cleanup) {
+    JumpHints::Walk walk(hints);
     auto* cur = Link(node, Offset);
     while (cur) {
+        if (auto* ahead = walk.Visit(cur)) {
+            Prefetch(ahead + 0x34);
+            Prefetch(ahead + 0x6d);
+            Prefetch(ahead + Offset);
+        }
         auto* next = Link(cur, Offset);
         if (next) {
-            _mm_prefetch(reinterpret_cast<const char*>(next + Offset), _MM_HINT_T0);
-            _mm_prefetch(reinterpret_cast<const char*>(next + 0x6d), _MM_HINT_T0);
+            Prefetch(next + Offset);
+            Prefetch(next + 0x6d);
         }
         auto* sub = cur + cur[0x6d] * 4u;
         if (!(sub[0x34] & 2)) {

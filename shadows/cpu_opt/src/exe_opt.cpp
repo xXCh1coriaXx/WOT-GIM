@@ -87,6 +87,7 @@ static uint8_t* g_optRebuildTail = nullptr;
 using PFN_GfxNode = void(__fastcall*)(uint8_t* node);
 static PFN_GfxNode g_fnUpdateText = nullptr;
 static PFN_GfxNode g_origChildrenOpt = nullptr;
+static playlist::JumpHints g_markHints;
 static playlist::WalkOrder g_playOrders[4], g_textOrders[4];
 static unsigned g_oldestPlayOrder = 0, g_oldestTextOrder = 0;
 static unsigned long long g_sfOptFastLinks = 0;
@@ -478,9 +479,9 @@ static void __fastcall Hook_As3MarkPlayList(void* rawNode) {
         g_fnAs3GotoCleanup(sub, frame);
     };
     if (movieImpl[0x5342] & 8)
-        playlist::MarkTail<0x90>(node, cleanup);
+        playlist::MarkTail<0x90>(node, g_markHints, cleanup);
     else
-        playlist::MarkTail<0xa8>(node, cleanup);
+        playlist::MarkTail<0xa8>(node, g_markHints, cleanup);
     g_fnAs3NotifyHash(movieRoot + 0x188, 0x1000016u);
 }
 

@@ -10,17 +10,18 @@ template<unsigned Offset> void Test() {
     a[0x6b]=4;
     a[0x70]=3;
     b[0x34]=0x81;
+    static playlist::JumpHints hints;
     int calls=0;
     auto cleanup=[&](uint8_t* sub) {
         assert(sub==a+8 && sub[0x34]==2);
         ++calls;
         set(a,b);
     };
-    playlist::MarkTail<Offset>(start,cleanup);
-    playlist::MarkTail<Offset>(start,cleanup);
+    playlist::MarkTail<Offset>(start,hints,cleanup);
+    playlist::MarkTail<Offset>(start,hints,cleanup);
     assert(calls==1 && a[0x70]==1 && !removed[0x34] && b[0x34]==0x83);
     set(start,nullptr);
-    playlist::MarkTail<Offset>(start,cleanup);
+    playlist::MarkTail<Offset>(start,hints,cleanup);
 }
 
 struct Movie {
@@ -97,7 +98,43 @@ void TestText() {
     }
 }
 
+// Whatever a walk learned, the next one marks exactly the nodes that follow its start, also after the list changed and
+// its old nodes were freed: the hints are never read through.
+void TestMarkHints() {
+    static playlist::JumpHints hints;
+    std::vector<std::vector<uint8_t>> nodes(3000, std::vector<uint8_t>(0x100));
+    auto chain = [&](const std::vector<int>& order) {
+        for (size_t i = 0; i < order.size(); ++i)
+            Movie::Set(nodes[order[i]].data() + 0x90, i + 1 < order.size() ? nodes[order[i + 1]].data() : nullptr);
+    };
+    auto check = [&](const std::vector<int>& order, size_t from) {
+        for (auto& n : nodes) if (!n.empty()) n[0x34] = 0x10;
+        playlist::MarkTail<0x90>(nodes[order[from]].data(), hints, [](uint8_t*) { assert(false); });
+        for (size_t i = 0; i < order.size(); ++i) assert(nodes[order[i]][0x34] == (i > from ? 0x12 : 0x10));
+    };
+    std::vector<int> up, mixed;
+    for (int i = 0; i < 3000; ++i) { up.push_back(i); mixed.push_back(i * 7 % 3000); }
+    chain(up); check(up, 0); check(up, 1700); check(up, 2999);
+    chain(mixed); check(mixed, 0); check(mixed, 5);
+    for (int i = 1; i < 3000; i += 2) std::vector<uint8_t>().swap(nodes[i]);
+    std::vector<int> even;
+    for (int i = 2998; i >= 0; i -= 2) even.push_back(i);
+    chain(even); check(even, 0); check(even, 3);
+
+    // The hint is the node 12 steps later, also for a walk that starts in the middle.
+    static playlist::JumpHints fresh;
+    static uint8_t some[16 * 40];
+    auto hits = [&](int from) {
+        playlist::JumpHints::Walk walk(fresh);
+        int n = 0;
+        for (int i = from; i < 40; ++i) n += walk.Visit(some + 16 * i) == some + 16 * (i + 12);
+        return n;
+    };
+    assert(hits(0) == 0 && hits(0) == 28 && hits(10) == 18 && hits(0) == 28);
+}
+
 int main() {
+    TestMarkHints();
     TestText();
     Test<0x90>(); Test<0xa8>();
 }
