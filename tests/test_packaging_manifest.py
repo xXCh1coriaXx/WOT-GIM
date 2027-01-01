@@ -1,9 +1,11 @@
 """Tests for the explicit Windows installer distribution manifest (installer/dist_manifest.json)."""
 from __future__ import annotations
 
+import os
 import shutil
 import io
 import re
+import subprocess
 from unittest import mock
 import sys
 import tempfile
@@ -177,6 +179,20 @@ class PackagingManifestTests(unittest.TestCase):
         self.assertEqual(leaked, [], f"Forbidden files selected: {leaked}")
         for rel in files:
             self.assertFalse(rel.startswith(("scripts/dev/", "tests/", "installer/", "rust/", "docs/archive/", "docs/findings/", "docs/images/", "shadows/cpu_opt/src/", "shadows/cpu_opt/tests/")), rel)
+
+    def test_installed_copy_loads_the_shader_and_apply_code(self):
+        # The builders read their sources at import: one file the allowlist misses stops the installed app.
+        with tempfile.TemporaryDirectory() as tmp:
+            for rel in build_installer.app_files(REPO_ROOT):
+                if rel.endswith(".webp"):
+                    continue
+                dst = Path(tmp) / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(REPO_ROOT / rel, dst)
+            run = subprocess.run(
+                [sys.executable, "-B", "-c", "import shadows.build, unified.unified_core, unified.worker"],
+                cwd=tmp, env=os.environ | {"WOT_GAME_DIR": tmp}, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr[-2000:])
 
     def test_unknown_top_level_folders_and_secrets_cannot_slip_in(self):
         manifest = build_installer.load_dist_manifest(REPO_ROOT)
