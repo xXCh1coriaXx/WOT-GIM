@@ -171,6 +171,11 @@ import { patchDayLine } from "./apply.js";
       scope: "Four saved frames · RX 9070 XT · 1440p",
       detail: "Fully covered tracks, measured with an offline prototype: 17, 24, 58 and 85 µs, the last with about ten tanks in view. Live FPS and CPU cost not measured.",
     },
+    track_blur: {
+      gpu: "+0.15 to 0.3 ms GPU",
+      scope: "One replay · RX 9070 XT · 1440p",
+      detail: "At strength 5: 0.15 ms from the usual distance and 0.29 ms close up, plus 0.02 to 0.03 ms of CPU time. FPS not compared, as the display limited it.",
+    },
     fast_taa: {
       vram: "~70 MB VRAM (1440p)",
       gpu: "−11.5% GPU time",

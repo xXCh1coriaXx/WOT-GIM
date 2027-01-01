@@ -566,8 +566,11 @@
                 <small class="field-hint warn" id="shTrackBlurHint" hidden></small>
               </span>
             </label>
-            <details class="option-more"><summary>More</summary><p>The top of the track blurs most and the part on the ground stays nearly sharp. Turning the camera adds no blur. Slow replays blur as much as normal speed, and a paused one is sharp. Works with every anti-aliasing setting.</p></details>
+            <details class="option-more"><summary>More</summary><p>The top of the track blurs most and the part on the ground stays nearly sharp. Turning the camera adds no blur. Slow replays blur as much as normal speed, and a paused one is sharp. Works with any anti-aliasing setting and next to the game's own motion blur.</p></details>
             <div class="sh-state" data-sh-state="track_blur"></div>
+            <div class="option-sub">
+              <button class="btn btn-secondary btn-sm" type="button" id="compareBlur" aria-haspopup="dialog">Compare track motion blur</button>
+            </div>
             <div class="option-sub">
               <label for="shTrackBlurStrength">Strength <output id="shTrackBlurStrengthValue" for="shTrackBlurStrength">5</output></label>
               <input type="range" id="shTrackBlurStrength" min="1" max="10" step="1" value="5" aria-describedby="shTrackBlurStrengthDesc" />

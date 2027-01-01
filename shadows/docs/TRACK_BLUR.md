@@ -21,13 +21,33 @@ Blurs track links, road wheels, sprockets and the 3D mud on them along their mot
 - Wheels blur around their own hub. With the tank's way added they smeared into cones next to a sharp hull.
 - **The shutter is a time, not a share of a frame:** strength / 10 x 1/80 s of game time. A replay at quarter speed blurs as much as at full speed. One exposure lasts at most 40 frames, and a trail reaches at most 3% of the picture's height to each side, so fast wheels do not strobe.
 - The vertex shaders are recognised by their constant layout, as for the mud. Gun barrels and mantlets share the wheels' shader and are left out, as they have no round wheels.
+- Only the smoothed time per frame is known to the CPU. The shader compares the game's clock of this and the last frame as well, or one frame after a stutter would get the trail of many.
+- Wheels blur along the rim, by the angle turned since the last frame. The straight way between the two places made spirals at large angles. More than half a turn per frame counts as the rest of the turn, so the trail is then too short.
 - Links in the shader's second placement mode (`trackOffset.y` not 0) stay sharp.
 - The blur does not need `track_mud`. With both on, the mud is drawn into the motion target too, except on distant tanks.
 - Without a grading draw in the last second, the parts are not drawn again.
 - Off means no targets, no shaders and no extra draws.
 
-## Not checked in the game yet
+## Cost
 
-- Whether the last frame's transforms are filled in battle, and what they hold in a pause, a rewind and after a camera cut.
-- The frame cost, and the game's own `MOTION_BLUR_QUALITY` at the same time.
-- Smoke and dust in front of moving tracks: they are part of the finished picture and can be blurred with the track.
+GPU timestamps in a replay, RX 9070 XT, 2560x1440, strength 5, one tank near the camera. The CPU time is 0.02 to 0.03 ms.
+
+| View | GPU |
+|---|---|
+| Driving, usual distance | 0.15 ms |
+| Driving, close up | 0.29 ms |
+| Paused | 0.13 to 0.17 ms |
+
+The frame rate was limited by the display with the blur on and off, so FPS were not compared. Most of the cost is the search for moving tiles, which grows with the resolution.
+
+## Checked in the game
+
+Lab client, replays only, mostly a Centurion Mk. 5/1:
+
+- Driving, turning, reversing, stopping and standing, playback from 0.1x to normal speed and paused.
+- `FastTAA` on and off; the game's anti-aliasing at maximum, high and off; MSAA high; resolution scale 0.6; the game's own `MOTION_BLUR_QUALITY` high.
+- A jump in the replay, which loads the battle anew: the blur goes on right after it.
+
+Not checked: live battles, other graphics cards, many tanks close by, and a rewind to an earlier moment (the jumps tried ended at the time they started from).
+
+Known: smoke, dust and thin grass in front of a track are part of the finished picture, so some of their light is blurred with it. Fine grain shows in long trails when the game's anti-aliasing is off.

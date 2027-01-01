@@ -16,10 +16,10 @@
 - Your tank gets the full detail and other tanks a cheaper version that they share by tank type. It cost 0.02 to 0.09 ms of GPU time on four saved frames. Needs **High-resolution shadows**.
 - The switch is on **Graphics > Experimental**. After a game, its status tooltip says whether mud was drawn, or what was missing.
 
-**Track motion blur** (new, experimental, off by default; not tried in the game yet)
+**Track motion blur** (new, experimental, off by default)
 
 - Moving track links, wheels and the mud on them blur along their motion, like on film. The top of the track blurs most, the part on the ground stays nearly sharp, and everything else stays sharp. A slider sets the strength.
-- Slow replays blur as much as normal speed. Works with every anti-aliasing setting. Needs **High-resolution shadows**.
+- Slow replays blur as much as normal speed. Works with any anti-aliasing setting. It cost 0.15 to 0.3 ms of GPU time in a replay (RX 9070 XT, 1440p). Needs **High-resolution shadows**.
 
 **Performance and fixes** (not tried in the game yet)
 

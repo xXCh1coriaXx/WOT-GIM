@@ -201,6 +201,16 @@ const GALLERIES = {
     ],
     note: "Offline preview · Colors differ slightly from the game",
   },
+  blur: {
+    button: "compareBlur",
+    labels: ["Blur off", "Blur on"],
+    files: ["Stock", "New"],
+    scenes: [
+      { file: "Side", name: "Lost City · Tank at 50 km/h, from the side" },
+      { file: "Rear", name: "Lost City · Tank at 50 km/h, from behind" },
+    ],
+    note: "Replay, 3D mud on, strength 5",
+  },
 };
 
 function setComparisonLabels(left, right, showMip) {
