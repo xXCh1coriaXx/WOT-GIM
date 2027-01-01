@@ -5082,7 +5082,7 @@ static int CheckIndexBuild(uint8_t* stock, const uint8_t* patchedImage) {
                         if (rnd(hole) == 0) {
                             continue;
                         }
-                        const int cells = rnd(40) == 0 && x + 2 * rootSpan <= width && y + 2 * rootSpan <= width ? 2 : 1;
+                        const int cells = tree % 7 != 0 && rnd(40) == 0 && x + 2 * rootSpan <= width && y + 2 * rootSpan <= width ? 2 : 1;
                         uint8_t* n = node(levels, x, y, cells);
                         list[roots++] = n;
                         queue[queued++] = {n, levels, x, y};
