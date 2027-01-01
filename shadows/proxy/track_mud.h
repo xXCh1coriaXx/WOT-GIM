@@ -8,8 +8,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-class ConstantShadow;
-
 // 3D mud, snow and sand on tank tracks and road wheels.
 //
 // After the game draws a track or a set of wheels into the G-buffer, this draws a second mesh with the clumps on top of it.
@@ -17,6 +15,11 @@ class ConstantShadow;
 // How much each vehicle carries comes from the in-game mod (mod_wotgim_track_mud.py) through shared memory
 // `Local\WotGimTrackMud_<pid>` (env WOTGIM_TRACK_MUD_SHM in tests). Without fresh data nothing is changed or drawn.
 // The game's painted-on track dirt is scaled by the same amount, so tracks start clean.
+class ConstantShadow;
+
+namespace track_blur {
+class Pass;
+}
 
 namespace track_mud {
 
@@ -58,6 +61,7 @@ static_assert(sizeof(Shm) == 80 + 96 * kMaxVehicles, "Shm layout");
 static_assert(offsetof(Shm, timestampMs) == 16 && offsetof(Shm, vehicles) == 80, "Shm layout");
 
 enum class Kind : uint8_t { None, Link, Wheel };
+Kind Identify(const void* code, SIZE_T size);  // a vertex shader of the track or wheel colour pass, or None
 
 struct State;
 
@@ -93,8 +97,9 @@ public:
     void Flush(ID3D11DeviceContext* ctx) {
         if (m_held) FlushSlow(ctx);
     }
-    void AfterDraw(ID3D11DeviceContext* ctx, UINT indexCount, UINT instances, UINT start, INT base, UINT startInstance) {
-        if (m_vehicle || m_newWheels) AfterDrawSlow(ctx, indexCount, instances, start, base, startInstance);
+    // blur: null when off.
+    void AfterDraw(ID3D11DeviceContext* ctx, UINT indexCount, UINT instances, UINT start, INT base, UINT startInstance, track_blur::Pass* blur) {
+        if (m_vehicle || m_newWheels) AfterDrawSlow(ctx, indexCount, instances, start, base, startInstance, blur);
     }
 
 private:
@@ -102,7 +107,7 @@ private:
     bool UnmappingSlow(ID3D11DeviceContext* ctx, ID3D11Resource* resource);
     void FlushSlow(ID3D11DeviceContext* ctx);
     void Report(ID3D11Device* device, uint32_t now);
-    void AfterDrawSlow(ID3D11DeviceContext* ctx, UINT indexCount, UINT instances, UINT start, INT base, UINT startInstance);
+    void AfterDrawSlow(ID3D11DeviceContext* ctx, UINT indexCount, UINT instances, UINT start, INT base, UINT startInstance, track_blur::Pass* blur);
 
     static constexpr LONG kMaxShaders = 8;
     struct Shader {

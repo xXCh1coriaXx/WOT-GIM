@@ -146,7 +146,7 @@ function bindTabKeys(nav, allTabs) {
 }
 
 const graphicsHints = {
-  gpanelShadows: "Turning off High-resolution shadows also turns off Adaptive sniper shadows, Crisp own-tank shadows, Extended scenery detail and 3D mud and snow on tracks.",
+  gpanelShadows: "Turning off High-resolution shadows also turns off Adaptive sniper shadows, Crisp own-tank shadows, Extended scenery detail, 3D mud and snow on tracks and Track motion blur.",
   gpanelReflections: "Better reflections need High-resolution shadows.",
   gpanelWater: "Water trails and ground blending can be enabled separately.",
   gpanelPerformance: "The optimizer uses a native DLL. Review the game version and compatibility warning first.",

@@ -557,6 +557,26 @@
               <button class="btn btn-secondary btn-sm" type="button" id="compareMud" aria-haspopup="dialog">Compare track mud</button>
             </div>
           </div>
+          <div class="option" data-option="track_blur">
+            <label class="option-main">
+              <input type="checkbox" role="switch" id="shTrackBlur" aria-describedby="shTrackBlurDesc" />
+              <span class="option-text">
+                <strong>Track motion blur</strong>
+                <span class="option-desc" id="shTrackBlurDesc">Moving tracks and wheels, and the mud on them, blur along their motion like on film. Everything else stays sharp.</span>
+                <small class="field-hint warn" id="shTrackBlurHint" hidden></small>
+              </span>
+            </label>
+            <details class="option-more"><summary>More</summary><p>The top of the track blurs most and the part on the ground stays nearly sharp. Turning the camera adds no blur. Slow replays blur as much as normal speed, and a paused one is sharp. Works with any anti-aliasing setting and next to the game's own motion blur.</p></details>
+            <div class="sh-state" data-sh-state="track_blur"></div>
+            <div class="option-sub">
+              <button class="btn btn-secondary btn-sm" type="button" id="compareBlur" aria-haspopup="dialog">Compare track motion blur</button>
+            </div>
+            <div class="option-sub">
+              <label for="shTrackBlurStrength">Strength <output id="shTrackBlurStrengthValue" for="shTrackBlurStrength">5</output></label>
+              <input type="range" id="shTrackBlurStrength" min="1" max="10" step="1" value="5" aria-describedby="shTrackBlurStrengthDesc" />
+              <small class="muted" id="shTrackBlurStrengthDesc">5 = shutter open for 1/160 s, 10 = 1/80 s.</small>
+            </div>
+          </div>
           <div class="option" data-option="fast_taa">
             <label class="option-main">
               <input type="checkbox" role="switch" id="shFastTaa" aria-describedby="shFastTaaDesc" />
@@ -1400,14 +1420,15 @@
 
   <dialog class="modal confirm-dialog" id="releaseNews" aria-labelledby="releaseTitle">
     <form method="dialog" class="confirm-form">
-      <div class="modal-header"><h3 id="releaseTitle">What’s new in Beta 3</h3></div>
+      <div class="modal-header"><h3 id="releaseTitle">What’s new in Beta 5</h3></div>
       <div class="modal-body">
-        <p><strong>Tanks</strong> · Apply no longer fails on tanks whose normal maps are BC7.</p>
-        <p><strong>NVIDIA cards</strong> · Faster graphics code.</p>
-        <p><strong>Camera Studio</strong> · Choose Cinema, Realistic, Action or Steady in the Camera tab. Custom brings back your manual motion settings for this replay.</p>
-        <p><strong>Replay controls</strong> · Back starts at 5 seconds. For longer rewinds, restart and jump forward. Rewinding over 10 seconds can crash the game.</p>
-        <p><strong>Apply</strong> · See elapsed time while changes install. Apply pending Camera Studio changes before opening a replay.</p>
-        <p><strong>Support</strong> · Export a diagnostics ZIP from Settings and review it before sharing.</p>
+        <p><strong>Tank shadows</strong> · Steadier edges on a moving tank when zoomed, finer shadows with the camera close to a tank, and correct aim on large maps.</p>
+        <p><strong>Water</strong> · Less shimmer with enhanced water, and no holes or ghosts around moving tanks in reflections.</p>
+        <p><strong>Wet hulls</strong> · With water trails for every tank, a hull stays wet much longer after a ford.</p>
+        <p><strong>Mud on tracks</strong> · New and experimental, off by default: tracks and wheels pick up mud, soil, snow or sand from the ground. Find it on Graphics, Experimental.</p>
+        <p><strong>Track blur</strong> · New and experimental, off by default: moving tracks and wheels blur along their motion. Find it on Graphics, Experimental.</p>
+        <p><strong>Building shadows</strong> · Sharper building shadows uses less CPU time.</p>
+        <p><strong>Faster bushes</strong> · Removed. It had no effect in the game, so the picture does not change.</p>
       </div>
       <div class="modal-footer">
         <button type="submit" class="btn btn-primary btn-sm" autofocus>Got it</button>

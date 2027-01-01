@@ -15,6 +15,7 @@ const previews = {
   ssr_water_shader: ["ssr/CliffWater-Stock", "ssr/CliffWater-New", "Better reflections", "compareSsr"],
   fast_taa: ["taa/Cliff-Stock", "taa/Cliff-V8", "TAA V8", "compareTaa"],
   track_mud: ["mud/Field-Stock", "mud/Field-New", "3D mud and snow on tracks", "compareMud"],
+  track_blur: ["blur/Side-Stock", "blur/Side-New", "Track motion blur", "compareBlur"],
   wet_tank_shading: ["wet/Lake-Stock", "wet/Lake-New", "Realistic wet tanks", "compareWet"],
 };
 const scenes = { water_effects: "06", terrain_visuals: "02", particle_optimization: "08",

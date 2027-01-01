@@ -65,7 +65,8 @@
       "unified/gui_static/ssr/*.webp",
       "unified/gui_static/taa/*.webp",
       "unified/gui_static/wet/*.webp",
-      "unified/gui_static/mud/*.webp"
+      "unified/gui_static/mud/*.webp",
+      "unified/gui_static/blur/*.webp"
     ]
   },
   "exclude_within_globs": [

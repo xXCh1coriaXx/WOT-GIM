@@ -1,6 +1,8 @@
 # Changelog
 
-## 2.0.0-beta.4 (in development)
+## 2.0.0-beta.5
+
+Beta 4 was not published; its changes are part of this version.
 
 **Water and wet tanks** (measured on captured frames; water checked in a battle on Lakeville)
 
@@ -16,9 +18,15 @@
 - Your tank gets the full detail and other tanks a cheaper version that they share by tank type. It cost 0.02 to 0.09 ms of GPU time on four saved frames. Needs **High-resolution shadows**.
 - The switch is on **Graphics > Experimental**. After a game, its status tooltip says whether mud was drawn, or what was missing.
 
+**Track motion blur** (new, experimental, off by default)
+
+- Moving track links, wheels and the mud on them blur along their motion, like on film. The top of the track blurs most, the part on the ground stays nearly sharp, and everything else stays sharp. A slider sets the strength.
+- Slow replays blur as much as normal speed. Works with any anti-aliasing setting. It cost 0.15 to 0.3 ms of GPU time in a replay (RX 9070 XT, 1440p). Needs **High-resolution shadows**.
+
 **Performance and fixes** (not tried in the game yet)
 
 - **Faster first start:** after installing, after a game update and after **Rescan**, looking up equipped 3D attachments takes about a quarter of the time it did (20 s to 5 s on the PC it was measured on).
+- **Sharper building shadows** uses less CPU time: its shadow job took 0.79 ms per frame in a heavy part of one Cliff replay and now takes 0.36 ms (0.19 ms with the option off). The list of scenery it draws is updated instead of rebuilt. Offline the result is byte-identical; frame rate lows stayed within run-to-run noise (one run each).
 - **Faster bushes** is removed. It never skipped a leaf in the game and still cost about 0.02 ms of GPU time per frame. A working version saved nothing and left holes in bushes. The picture does not change, and saved settings drop the option by themselves.
 - **TAA V8:** no more fine weave pattern in skies and other even areas, or blocky, flickering smoke, on maps with an unusual exposure setting. Other maps look the same. No GPU cost.
 - **Less waiting for the graphics driver:** the game rewrites many small data buffers every frame. With **High-resolution shadows** on, the driver now gets only those that changed. Same picture; how much CPU time it saves is not measured in the game yet (`ConstantShadow=0` in `eu_shadow_proxy.ini` turns it off).

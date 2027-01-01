@@ -31,6 +31,7 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateVertexShader(
     }
     const ProxyConfig& cfg = GetProxyConfig();
     if (cfg.enabled && cfg.trackMud) m_trackMud.RegisterVertexShader(pShaderBytecode, BytecodeLength, *ppVertexShader);
+    if (cfg.enabled && cfg.trackBlur) m_trackBlur.RegisterVertexShader(pShaderBytecode, BytecodeLength, *ppVertexShader);
     if ((cfg.frontCullVsCount == 0 && cfg.zoomCullVsCount == 0 && !cfg.losslessGpuOpt) || !cfg.enabled) {
         return hr;
     }
@@ -222,7 +223,9 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexed(
     }
     auto* original = m_gradingBound ? m_device->BeforeGrading(m_real) : nullptr;
     DrawUnlessEmpty([&] { m_real->DrawIndexed(IndexCount, StartIndexLocation, BaseVertexLocation); });
-    if (m_trackMud) m_trackMud->AfterDraw(m_real, IndexCount, 1, StartIndexLocation, BaseVertexLocation, 0);
+    if (m_trackBlur) m_trackBlur->AfterDraw(m_real, IndexCount, 1, StartIndexLocation, BaseVertexLocation, 0);
+    if (m_trackMud) m_trackMud->AfterDraw(m_real, IndexCount, 1, StartIndexLocation, BaseVertexLocation, 0, m_trackBlur);
+    if (m_gradingBound && m_trackBlur) m_trackBlur->AfterGrading(m_device->Real(), m_real);
     if (original) {
         m_device->AfterGrading(m_real, original);
     }
@@ -268,6 +271,7 @@ void STDMETHODCALLTYPE ProxyContext::Draw(UINT VertexCount, UINT StartVertexLoca
     }
     auto* original = m_gradingBound ? m_device->BeforeGrading(m_real) : nullptr;
     DrawUnlessEmpty([&] { m_real->Draw(VertexCount, StartVertexLocation); });
+    if (m_gradingBound && m_trackBlur) m_trackBlur->AfterGrading(m_device->Real(), m_real);
     if (original) {
         m_device->AfterGrading(m_real, original);
     }

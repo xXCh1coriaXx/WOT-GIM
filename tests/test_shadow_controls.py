@@ -330,6 +330,12 @@ class CoreBuildToggleTests(unittest.TestCase):
             "soft_scenery_shadows": False, "own_tank_sss": value}}) for value in (False, True)}
         self.assertEqual(len(signatures), 1)
 
+    def test_track_blur_is_off_by_default_and_not_part_of_the_core(self):
+        self.assertFalse(core.normalize_shadows({})["track_blur"])
+        signatures = {core._core_config_signature(str(self.game), {"shadows": {"track_blur": on, "track_blur_strength": strength}})
+                      for on in (False, True) for strength in (1, 10)}
+        self.assertEqual(len(signatures), 1)
+
     def test_track_mud_is_off_by_default_and_not_part_of_the_core(self):
         self.assertFalse(core.normalize_shadows({})["track_mud"])
         signatures = {core._core_config_signature(str(self.game), {"shadows": {"track_mud": value}}) for value in (False, True)}
@@ -376,6 +382,9 @@ class ApplyNativeProfileTests(unittest.TestCase):
         self.assertTrue(self._apply({"universal_atlas": True, "own_tank_sss": True}).own_tank_sss)
         self.assertFalse(s.track_mud)
         self.assertTrue(self._apply({"universal_atlas": True, "track_mud": True}).track_mud)
+        self.assertEqual((s.track_blur, s.track_blur_strength), (False, 5))
+        blurred = self._apply({"universal_atlas": True, "track_blur": True, "track_blur_strength": 8})
+        self.assertEqual((blurred.track_blur, blurred.track_blur_strength), (True, 8))
         self.assertNotIn("max_frame_latency", core.normalize_shadows({"max_frame_latency": 7}))
 
 
@@ -413,6 +422,12 @@ class ProxyIniTests(unittest.TestCase):
             spg.save_ini(ini, spg.ProxySettings(track_mud=mud))
             self.assertIn(f"TrackMud={int(mud)}", ini.read_text(encoding="utf-8"))
             self.assertEqual(spg.load_ini(ini).track_mud, mud)
+        for blur, strength in ((False, 1), (True, 10)):
+            ini = self.root / f"blur_{strength}.ini"
+            spg.save_ini(ini, spg.ProxySettings(track_blur=blur, track_blur_strength=strength))
+            self.assertIn(f"TrackBlur={int(blur)}\nTrackBlurStrength={strength}\n", ini.read_text(encoding="utf-8"))
+            loaded = spg.load_ini(ini)
+            self.assertEqual((loaded.track_blur, loaded.track_blur_strength), (blur, strength))
 
     def test_saving_over_an_older_ini_drops_removed_keys(self):
         ini = self.root / "old.ini"

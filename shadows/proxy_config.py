@@ -56,6 +56,8 @@ class ProxySettings:
     sniper_shadow_focus: bool = True
     own_tank_sss: bool = False
     track_mud: bool = False
+    track_blur: bool = False
+    track_blur_strength: int = 5
     fast_taa: bool = False
     taa_sharpness: int = 3
     ssr_v34: bool = False
@@ -121,6 +123,8 @@ def load_ini(ini_path: Path) -> ProxySettings:
     s.sniper_shadow_focus = _bool("SniperShadowFocus", s.sniper_shadow_focus)
     s.own_tank_sss = _bool("OwnTankSSS", s.own_tank_sss)
     s.track_mud = _bool("TrackMud", s.track_mud)
+    s.track_blur = _bool("TrackBlur", s.track_blur)
+    s.track_blur_strength = _int("TrackBlurStrength", s.track_blur_strength, 1, 10)
     s.fast_taa = _bool("FastTAA", s.fast_taa)
     s.taa_sharpness = _int("TAASharpness", 0, 0, 10)  # 0 is the DLL fallback
     s.ssr_v34 = _bool("SSRv34", s.ssr_v34)
@@ -150,6 +154,8 @@ def save_ini(ini_path: Path, s: ProxySettings) -> None:
         "SniperShadowFocus": "1" if s.sniper_shadow_focus else "0",
         "OwnTankSSS": "1" if s.own_tank_sss else "0",
         "TrackMud": "1" if s.track_mud else "0",
+        "TrackBlur": "1" if s.track_blur else "0",
+        "TrackBlurStrength": str(_clamp_int(s.track_blur_strength, 1, 10)),
         "FastTAA": "1" if s.fast_taa else "0",
         "TAASharpness": str(_clamp_int(s.taa_sharpness, 0, 10)),
         "SSRv34": "1" if s.ssr_v34 else "0",

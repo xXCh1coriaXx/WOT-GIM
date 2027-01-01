@@ -16,6 +16,7 @@
 #include "grading_copy.h"
 #include "repeated_uploads.h"
 #include "scenery_shadow.h"
+#include "track_blur.h"
 #include "track_mud.h"
 #include "unread_copy.h"
 #include "water_skip.h"
@@ -197,6 +198,7 @@ public:
     shading_upscale::Pass& ShadingUpscale() { return m_shadingUpscale; }
     unread_copy::Pass& UnreadCopy() { return m_unreadCopy; }
     track_mud::Pass& TrackMud() { return m_trackMud; }
+    track_blur::Pass& TrackBlur() { return m_trackBlur; }
     ID3D11Device* Real() const { return m_real; }
     scenery_shadow::Pass& SceneryShadow() { return m_sceneryShadow; }
     RepeatedUploads& Uploads() { return m_repeatedUploads; }
@@ -660,6 +662,7 @@ private:
     unread_copy::Pass m_unreadCopy;
     scenery_shadow::Pass m_sceneryShadow;
     track_mud::Pass m_trackMud;
+    track_blur::Pass m_trackBlur;
     RepeatedUploads m_repeatedUploads;
     ConstantShadow m_constantShadow;
     ssr_v34::Pass m_ssrV34;
@@ -980,6 +983,7 @@ private:
     bool m_notLitTarget;  // the bound target was seen and is not the water's (immediate context only)
     track_mud::Pass* m_trackMud;  // null when off or on a deferred context
     ConstantShadow* m_constants;  // likewise
+    track_blur::Pass* m_trackBlur;  // the same
     bool m_ownTankSSS;  // immediate context && GetProxyConfig().ownTankSSS
     template <class DrawFn> void DrawUnlessEmpty(DrawFn draw);
     uint8_t m_dynAtlasBound;  // bit 0 = PS t1, bit 1 = PS t2 bound to dynamic shadow atlas SRV

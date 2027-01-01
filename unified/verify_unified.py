@@ -484,6 +484,8 @@ def _track_mud_on(ini: Any, facts: dict[str, Any]) -> bool:
 
 def _proxy_detail_matches(ini: Any, shadows_cfg: dict[str, Any]) -> bool:
     return (bool(getattr(ini, "own_tank_sss", False)) == bool(shadows_cfg.get("own_tank_sss", False))
+            and bool(getattr(ini, "track_blur", False)) == bool(shadows_cfg.get("track_blur", False))
+            and int(getattr(ini, "track_blur_strength", 5)) == shadow_int(shadows_cfg, "track_blur_strength")
             and bool(getattr(ini, "fast_taa", False)) == bool(shadows_cfg.get("fast_taa", False))
             and int(getattr(ini, "taa_sharpness", 0)) == shadow_int(shadows_cfg, "taa_sharpness")
             and all(_reflections_on(ini, key) == bool(shadows_cfg.get(key, False)) for key in _REFLECTION_INI)
@@ -531,7 +533,7 @@ def _native_feature_presence(
     if key == "sniper_shadow_focus":
         enabled = ini is not None and ini.enabled and getattr(ini, key, True)
         return bool(current and enabled), bool((recognized or current) and enabled)
-    if key in ("own_tank_sss", "fast_taa"):
+    if key in ("own_tank_sss", "track_blur", "fast_taa"):
         present = bool(ini_usable and ini.enabled and getattr(ini, key, False))
         effect = bool(recognized and ini is not None and ini.enabled and getattr(ini, key, False))
         return present, effect or present

@@ -104,7 +104,7 @@ class VfsFeatureTests(NativeFixture):
             "water_effects", "terrain_visuals", "particle_optimization", "wet_tank_shading",
             "screen_space_reflections", "ssr_surface_reflections", "ssr_water_reflections", "ssr_water_shader",
             "exe_shadow_patch", "extend_shadow_detail", "universal_atlas",
-            "sharp_scenery_shadows", "sniper_shadow_focus", "own_tank_sss", "track_mud", "fast_taa", "cpu_opt"])
+            "sharp_scenery_shadows", "sniper_shadow_focus", "own_tank_sss", "track_mud", "track_blur", "fast_taa", "cpu_opt"])
 
     def test_particle_optimization_states_and_duplicate_standalone_mods(self):
         off, _ = self.features(cfg())
@@ -224,6 +224,19 @@ class NativeFeatureTests(NativeFixture):
                 matches = (installed and textures) == wanted
                 self.assertEqual(native["needs_apply"], not matches)
                 self.assertEqual(feats["track_mud"]["state"], "applied" if wanted and matches else "off" if matches else "pending")
+
+    def test_track_blur_needs_the_matching_proxy_setting(self):
+        caster = exe(state="CASTER_ONLY", caster_bias_scale=0.2, caster_fixed_cancel=0.0001)
+        for wanted, installed, strength in itertools.product((False, True), (False, True), (5, 8)):
+            with self.subTest(wanted=wanted, installed=installed, strength=strength):
+                shadows = cfg(universal_atlas=True, track_blur=wanted, cpu_opt=False)
+                feats, native = self.features(shadows, exe_info=caster, proxy=(True, True),
+                                              ini_cfg=ini(enabled=True, track_blur=installed, track_blur_strength=strength))
+                matches = installed == wanted and strength == 5
+                self.assertEqual(native["needs_apply"], not matches)
+                self.assertEqual(feats["universal_atlas"]["state"], "applied" if matches else "pending")
+                self.assertEqual(feats["track_blur"]["state"],
+                                 "off" if not wanted and not installed else "applied" if wanted == installed else "pending")
 
     def test_ssr_v34_needs_the_matching_proxy_setting(self):
         caster = exe(state="CASTER_ONLY", caster_bias_scale=0.2, caster_fixed_cancel=0.0001)

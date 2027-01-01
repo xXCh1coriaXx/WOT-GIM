@@ -294,6 +294,51 @@ export const DEFAULT_GRAPHICS_SCHEMA = {
       "label": "3D mud and snow on tracks"
     },
     {
+      "key": "track_blur",
+      "type": "bool",
+      "default": false,
+      "tier": "program",
+      "group": "native_shadow",
+      "client_specific": true,
+      "affects_core_sig": false,
+      "requires": [
+        "universal_atlas"
+      ],
+      "shader_members": [],
+      "dom_id": "shTrackBlur",
+      "hint_id": "shTrackBlurHint",
+      "dependency_hint": "Turn on High-resolution shadows first.",
+      "label": "Track motion blur"
+    },
+    {
+      "key": "track_blur_strength",
+      "type": "int",
+      "default": 5,
+      "allowed_values": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10
+      ],
+      "tier": "program",
+      "group": "native_shadow",
+      "client_specific": true,
+      "affects_core_sig": false,
+      "requires": [
+        "universal_atlas",
+        "track_blur"
+      ],
+      "shader_members": [],
+      "dom_id": "shTrackBlurStrength",
+      "label": "Track motion blur strength"
+    },
+    {
       "key": "fast_taa",
       "type": "bool",
       "default": false,
