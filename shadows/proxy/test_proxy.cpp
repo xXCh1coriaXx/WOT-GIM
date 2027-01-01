@@ -4359,6 +4359,14 @@ int CheckTrackBlur(MudRig& rig, PFN_D3DCompile pD3DCompile, bool on) {
                     if (slow == 1) usual = onParts;
                 }
                 CHECK(std::fabs(onParts - usual) < usual * .1f, "After a stutter the wheels' trails are different");
+                rig.spin = way;
+                pace = 1.f / 100;
+                for (int i = 0; i < 8; ++i) {
+                    if (!frame(wheels, Upright)) return 1;
+                    change(onParts, elsewhere, anywhere);
+                    std::printf("track blur, %s, wheels, %d frames after the stutter: %.1f on the parts\n", kind, i + 1, onParts);
+                    CHECK(std::fabs(onParts - usual) < usual * .1f, "The frames after a stutter have other trails");
+                }
             } else {
                 if (!frame(wheels, Level)) return 1;
                 change(onParts, elsewhere, anywhere);
@@ -4389,7 +4397,14 @@ int CheckTrackBlur(MudRig& rig, PFN_D3DCompile pD3DCompile, bool on) {
             }
             rig.step = wheels ? 0 : way;
             rig.spin = wheels ? way : 0;
+            pace = -.5f;
+            if (!frame(wheels, Upright)) return 1;
+            change(onParts, elsewhere, anywhere);
+            CHECK(anywhere == 0, "A replay that jumps back blurs the way between the two places");
             pace = 1.f / 100;
+            if (!frame(wheels, Upright)) return 1;
+            change(onParts, elsewhere, anywhere);
+            CHECK(onParts > (wheels ? 15 : 30), "The blur does not come back after a jump");
 
             rig.skirt = true;
             rig.gap = .025f;

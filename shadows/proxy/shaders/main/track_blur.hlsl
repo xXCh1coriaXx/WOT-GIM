@@ -134,6 +134,7 @@ float metres(float depth) {
 // Frames that this exposure lasts. After a stutter, one frame holds the way of many.
 float exposed() {
     const float late = (now - was) * pace;
+    if (late < 0) return 0;  // a replay jumped back: nothing moved from there to here
     return late > 1.5 ? shutter / late : shutter;
 }
 

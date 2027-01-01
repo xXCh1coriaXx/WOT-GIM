@@ -295,7 +295,9 @@ struct State {
             if (!frames || frames > 1000) return;
             const float s = static_cast<float>(span / frames);
             if (!(s > 1e-5f && s < .25f)) return;  // paused, rewound or stuck: the last pace holds
-            step = step > 0 ? step + (s - step) * .15f : s;
+            // A single stutter must not shorten the trails of the frames after it.
+            const float most = step * .5f, off = s - step;
+            step = step > 0 ? step + (off > most ? most : off < -most ? -most : off) * .15f : s;
         };
         if (realTime > 0) smooth(realStep, now - realTime, frame - realFrame);
         realTime = now;

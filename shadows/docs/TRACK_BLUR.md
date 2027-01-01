@@ -21,7 +21,8 @@ Blurs track links, road wheels, sprockets and the 3D mud on them along their mot
 - Wheels blur around their own hub. With the tank's way added they smeared into cones next to a sharp hull.
 - **The shutter is a time, not a share of a frame:** strength / 10 x 1/80 s of game time. A replay at quarter speed blurs as much as at full speed. One exposure lasts at most 40 frames, and a trail reaches at most 3% of the picture's height to each side, so fast wheels do not strobe.
 - The vertex shaders are recognised by their constant layout, as for the mud. Gun barrels and mantlets share the wheels' shader and are left out, as they have no round wheels.
-- Only the smoothed time per frame is known to the CPU. The shader compares the game's clock of this and the last frame as well, or one frame after a stutter would get the trail of many.
+- Only the smoothed time per frame is known to the CPU. The shader compares the game's clock of this and the last frame as well, or one frame after a stutter would get the trail of many. When that clock runs backwards (a replay jumped back), that one frame has no blur.
+- A camera cut needs no rule: both places of a part are seen from this frame's camera. A part that moved over 3 m in a frame was placed anew and gets no trail.
 - Wheels blur along the rim, by the angle turned since the last frame. The straight way between the two places made spirals at large angles. More than half a turn per frame counts as the rest of the turn, so the trail is then too short.
 - Links in the shader's second placement mode (`trackOffset.y` not 0) stay sharp.
 - The blur does not need `track_mud`. With both on, the mud is drawn into the motion target too, except on distant tanks.
