@@ -290,6 +290,7 @@ bool Pass::BeginMarkSlow(ID3D11DeviceContext* ctx) {
     ctx->PSSetShader(m_drawnPs, nullptr, 0);
     ctx->RSSetState(m_everything);
     m_anyDrawn = true;
+    ++m_marks;
     return true;
 }
 
@@ -384,7 +385,10 @@ void Pass::ReadCount(ID3D11DeviceContext* ctx) {
     ctx->Unmap(m_darkRead, 0);
     m_counted = 0;
     const bool worthIt = share > (m_worthIt ? kDarkOff : kDarkOn);
-    if (worthIt != m_worthIt) ProxyLog(2, "Scenery shadow shortcut: %s, %.0f%% dark", worthIt ? "used" : "left out", 100.0f * share);
+    if (worthIt != m_worthIt) {
+        ProxyLog(2, "Scenery shadow shortcut: %s, %.0f%% dark, %u draws repeated", worthIt ? "used" : "left out", 100.0f * share, m_marks);
+        m_marks = 0;
+    }
     m_worthIt = worthIt;
 }
 

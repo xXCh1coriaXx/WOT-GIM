@@ -125,10 +125,30 @@ class TestGarageSync(unittest.TestCase):
             self.assertTrue(high['split'])
             self.assertEqual(high['low']['entry'], 'content/demo/a_AM.dds')
             self.assertEqual(high['width'], 32)
-            from unified.garage_sync.attachments import _resolve_item
+            from unified.garage_sync.attachments import _resolve_item, _scan_relevant_entries
             before = _resolve_item.cache_info().hits
             resolve_attachment_assets(str(root), [1005])
             self.assertGreater(_resolve_item.cache_info().hits, before)
+            # Real packages take ~0.1 s to open: once each per call, and closed afterwards.
+            opened = []
+
+            class Recording(zipfile.ZipFile):
+                def __init__(self, *args, **kwargs):
+                    super().__init__(*args, **kwargs)
+                    opened.append(self)
+
+            _resolve_item.cache_clear()
+            with mock.patch.object(zipfile, 'ZipFile', Recording):
+                self.assertEqual(resolve_attachment_assets(str(root), [1005])[1005], found[1005])
+            self.assertEqual(sorted(Path(a.filename).name for a in opened), ['misc.pkg', 'misc_hd.pkg'])
+            self.assertTrue(all(a.fp is None for a in opened))
+            # The index scan reopens a package only for a name it holds: misc_hd.pkg to list it, then for its texture.
+            opened.clear()
+            stamps = tuple((str(packages / n), 0, 0) for n in ('scripts.pkg', 'misc.pkg', 'misc_hd.pkg'))
+            with mock.patch.object(zipfile, 'ZipFile', Recording):
+                entries = _scan_relevant_entries(stamps)
+            self.assertIn('content/demo/a_am_hd.dds', entries)
+            self.assertEqual(sum(Path(a.filename).name == 'misc_hd.pkg' for a in opened), 2)
             clear_attachment_discovery_cache()
             self.assertEqual(_resolve_item.cache_info().currsize, 0)
             snap = root / 'snapshot.json'
@@ -195,15 +215,12 @@ class TestGarageSync(unittest.TestCase):
         # Asymmetric Turret padding (y: -0.40..+1.35) rotated 90 deg around +Y (local +X -> -Z, local +Z -> +X)
         pad_neg, pad_pos = ot.PART_PADDING["Turret"]
         self.assertEqual((pad_neg, pad_pos), ((0.75, 0.40, 0.85), (0.75, 1.35, 0.85)))
-        turret_obb = ot.build_obb_floats(
+        turret_obb = ot.place_box(
             origin=(10.0, 2.0, 20.0),
             basis_x=(0.0, 0.0, -1.0),
             basis_y=(0.0, 1.0, 0.0),
             basis_z=(1.0, 0.0, 0.0),
-            bmin=(-1.0, 0.0, -1.5),
-            bmax=(1.0, 1.0, 1.5),
-            pad_neg=pad_neg,
-            pad_pos=pad_pos,
+            box=ot.padded_box((-1.0, 0.0, -1.5), (1.0, 1.0, 1.5), pad_neg, pad_pos),
         )
         self.assertIsNotNone(turret_obb)
         # Local Y spans [-0.40, 2.35] -> center 0.975, half 1.375
@@ -259,7 +276,16 @@ class TestGarageSync(unittest.TestCase):
         veh = SimpleNamespace(appearance=SimpleNamespace(compoundModel=cm))
         with mock.patch.object(ot, "Math", fake_math):
             obbs = ot.extract_vehicle_obbs(veh)
+            with mock.patch.object(ot, "padded_box", side_effect=AssertionError("boxes are computed once per model")):
+                self.assertEqual(ot.extract_vehicle_obbs(veh), obbs)
+            self.addCleanup(ot._clear_bounds_cache)
         self.assertEqual(len(obbs), 3)
+        for bad in (0.0, float("nan"), float("inf")):
+            self.assertIsNone(ot.place_box((0.0,) * 3, (bad, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0),
+                                           ((0.0,) * 3, (1.0,) * 3)))
+            if bad:
+                self.assertIsNone(ot.place_box((bad, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0),
+                                               ((0.0,) * 3, (1.0,) * 3)))
         # Merged Hull+Chassis spans world Y [0.0 - 0.55, 2.1 + 0.55] = [-0.55, 2.65] -> center 1.05, half 1.60
         self.assertAlmostEqual(obbs[0][1], 1.05, places=5)
         self.assertAlmostEqual(obbs[0][11], 1.0 / 1.60, places=5)

@@ -1063,6 +1063,7 @@ bool AimProbe::EnsurePipeline(ID3D11Device* device) {
             CREATE_PROXY_SHADER(device, CreateComputeShader, kTankProbeCs, &m_cs);  // on failure the pixel passes stay
         }
     }
+    ProxyLog(1, "Sniper focus: tank probe ready");
     return true;
 }
 
@@ -1260,6 +1261,7 @@ void AimProbe::AfterPyramidDraw(ID3D11Device* device, ID3D11DeviceContext* ctx) 
         StoreFloat(g_zoomFadeBits, t * t * (3.0f - 2.0f * t));  // smoothstep: no kink at either end
     }
     if (!adaptive) {
+        EnsurePipeline(device);  // ahead of the first zoom, which would otherwise wait for the shaders
         if (m_filled > 0) {
             m_filled = 0;
             m_next = 0;

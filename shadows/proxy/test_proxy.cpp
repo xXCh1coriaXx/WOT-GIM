@@ -5089,6 +5089,24 @@ static int CheckQueryPolls(PFN_D3D11CreateDevice createDevice) {
     return 0;
 }
 
+// Draws with the game's depth pyramid shader, not zoomed in. The log then tells whether the tank probe is ready.
+int CheckProbeWarmup(PFN_D3D11CreateDevice createDevice, const wchar_t* shaderPath) {
+    uint8_t* code = nullptr;
+    size_t size = 0;
+    CHECK(ReadFileBytes(shaderPath, &code, &size), "Failed to read the depth pyramid shader");
+    ID3D11Device* device = nullptr;
+    ID3D11DeviceContext* ctx = nullptr;
+    ID3D11PixelShader* ps = nullptr;
+    CHECK_HR(createDevice(TestAdapter(), kDriver, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &ctx), "No device");
+    CHECK_HR(device->CreatePixelShader(code, size, nullptr, &ps), "Depth pyramid shader failed");
+    ctx->PSSetShader(ps, nullptr, 0);
+    ctx->Draw(3, 0);
+    SafeRelease(ps);
+    SafeRelease(ctx);
+    SafeRelease(device);
+    return 0;
+}
+
 // On a laptop, --hardware should use the faster card.
 extern "C" {
 __declspec(dllexport) DWORD NvOptimusEnablement = 1;
@@ -5129,6 +5147,7 @@ int main(int argc, char** argv) {
     bool checkFastSurfaces = false, checkTankProbe = false, checkShadingUpscale = false;
     int checkPatches = 0;
     wchar_t emptyPassPathBuf[MAX_PATH]{};
+    wchar_t probeWarmupPath[MAX_PATH]{};
     int checkFastTaa = -1;
     wchar_t fastTaaPathBuf[MAX_PATH]{};
     int checkSsrV34 = -1;
@@ -5222,6 +5241,9 @@ int main(int argc, char** argv) {
             checkOwnTankSss = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--check-track-mud") == 0 && i + 1 < argc) {
             checkTrackMud = std::atoi(argv[++i]);
+        } else if (std::strcmp(argv[i], "--check-probe-warmup") == 0 && i + 1 < argc) {
+            const int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, probeWarmupPath, MAX_PATH);
+            CHECK(n > 0, "Invalid --check-probe-warmup path");
         } else if (std::strcmp(argv[i], "--check-query-polls") == 0) {
             checkQueryPolls = true;
         } else if (std::strcmp(argv[i], "--check-atlas-fallback") == 0) {
@@ -5334,6 +5356,7 @@ int main(int argc, char** argv) {
         return CheckTrackMud(pCreateDevice, pD3DCompile, checkTrackMud);
     }
 
+    if (probeWarmupPath[0]) return CheckProbeWarmup(pCreateDevice, probeWarmupPath);
     if (checkQueryPolls) {
         return CheckQueryPolls(pCreateDevice);
     }

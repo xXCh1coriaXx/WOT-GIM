@@ -21,6 +21,7 @@ _REFERENCE = re.compile(rb"(?:content|vehicles|objects|particles)/[a-z0-9_./-]+\
 
 _INDEX_LOCK = threading.Lock()
 _INDEX_MEM: dict[tuple, dict] = {}
+_KEPT = threading.local()
 
 
 def _cache_path() -> Path:
@@ -48,9 +49,31 @@ def _stamp_signature(stamps) -> list[list]:
 
 
 @contextmanager
+def _keep_archives():
+    """Open each package once per call: parsing a large package's directory costs far more than one read."""
+    if getattr(_KEPT, "archives", None) is not None:
+        yield
+        return
+    _KEPT.archives = {}
+    try:
+        yield
+    finally:
+        archives, _KEPT.archives = _KEPT.archives, None
+        for archive in archives.values():
+            archive.close()
+
+
+@contextmanager
 def _archive(path):
-    with zipfile.ZipFile(path) as archive:
-        yield archive
+    archives = getattr(_KEPT, "archives", None)
+    if archives is None:
+        with zipfile.ZipFile(path) as archive:
+            yield archive
+        return
+    archive = archives.get(path)
+    if archive is None:
+        archive = archives[path] = zipfile.ZipFile(path)
+    yield archive
 
 
 def _extract_references(key: str, data: bytes) -> list[str]:
@@ -188,27 +211,23 @@ def _scan_relevant_entries(stamps) -> dict:
                     frontier.add(norm[:-4] + "_hd.dds")
 
     visited_refs: set[str] = set()
-    pkg_prefixes: dict[str, set[str]] = {}
+    # Lowercase member names per package, so later waves only reopen packages that hold something wanted.
+    pkg_names: dict[str, set[str]] = {}
     wave = 0
     while frontier and wave < 12:
         wave += 1
-        wanted_prefixes = {
-            (f.split("/", 1)[0] + "/") if "/" in f else ""
-            for f in frontier
-        }
         next_frontier: set[str] = set()
         for path, _size, _mtime in stamps:
-            if wave > 1:
-                known = pkg_prefixes.get(path)
-                if known is not None and not (known & wanted_prefixes):
-                    continue
+            known = pkg_names.get(path)
+            if known is not None and known.isdisjoint(frontier):
+                continue
             try:
                 with zipfile.ZipFile(path) as archive:
-                    prefixes = set() if wave == 1 else None
+                    names = set() if wave == 1 else None
                     for member in archive.infolist():
                         key = member.filename.lower()
-                        if prefixes is not None:
-                            prefixes.add((key.split("/", 1)[0] + "/") if "/" in key else "")
+                        if names is not None:
+                            names.add(key)
                         if key in frontier:
                             if key not in entries:
                                 entries[key] = (path, member.filename, member.CRC, member.file_size)
@@ -225,8 +244,8 @@ def _scan_relevant_entries(stamps) -> dict:
                                 for ref in _extract_references(key, raw):
                                     if ref not in entries and ref not in frontier:
                                         next_frontier.add(ref)
-                    if prefixes is not None:
-                        pkg_prefixes[path] = prefixes
+                    if names is not None:
+                        pkg_names[path] = names
             except (OSError, zipfile.BadZipFile):
                 continue
         frontier = next_frontier - set(entries.keys())
@@ -420,6 +439,7 @@ def resolve_attachment_assets(game_dir, ids):
             continue
     stamps = tuple(stamps)
     result = {}
-    for item_id in sorted(requested):
-        result[item_id] = deepcopy(_resolve_item(stamps, item_id))
+    with _keep_archives():
+        for item_id in sorted(requested):
+            result[item_id] = deepcopy(_resolve_item(stamps, item_id))
     return result

@@ -49,8 +49,8 @@ def _make_fake_game(base: Path, version: str, build: str, exe_bytes: bytes = b"E
 class QuickCheckIsolationTests(unittest.TestCase):
     def test_budget_and_report_agree_with_exit_status(self):
         for fast, limit in ((True, 10), (False, 45)):
-            for elapsed in (limit, limit + 0.001):
-                with self.subTest(fast=fast, elapsed=elapsed), tempfile.TemporaryDirectory() as temp:
+            for elapsed, whole in ((limit, True), (limit + 0.001, True), (limit + 0.001, False)):
+                with self.subTest(fast=fast, elapsed=elapsed, whole=whole), tempfile.TemporaryDirectory() as temp:
                     report = Path(temp) / "report.json"
                     args = ["quick_check", "--scratch-root", temp, "--fixture-dir", temp,
                             "--game-dir", str(Path(temp) / "game"), "--data-dir", str(Path(temp) / "data"),
@@ -62,6 +62,7 @@ class QuickCheckIsolationTests(unittest.TestCase):
                         mock.patch.object(quick_check, "time") as clock,
                         mock.patch.object(quick_check, "_validate_game_dir", return_value=[]),
                         mock.patch.object(quick_check, "doc_budgets", return_value=True),
+                        mock.patch.object(quick_check, "on_every_core", return_value=whole),
                         mock.patch.object(quick_check, "sources", return_value=True),
                         mock.patch.object(quick_check, "run", return_value=True),
                         mock.patch.object(quick_check, "run_python_tests", return_value=True),
@@ -70,7 +71,7 @@ class QuickCheckIsolationTests(unittest.TestCase):
                         clock.time.return_value = 1
                         status = quick_check.main()
                     result = json.loads(report.read_text(encoding="utf-8"))
-                    self.assertEqual(status, int(elapsed > limit))
+                    self.assertEqual(status, int(elapsed > limit and whole))  # part of the CPU: time reported only
                     self.assertEqual(result["passed"], status == 0)
                     self.assertTrue(result["independent_passed"])
                     self.assertEqual(result["budget_exceeded"], elapsed > limit)

@@ -30,7 +30,8 @@ def silence() -> None:
         config = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         config = {}
-    wanted = {"Analytics_TotalOptOut": True, "CheckUpdate_AllowChecks": False}
+    # rdocConfigData is the format marker: RenderDoc ignores a settings file without it.
+    wanted = {"rdocConfigData": 1, "Analytics_TotalOptOut": True, "CheckUpdate_AllowChecks": False}
     if not isinstance(config, dict) or wanted.keys() <= config.keys():
         return
     path.parent.mkdir(parents=True, exist_ok=True)

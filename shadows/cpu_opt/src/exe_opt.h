@@ -8,3 +8,4 @@ void InitUiPacer(DWORD mainThreadId);
 void ShutdownUiPacer();
 void InitHiddenUiSkip();
 void SetBattleUiActive(bool active);
+unsigned long long GetDeferredHudUpdates();  // main thread only
