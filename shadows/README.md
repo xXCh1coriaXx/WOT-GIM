@@ -46,6 +46,7 @@ The file is `<game>\win64\eu_shadow_proxy.ini`. The app writes it for you, so yo
 | `SniperShadowFocus` | `1` | Moves the sharp shadow area to where you aim while zoomed, and onto a tank right in front of a wide camera |
 | `OwnTankSSS` | `0` | `1` adds fine contact shadows on your own tank, and stronger ones on every close tank while a replay plays |
 | `TrackMud` | `0` | `1` draws 3D mud, grass, sand, stones and snow on tracks and wheels. Needs `eu_shadow_track_mud.bin`, which Apply makes from the game's ground textures, and the game script in the core package. |
+| `TrackBlur`, `TrackBlurStrength` | `0`, `5` | `1` blurs moving tracks, wheels and their mud, nothing else. Strength goes from 1 to 10: how long the shutter stays open, in tenths of 1/80 s. See [TRACK_BLUR.md](docs/TRACK_BLUR.md). |
 | `LosslessGpuOpt` | `1` | Same picture for less GPU work: skips passes with nothing to draw and texture reads that cannot matter |
 | `FastTAA`, `TAASharpness` | `0`, `0` | `1` replaces the game's TAA with TAA V8. Sharpness goes from 0 to 10. NVIDIA cards get their own version of the main shader; the log then says `Shader kFastTaaResolveCs: NVIDIA version`. |
 | `TAAJitter` | `4` | Camera positions Fast TAA averages. `16` gives finer still images; check other effects for flicker. |

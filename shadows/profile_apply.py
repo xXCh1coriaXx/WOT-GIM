@@ -243,6 +243,8 @@ def stage_client_files(
             sniper_shadow_focus=settings.sniper_shadow_focus,
             own_tank_sss=settings.own_tank_sss,
             track_mud=settings.track_mud,
+            track_blur=settings.track_blur,
+            track_blur_strength=settings.track_blur_strength,
             fast_taa=settings.fast_taa,
             taa_sharpness=settings.taa_sharpness,
             ssr_v34=settings.ssr_v34,

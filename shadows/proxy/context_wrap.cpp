@@ -33,6 +33,7 @@ ProxyContext::ProxyContext(ProxyDevice* device, ID3D11DeviceContext* realContext
       m_ssrStage(ssr_v34::Stage::None),
       m_notLitTarget(false),
       m_trackMud(isImmediate && device && GetProxyConfig().enabled && GetProxyConfig().trackMud ? &device->TrackMud() : nullptr),
+      m_trackBlur(isImmediate && device && GetProxyConfig().enabled && GetProxyConfig().trackBlur ? &device->TrackBlur() : nullptr),
       m_ownTankSSS(isImmediate && GetProxyConfig().ownTankSSS),
       m_dynAtlasBound(0),
       m_sssState(0),
@@ -314,6 +315,7 @@ void STDMETHODCALLTYPE ProxyContext::VSSetShader(
     m_real->VSSetShader(pVertexShader, ppClassInstances, NumClassInstances);
     m_lastVS = pVertexShader;
     if (m_trackMud) m_trackMud->BindShader(m_device->Real(), m_real, pVertexShader);
+    if (m_trackBlur) m_trackBlur->BindShader(pVertexShader);
     if (m_inShadowPass) {
         const bool before = m_frontCull;
         UpdateCasterCull(pVertexShader);
@@ -438,8 +440,11 @@ void STDMETHODCALLTYPE ProxyContext::DrawIndexedInstanced(
         m_real->DrawIndexedInstanced(
             IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
     });
+    if (m_trackBlur) {
+        m_trackBlur->AfterDraw(m_real, IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
+    }
     if (m_trackMud) {
-        m_trackMud->AfterDraw(m_real, IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation);
+        m_trackMud->AfterDraw(m_real, IndexCountPerInstance, InstanceCount, StartIndexLocation, BaseVertexLocation, StartInstanceLocation, m_trackBlur);
     }
 }
 
@@ -853,6 +858,7 @@ void STDMETHODCALLTYPE ProxyContext::ExecuteCommandList(
     m_real->ExecuteCommandList(pCommandList, RestoreContextState);
     if (!RestoreContextState) {
         if (m_trackMud) m_trackMud->BindShader(m_device->Real(), m_real, nullptr);
+        if (m_trackBlur) m_trackBlur->BindShader(nullptr);
         if (m_isImmediate) m_device->EmptyPasses().EndFrame(m_real);
         if (m_isImmediate) m_device->GradingCopy().BindShader(nullptr);
         if (m_isImmediate) m_device->WaterSkip().EndFrame(m_real);
@@ -1164,6 +1170,7 @@ void STDMETHODCALLTYPE ProxyContext::CSGetConstantBuffers(
 void STDMETHODCALLTYPE ProxyContext::ClearState() {
     if (m_isImmediate) m_device->FlushPasses(m_real);
     if (m_trackMud) m_trackMud->BindShader(m_device->Real(), m_real, nullptr);
+    if (m_trackBlur) m_trackBlur->BindShader(nullptr);
     FlushOwnTankSSS();
     ResetTrackedState();
     if (m_isImmediate && m_device) {

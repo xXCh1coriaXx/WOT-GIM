@@ -96,7 +96,9 @@ ProxyConfig g_config = {
     false,    // ssrWaterRec
     false,    // waterSurface
     false,    // losslessGpuOpt
-    false     // trackMud
+    false,    // trackMud
+    false,    // trackBlur
+    5         // trackBlurStrength
 };
 
 INIT_ONCE g_initOnce = INIT_ONCE_STATIC_INIT;
@@ -272,6 +274,9 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         g_config.waterSurface = GetPrivateProfileIntW(L"ShadowProxy", L"WaterSurfaceShader", 0, iniPath) != 0;
         g_config.losslessGpuOpt = GetPrivateProfileIntW(L"ShadowProxy", L"LosslessGpuOpt", 1, iniPath) != 0;
         g_config.trackMud = GetPrivateProfileIntW(L"ShadowProxy", L"TrackMud", 0, iniPath) != 0;
+        g_config.trackBlur = GetPrivateProfileIntW(L"ShadowProxy", L"TrackBlur", 0, iniPath) != 0;
+        const UINT strength = GetPrivateProfileIntW(L"ShadowProxy", L"TrackBlurStrength", 5, iniPath);
+        g_config.trackBlurStrength = strength < 1 ? 1 : strength > 10 ? 10 : strength;
         wchar_t list[512] = {};
         GetPrivateProfileStringW(L"ShadowProxy", L"FrontCullCasterVS", L"", list, 512, iniPath);
         g_config.frontCullVsCount = ParseHashList(list, g_config.frontCullVs);
@@ -327,7 +332,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
     if (shaderDir[0]) shader_override::Load(shaderDir);
     ProxyLog(
         1,
-        "Config: Enabled=%d, BinaryPatch=%d, AtlasScale=%u, TreeAtlasScale=%u, SceneryDistanceDetail=%d, UpgradeDepth32=%d, DepthBiasScale=%.2f, SlopeBiasScale=%.2f, CasterBiasScale=%.2f, CasterFixedBiasCancel=%.6f, DynamicShadowDistance=%.1f, TreeShadowDistance=%.1f, OwnTankSSS=%d, FastTAA=%d, TAASharpness=%u, TAAJitter=%d, SSRv34=%d, SSRSurfaces=%d, SSRWaterRec=%d, WaterSurfaceShader=%d, SniperShadowFocus=%d, LosslessGpuOpt=%d, TrackMud=%d, WrapAllCallers=%d, LogLevel=%d",
+        "Config: Enabled=%d, BinaryPatch=%d, AtlasScale=%u, TreeAtlasScale=%u, SceneryDistanceDetail=%d, UpgradeDepth32=%d, DepthBiasScale=%.2f, SlopeBiasScale=%.2f, CasterBiasScale=%.2f, CasterFixedBiasCancel=%.6f, DynamicShadowDistance=%.1f, TreeShadowDistance=%.1f, OwnTankSSS=%d, FastTAA=%d, TAASharpness=%u, TAAJitter=%d, SSRv34=%d, SSRSurfaces=%d, SSRWaterRec=%d, WaterSurfaceShader=%d, SniperShadowFocus=%d, LosslessGpuOpt=%d, TrackMud=%d, TrackBlur=%d, TrackBlurStrength=%u, WrapAllCallers=%d, LogLevel=%d",
         g_config.enabled ? 1 : 0,
         g_config.binaryPatch ? 1 : 0,
         g_config.atlasScale,
@@ -351,6 +356,8 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         g_config.sniperShadowFocus ? 1 : 0,
         g_config.losslessGpuOpt ? 1 : 0,
         g_config.trackMud ? 1 : 0,
+        g_config.trackBlur ? 1 : 0,
+        g_config.trackBlurStrength,
         g_config.wrapAllCallers ? 1 : 0,
         g_config.logLevel);
     for (uint32_t i = 0; i < g_config.frontCullVsCount; ++i) {

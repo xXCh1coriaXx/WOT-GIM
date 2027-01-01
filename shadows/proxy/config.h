@@ -53,6 +53,9 @@ struct ProxyConfig {
     bool losslessGpuOpt;
     // 3D mud, snow and sand on tracks and road wheels (track_mud.cpp).
     bool trackMud;
+    // Motion blur on tracks and road wheels only (track_blur.cpp).
+    bool trackBlur;
+    unsigned int trackBlurStrength;  // tenths of 1/80 s that the shutter is open
 };
 
 constexpr unsigned int FWD_EXPORT_COUNT = 49;

@@ -441,7 +441,9 @@ import { openTextureComparison } from "../comparison.js";
       state.draft.shadows = { ...state.draft.shadows, diagnostic_logs: event.target.checked };
       updateApplyArea();
     });
-    $("shTaaSharpness")?.addEventListener("input", (e) => { $("shTaaSharpnessValue").textContent = e.target.value; });
+    for (const id of ["shTaaSharpness", "shTrackBlurStrength"]) {
+      $(id)?.addEventListener("input", (e) => { $(`${id}Value`).textContent = e.target.value; });
+    }
     renderTierBadges();
     for (const [id, preset] of [["btnPresetDefault", "default"], ["btnPresetMods", "mods"], ["btnPresetStable", "stable"]]) {
       $(id).addEventListener("click", async () => {
