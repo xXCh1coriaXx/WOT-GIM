@@ -2,7 +2,7 @@
 
 ## 2.0.0-beta.5
 
-Everything in beta 4 is part of this version.
+Beta 4 was not published; its changes are part of this version.
 
 ### Release note
 
