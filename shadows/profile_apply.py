@@ -251,6 +251,7 @@ def stage_client_files(
             ssr_surfaces=settings.ssr_surfaces,
             ssr_water_rec=settings.ssr_water_rec,
             water_surface=settings.water_surface,
+            water_wakes=settings.water_wakes,
             log_level=settings.log_level,
             caster_bias_scale=1.0,
             caster_fixed_bias_cancel=0.0,

@@ -53,6 +53,7 @@ The file is `<game>\win64\eu_shadow_proxy.ini`. The app writes it for you, so yo
 | `SSRv34` | `0` | `1` turns on SSR v3.5 reflections (water + glossy ice, fused mip filters, receiver-assisted water recovery). |
 | `SSRSurfaces`, `SSRWaterRec` | `1`, `1` | Parts of SSR v3.5: ice and glossy surfaces, water recovery. `0` runs the game's own pass for that part. |
 | `WaterSurfaceShader` | `0` | `1` replaces the game's water surface shaders with `water_surface.hlsl`. Needs `SSRv34=1`. |
+| `WaterWakes` | `0` | `1` adds the new wake and foam around tanks to it. Needs `WaterSurfaceShader=1`. |
 | `WrapAllCallers` | `0` | `1` also affects the in-game browser and overlays |
 | `LogLevel` | `1` | `0` off, `1` normal, `2` detailed. The log is `win64\eu_shadow_proxy.log`. |
 

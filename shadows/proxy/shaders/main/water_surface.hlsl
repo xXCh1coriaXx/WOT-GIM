@@ -11,6 +11,7 @@
 #define RIPPLE_STRENGTH .45
 #define SHALLOW_CLARITY .45  // share of the map's absorption that acts at the shoreline
 #define SLOPE_LIMIT .05      // longest reflection offset, in screens
+// Only with WAKES, the option "New wake and foam":
 #define WAKE_SLOPE 1.7       // steepness of tank wakes
 #define WAKE_RINGS .7        // rings on tank wakes: slope, and turns each time the height halves
 #define WAKE_RING_COUNT 7
@@ -127,6 +128,7 @@ float2 wake(Field c,float3 p,float x,float z){
     return weight*tWake.SampleLevel(sWake,uv,0).xy;
 }
 
+#if WAKES
 // Smooth value noise, 0 to 1.
 float noise(float2 p){
     float2 c=floor(p),f=p-c;f*=f*(3-2*f);
@@ -147,6 +149,7 @@ float2 froth(float2 xz,float2 along,float amount,float pixel){
     float cover=smoothstep(-.35,.45,a*.92-lace)*saturate(a*3);
     return float2(cover*lerp(.45,1,a),lerp(.16,.52,saturate(.3+.55*a+grain*.8*seen.y-.6*lace)));
 }
+#endif
 
 // Height, distance, zone and volumetric fog at p. rgb adds, a scales.
 float4 fogAt(float3 p,float3 d){
@@ -268,9 +271,12 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
     // Tank wakes bend the surface and leave foam.
     Field base=fieldAt(low);
     float2 trail=wake(base,low,0,0);
+#if WAKES
     float pixelSize=sqrt(footprint),churn=0,crest=0;float2 along=0;
+#endif
     [branch] if(abs(trail.x)>=1e-5){
         float r=max(length(eye-low)/focal/(screen*.125)*2,.1);
+#if WAKES
         float2 n=float2(wake(base,low,-r,0).x-wake(base,low,r,0).x,wake(base,low,0,-r).x-wake(base,low,0,r).x);
         float steep=length(n)/r,high=abs(trail.x);
         float2 outward=n/max(length(n),1e-6);
@@ -283,6 +289,11 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
         float3 m=normalize(float3(n,r));
         float slope=dot(m.xy,m.xy);
         N+=float3(m.x,m.z*(slope<.1?slope:1),m.y);
+#else
+        float3 n=normalize(float3(wake(base,low,-r,0).x-wake(base,low,r,0).x,wake(base,low,0,-r).x-wake(base,low,0,r).x,r));
+        float slope=dot(n.xy,n.xy);
+        N+=float3(n.x,n.z*(slope<.1?slope:1),n.y);
+#endif
     }
     N=normalize(N);
 
@@ -307,8 +318,10 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
     float2 sprayMap=float2(clip.x,clip.y*.5)/clip.z*float2(.5,-.5)+.5;
     [branch] if(sprayMap.y<=.999)foam+=above*tSpray.SampleLevel(sSpray,min(inner,sprayMap)*texScale,0).y;
 
+    float dull=1;
+#if WAKES
     // Churned water around a tank: froth on top, most in the shallows and along the tracks, where the wake is highest.
-    float cloud=churn*above,dull=1;
+    float cloud=churn*above;
     [branch] if(cloud>.01){
         float2 f=froth(low.xz,along,crest*.35+churn*.15,pixelSize);
         f.x*=above*smooth01(saturate(depth*9));
@@ -317,6 +330,7 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
         shore=max(shore,f.x*.8);
         dull=1-f.x*.9;
     }
+#endif
 
     // Refracted bed position. Rejected when it would come from above the water.
     float2 shift=N.xz*texScale*.25;
@@ -355,8 +369,10 @@ float4 main(float4 pos:TEXCOORD0,float4 unused:TEXCOORD1,float4 pixel:SV_Positio
     float scatter=(exp2(path*extinct*1.442695)-1)/extinct*phase;
     refraction+=scatter*(saturate(-sun.y)*light*(shadow*.75+.25))*cb0[37].xyz*cb0[37].w;
 
+#if WAKES
     // Air and mud stirred up below the froth.
     refraction=lerp(refraction,diffuse*CHURNED,cloud*.1*saturate(depth*1.5));
+#endif
 
     // Sun glint.
     float gloss=1-.7*rough;gloss=.75*sqrt(gloss*sqrt(gloss));

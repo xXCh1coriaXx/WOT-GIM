@@ -130,6 +130,7 @@ import { patchDayLine } from "./apply.js";
     "sharp_scenery_shadows",
     "particle_optimization",
     "wet_tank_shading",
+    "water_wakes",
     "fast_taa",
     "ssr_water_shader",
   ]);
@@ -165,6 +166,11 @@ import { patchDayLine } from "./apply.js";
       gpu: "+0.01 to 0.04 ms GPU (wet tank)",
       scope: "Two saved frames · RX 9070 XT · 1440p",
       detail: "Over 0.22 ms for drawing the tanks in stock, one wet tank adds about 0.014 ms after a shallow ford, 0.031 ms in deep water, 0.038 ms in the first seconds after it and 0.029 ms while it dries. Several wet tanks close by cost more. Live FPS not measured.",
+    },
+    water_wakes: {
+      gpu: "+0.08 ms GPU (wake in view)",
+      scope: "Two saved frames · RX 9070 XT · 1440p",
+      detail: "Drawing the water took 0.44 and 0.51 ms instead of 0.36 and 0.43 ms with a moving tank's wake close to the camera. Live FPS not measured.",
     },
     track_mud: {
       gpu: "+0.02 to 0.09 ms GPU",

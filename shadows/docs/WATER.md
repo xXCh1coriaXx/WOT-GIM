@@ -31,7 +31,7 @@ Shipped to new, water pixels only. Flicker: frame-to-frame change after TAA over
 - `ssr_v34_resolve.hlsl`, water only: history alpha was never compared, so a moving tank left holes ahead of its reflection and a ghost behind. History is dropped when it lies more than 0.35 outside the range of the five current hits. In burst B, history lag fell 11% (18% around the tank) and frame-to-frame change rose 8%, because about 0.5% of water pixels also drop good history. Solid surfaces keep the old rule; what leaves the screen cannot be reflected.
 - Cost, 40 interleaved runs: water, resolve and filter together -0.6% (8285) and -0.5% (17100), water alone -0.6% (16492). All within noise: no slower.
 
-## Froth and wakes around tanks
+## Froth and wakes around tanks (`water_wakes`)
 
 - The game keeps a height (x, metres) and foam (y) field of the wakes, in three cascades. y was 0 in both captures: no foam of its own around the tank. `churn` comes from the height instead, up or down, so froth, stirred-up mud and ripples fade with the wake.
 - Froth is procedural: noise drawn out along the wake, closed where there is much of it, threads where there is little. It follows steep wakes. Depth probes for things in the water gave it a hard, ragged edge beside the tracks; cells looked like leopard spots.
@@ -39,7 +39,7 @@ Shipped to new, water pixels only. Flicker: frame-to-frame change after TAA over
 - Rings follow the logarithm of the wake's height, so they stay evenly spaced, and run outward.
 - Away from a wake every pixel is the same as before. Cost with a moving tank's wake in view: +0.08 ms over 0.36 and 0.43 (two frames, 1440p, RX 9070 XT).
 - With only the water moving (1/20 s, no TAA), jumping pixels: 7512 before, 7431 now (DASX); 93 and 272 (FDASX) of 691,200.
-- Only two variants were drawn (DASX and FDASX): one tank in the shallows, the other leaving the river. The wake itself stands still in a capture.
+- Only two variants were drawn (DASX and FDASX). The wake itself stands still in a capture.
 
 ## Wet hulls
 

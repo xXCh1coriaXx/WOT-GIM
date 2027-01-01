@@ -431,12 +431,22 @@ test("Graphics: the parts of Better reflections need it, start with both reflect
   get("shSsrSurfaces").checked = false;
   get("shWaterSurface").checked = true;
   ui.applyShadowDeps(true);
+  get("shWaterWakes").checked = true;
+  ui.applyShadowDeps(true);
   let next = ui.collectShadowsConfig();
+  assert.equal(next.water_wakes, true);
+  get("shWaterSurface").checked = false;
+  ui.applyShadowDeps(true);
+  assert.equal(ui.collectShadowsConfig().water_wakes, false, "the new wake needs the water option");
+  assert.match(get("shWaterWakesHint").textContent, /Enhanced water surface/);
+  get("shWaterSurface").checked = get("shWaterWakes").checked = true;
+  ui.applyShadowDeps(true);
+  next = ui.collectShadowsConfig();
   assert.deepEqual([next.ssr_surface_reflections, next.ssr_water_reflections, next.ssr_water_shader], [false, true, true]);
   get("shUniversalAtlas").checked = false;
   ui.applyShadowDeps(true);
   next = ui.collectShadowsConfig();
-  assert.deepEqual([next.screen_space_reflections, next.ssr_surface_reflections, next.ssr_water_reflections, next.ssr_water_shader], [false, false, false, false]);
+  assert.deepEqual([next.screen_space_reflections, next.ssr_surface_reflections, next.ssr_water_reflections, next.ssr_water_shader, next.water_wakes], [false, false, false, false, false]);
 });
 
 test("Graphics: CPU & frame-time optimizer toggles and is gated by version", () => {

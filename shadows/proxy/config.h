@@ -49,6 +49,8 @@ struct ProxyConfig {
     bool ssrWaterRec;
     // Our water surface shader in place of the game's (water_surface.cpp). Needs ssrV34.
     bool waterSurface;
+    // The same shader with the new wake and foam around tanks. Needs waterSurface.
+    bool waterWakes;
     // Same picture for less GPU work (empty_pass.cpp, fast_surfaces.cpp).
     bool losslessGpuOpt;
     // 3D mud, snow and sand on tracks and road wheels (track_mud.cpp).

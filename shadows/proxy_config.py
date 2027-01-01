@@ -64,6 +64,7 @@ class ProxySettings:
     ssr_surfaces: bool = True
     ssr_water_rec: bool = True
     water_surface: bool = False
+    water_wakes: bool = False
     upgrade_depth32: bool = True
     depth_bias_scale: float = -1.0
     slope_bias_scale: float = 0.20
@@ -131,6 +132,7 @@ def load_ini(ini_path: Path) -> ProxySettings:
     s.ssr_surfaces = _bool("SSRSurfaces", s.ssr_surfaces)
     s.ssr_water_rec = _bool("SSRWaterRec", s.ssr_water_rec)
     s.water_surface = _bool("WaterSurfaceShader", s.water_surface)
+    s.water_wakes = _bool("WaterWakes", s.water_wakes)
     s.upgrade_depth32 = _bool("UpgradeDepth32", s.upgrade_depth32)
     s.depth_bias_scale = _float("DepthBiasScale", s.depth_bias_scale, -1.0, 10.0)
     s.slope_bias_scale = _float("SlopeBiasScale", s.slope_bias_scale, -1.0, 10.0)
@@ -162,6 +164,7 @@ def save_ini(ini_path: Path, s: ProxySettings) -> None:
         "SSRSurfaces": "1" if s.ssr_surfaces else "0",
         "SSRWaterRec": "1" if s.ssr_water_rec else "0",
         "WaterSurfaceShader": "1" if s.water_surface else "0",
+        "WaterWakes": "1" if s.water_wakes else "0",
         "UpgradeDepth32": "1" if s.upgrade_depth32 else "0",
         "DepthBiasScale": f"{_clamp_float(s.depth_bias_scale, -1.0, 10.0):.2f}",
         "SlopeBiasScale": f"{_clamp_float(s.slope_bias_scale, -1.0, 10.0):.2f}",

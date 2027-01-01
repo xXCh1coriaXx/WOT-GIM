@@ -17,7 +17,7 @@ Beta 4 was not published; its changes are part of this version.
 **Water and wet tanks** (measured on captured frames; water checked in a battle on Lakeville)
 
 - **Steadier water:** with **Enhanced water surface, waves & foam** on, glints and reflections on moving water shimmer about 10 to 20% less in most captured views, at the same GPU cost. Water that was already calm stays the same. Distant small waves look a little flatter.
-- **Froth around tanks:** with the same option on, tanks in water leave white, broken froth, muddy water and ripples. About 0.08 ms of GPU time with a wake close to the camera in two captured frames (RX 9070 XT, 1440p).
+- **New wake and foam** (new, experimental, off by default; needs **Enhanced water surface, waves & foam**): tanks in water leave white, broken froth, muddy water and ripples. About 0.08 ms of GPU time with a wake close to the camera in two captured frames (RX 9070 XT, 1440p).
   Known limits: froth can lie on very shallow water at the shore. Seen in the game on one map and one light.
 - **Moving tanks in water reflections** no longer leave holes in front of them and a ghost behind them.
 - **Reflection brightness:** the blurriest reflections were about 5% too dark and slightly yellow; they now keep the scene's brightness.

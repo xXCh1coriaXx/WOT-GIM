@@ -466,17 +466,19 @@ def _logs_match(log_level: Any, shadows_cfg: dict[str, Any]) -> bool:
     return on == bool(shadows_cfg.get("diagnostic_logs", True))
 
 
-# Setting -> field of the proxy INI. The proxy ignores the parts unless SSRv34 is on.
+# Setting -> field of the proxy INI. The proxy ignores the parts unless SSRv34 is on, and the wakes without its water.
 _REFLECTION_INI = {
     "screen_space_reflections": "ssr_v34",
     "ssr_surface_reflections": "ssr_surfaces",
     "ssr_water_reflections": "ssr_water_rec",
     "ssr_water_shader": "water_surface",
+    "water_wakes": "water_wakes",
 }
 
 
 def _reflections_on(ini: Any, key: str) -> bool:
-    return bool(getattr(ini, "ssr_v34", False) and getattr(ini, _REFLECTION_INI[key], False))
+    return bool(getattr(ini, "ssr_v34", False) and getattr(ini, _REFLECTION_INI[key], False)
+                and (key != "water_wakes" or getattr(ini, "water_surface", False)))
 
 
 def _track_mud_on(ini: Any, facts: dict[str, Any]) -> bool:

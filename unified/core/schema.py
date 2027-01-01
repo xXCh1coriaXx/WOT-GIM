@@ -79,6 +79,7 @@ def normalize_reflections(raw: dict[str, Any], shadows: dict[str, Any]) -> None:
     for part in ("ssr_surface_reflections", "ssr_water_reflections"):
         shadows[part] = on and (shadows[part] or part not in raw)
     shadows["ssr_water_shader"] = on and shadows["ssr_water_shader"]
+    shadows["water_wakes"] = shadows["ssr_water_shader"] and shadows["water_wakes"]
 
 
 # Config & texture exports

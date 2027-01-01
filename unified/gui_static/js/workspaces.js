@@ -19,6 +19,7 @@ const previews = {
   track_mud: ["mud/Field-Stock", "mud/Field-New", "3D mud and snow on tracks", "compareMud"],
   track_blur: ["blur/Side-Stock", "blur/Side-New", "Track motion blur", "compareBlur"],
   wet_tank_shading: ["wet/Lake-Stock", "wet/Lake-New", "Realistic wet tanks", "compareWet"],
+  water_wakes: ["wakes/River-Off", "wakes/River-On", "New wake and foam", "compareWakes"],
 };
 const scenes = { water_effects: "06", terrain_visuals: "02", particle_optimization: "08",
   soft_scenery_shadows: "10", sharp_scenery_shadows: "10" };

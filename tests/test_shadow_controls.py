@@ -88,6 +88,13 @@ class NormalizeShadowsTests(unittest.TestCase):
                     self.assertEqual(tuple(got[part] for part in parts), values if parent else (False,) * 3)
                     self.assertEqual(core.normalize_shadows(got), got)
 
+    def test_the_new_wake_needs_the_water_option_and_is_off_by_default(self):
+        on = {"screen_space_reflections": True, "universal_atlas": True, "ssr_water_shader": True}
+        self.assertFalse(core.normalize_shadows(on)["water_wakes"])
+        self.assertTrue(core.normalize_shadows({**on, "water_wakes": True})["water_wakes"])
+        for missing in on:
+            self.assertFalse(core.normalize_shadows({**on, "water_wakes": True, missing: False})["water_wakes"])
+
     def test_removed_settings_are_dropped(self):
         old = {"profile": "universal", "cpu_io_tuning": True, "frame_pacing": True, "p_cores_only": True,
                "volumetric_godrays": True, "asm_static_shadows": True, "ambient_occlusion": True,

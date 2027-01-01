@@ -26,7 +26,7 @@ def exe(**kw):
 
 def ini(**kw):
     base = dict(enabled=False, atlas_scale=3, fast_taa=False, taa_sharpness=3, ssr_v34=False,
-                ssr_surfaces=True, ssr_water_rec=True, water_surface=False)
+                ssr_surfaces=True, ssr_water_rec=True, water_surface=False, water_wakes=False)
     base.update(kw)
     return SimpleNamespace(**base)
 
@@ -102,7 +102,7 @@ class VfsFeatureTests(NativeFixture):
         self.assertEqual(list(feats), [
             "dynamic_shadows", "soft_scenery_shadows",
             "water_effects", "terrain_visuals", "particle_optimization", "wet_tank_shading",
-            "screen_space_reflections", "ssr_surface_reflections", "ssr_water_reflections", "ssr_water_shader",
+            "screen_space_reflections", "ssr_surface_reflections", "ssr_water_reflections", "ssr_water_shader", "water_wakes",
             "exe_shadow_patch", "extend_shadow_detail", "universal_atlas",
             "sharp_scenery_shadows", "sniper_shadow_focus", "own_tank_sss", "track_mud", "track_blur", "fast_taa", "cpu_opt"])
 
@@ -266,6 +266,19 @@ class NativeFeatureTests(NativeFixture):
                     for key, wanted, installed in zip(fields, want, have):
                         state = ("applied" if installed else "pending") if wanted else ("pending" if installed else "off")
                         self.assertEqual(feats[key]["state"], state)
+
+    def test_the_new_wake_needs_its_own_proxy_setting_and_the_water(self):
+        caster = exe(state="CASTER_ONLY", caster_bias_scale=0.2, caster_fixed_cancel=0.0001)
+        for want, water, have in itertools.product((False, True), repeat=3):
+            with self.subTest(want=want, water=water, have=have):
+                shadows = cfg(universal_atlas=True, screen_space_reflections=True, ssr_surface_reflections=True,
+                              ssr_water_reflections=True, ssr_water_shader=True, water_wakes=want, cpu_opt=False)
+                feats, native = self.features(shadows, exe_info=caster, proxy=(True, True),
+                                              ini_cfg=ini(enabled=True, ssr_v34=True, water_surface=water, water_wakes=have))
+                runs = water and have
+                self.assertEqual(native["needs_apply"], not water or runs != want)
+                self.assertEqual(feats["water_wakes"]["state"],
+                                 ("applied" if runs else "pending") if want else ("pending" if runs else "off"))
 
     def test_sniper_shadow_focus_needs_the_matching_proxy_setting(self):
         caster = exe(state="CASTER_ONLY", caster_bias_scale=0.2, caster_fixed_cancel=0.0001)

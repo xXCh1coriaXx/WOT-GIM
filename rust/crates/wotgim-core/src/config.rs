@@ -73,11 +73,13 @@ pub fn normalize_shadows(raw: Option<&Value>) -> Map<String, Value> {
         let surfaces = reflections && (flag("ssr_surface_reflections") || !obj.contains_key("ssr_surface_reflections"));
         let water = reflections && (flag("ssr_water_reflections") || !obj.contains_key("ssr_water_reflections"));
         let water_shader = reflections && flag("ssr_water_shader");
+        let wakes = water_shader && flag("water_wakes");
         for (key, on) in [
             ("screen_space_reflections", reflections),
             ("ssr_surface_reflections", surfaces),
             ("ssr_water_reflections", water),
             ("ssr_water_shader", water_shader),
+            ("water_wakes", wakes),
         ] {
             shadows.insert(key.into(), Value::Bool(on));
         }

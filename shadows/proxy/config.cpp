@@ -95,6 +95,7 @@ ProxyConfig g_config = {
     false,    // ssrSurfaces
     false,    // ssrWaterRec
     false,    // waterSurface
+    false,    // waterWakes
     false,    // losslessGpuOpt
     false,    // trackMud
     false,    // trackBlur
@@ -272,6 +273,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         g_config.ssrSurfaces = GetPrivateProfileIntW(L"ShadowProxy", L"SSRSurfaces", 1, iniPath) != 0;
         g_config.ssrWaterRec = GetPrivateProfileIntW(L"ShadowProxy", L"SSRWaterRec", 1, iniPath) != 0;
         g_config.waterSurface = GetPrivateProfileIntW(L"ShadowProxy", L"WaterSurfaceShader", 0, iniPath) != 0;
+        g_config.waterWakes = GetPrivateProfileIntW(L"ShadowProxy", L"WaterWakes", 0, iniPath) != 0;
         g_config.losslessGpuOpt = GetPrivateProfileIntW(L"ShadowProxy", L"LosslessGpuOpt", 1, iniPath) != 0;
         g_config.trackMud = GetPrivateProfileIntW(L"ShadowProxy", L"TrackMud", 0, iniPath) != 0;
         g_config.trackBlur = GetPrivateProfileIntW(L"ShadowProxy", L"TrackBlur", 0, iniPath) != 0;
@@ -332,7 +334,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
     if (shaderDir[0]) shader_override::Load(shaderDir);
     ProxyLog(
         1,
-        "Config: Enabled=%d, BinaryPatch=%d, AtlasScale=%u, TreeAtlasScale=%u, SceneryDistanceDetail=%d, UpgradeDepth32=%d, DepthBiasScale=%.2f, SlopeBiasScale=%.2f, CasterBiasScale=%.2f, CasterFixedBiasCancel=%.6f, DynamicShadowDistance=%.1f, TreeShadowDistance=%.1f, OwnTankSSS=%d, FastTAA=%d, TAASharpness=%u, TAAJitter=%d, SSRv34=%d, SSRSurfaces=%d, SSRWaterRec=%d, WaterSurfaceShader=%d, SniperShadowFocus=%d, LosslessGpuOpt=%d, TrackMud=%d, TrackBlur=%d, TrackBlurStrength=%u, WrapAllCallers=%d, LogLevel=%d",
+        "Config: Enabled=%d, BinaryPatch=%d, AtlasScale=%u, TreeAtlasScale=%u, SceneryDistanceDetail=%d, UpgradeDepth32=%d, DepthBiasScale=%.2f, SlopeBiasScale=%.2f, CasterBiasScale=%.2f, CasterFixedBiasCancel=%.6f, DynamicShadowDistance=%.1f, TreeShadowDistance=%.1f, OwnTankSSS=%d, FastTAA=%d, TAASharpness=%u, TAAJitter=%d, SSRv34=%d, SSRSurfaces=%d, SSRWaterRec=%d, WaterSurfaceShader=%d, WaterWakes=%d, SniperShadowFocus=%d, LosslessGpuOpt=%d, TrackMud=%d, TrackBlur=%d, TrackBlurStrength=%u, WrapAllCallers=%d, LogLevel=%d",
         g_config.enabled ? 1 : 0,
         g_config.binaryPatch ? 1 : 0,
         g_config.atlasScale,
@@ -353,6 +355,7 @@ BOOL CALLBACK InitOnceCallback(PINIT_ONCE /*initOnce*/, PVOID param, PVOID* /*co
         g_config.ssrSurfaces ? 1 : 0,
         g_config.ssrWaterRec ? 1 : 0,
         g_config.waterSurface ? 1 : 0,
+        g_config.waterWakes ? 1 : 0,
         g_config.sniperShadowFocus ? 1 : 0,
         g_config.losslessGpuOpt ? 1 : 0,
         g_config.trackMud ? 1 : 0,

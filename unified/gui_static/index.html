@@ -458,11 +458,11 @@
                     <input type="checkbox" role="switch" id="shWaterSurface" aria-describedby="shWaterSurfaceDesc shWaterSurfaceHint" />
                     <span class="option-text">
                       <strong>Enhanced water surface, waves &amp; foam</strong>
-                      <span class="option-desc" id="shWaterSurfaceDesc">Finer waves, foam with real detail, froth and churned water around tanks, clearer shallows and steadier reflections.</span>
+                      <span class="option-desc" id="shWaterSurfaceDesc">Finer waves, foam with real detail, clearer shallow water and steadier reflections.</span>
                       <small class="field-hint warn" id="shWaterSurfaceHint" hidden></small>
                     </span>
                   </label>
-                  <details class="option-more"><summary>More</summary><p>Each map keeps its own water color and murkiness. Froth costs about 0.08 ms of GPU time with a tank's wake close to the camera, measured on saved frames.</p></details>
+                  <details class="option-more"><summary>More</summary><p>Each map keeps its own water color and murkiness.</p></details>
                   <div class="sh-state" data-sh-state="ssr_water_shader"></div>
                 </div>
               </div>
@@ -540,6 +540,21 @@
             <div class="sh-state" data-sh-state="wet_tank_shading"></div>
             <div class="option-sub">
               <button class="btn btn-secondary btn-sm" type="button" id="compareWet" aria-haspopup="dialog">Compare wet tanks</button>
+            </div>
+          </div>
+          <div class="option" data-option="water_wakes">
+            <label class="option-main">
+              <input type="checkbox" role="switch" id="shWaterWakes" aria-describedby="shWaterWakesDesc shWaterWakesHint" />
+              <span class="option-text">
+                <strong>New wake and foam</strong>
+                <span class="option-desc" id="shWaterWakesDesc">Tanks in water push up clearer waves and leave ripples, white broken froth and stirred-up mud behind them.</span>
+                <small class="field-hint warn" id="shWaterWakesHint" hidden></small>
+              </span>
+            </label>
+            <details class="option-more"><summary>More</summary><p>Water away from tanks stays the same. Froth can also lie on very shallow water at the shore. Costs about 0.08 ms of GPU time with a wake close to the camera, measured on saved frames.</p></details>
+            <div class="sh-state" data-sh-state="water_wakes"></div>
+            <div class="option-sub">
+              <button class="btn btn-secondary btn-sm" type="button" id="compareWakes" aria-haspopup="dialog">Compare wake and foam</button>
             </div>
           </div>
           <div class="option" data-option="track_mud">
@@ -1426,6 +1441,7 @@
         <p><strong>Water</strong> · Less shimmer with enhanced water, and no holes or ghosts around moving tanks in reflections.</p>
         <p><strong>Wet hulls</strong> · With water trails for every tank, a hull stays wet much longer after a ford.</p>
         <p><strong>Realistic wet tanks</strong> · New and experimental, off by default: armor gets wet as high as the water reached. Find it on Graphics, Experimental.</p>
+        <p><strong>New wake and foam</strong> · New and experimental, off by default: tanks in water leave ripples and white froth. Needs Enhanced water surface. Find it on Graphics, Experimental.</p>
         <p><strong>3D mud and snow on tracks</strong> · New and experimental, off by default: tracks and wheels pick up mud, soil, snow or sand from the ground. Find it on Graphics, Experimental.</p>
         <p><strong>Track motion blur</strong> · New and experimental, off by default: moving tracks and wheels blur along their motion. Find it on Graphics, Experimental.</p>
         <p><strong>Building shadows</strong> · Sharper building shadows uses less CPU time.</p>

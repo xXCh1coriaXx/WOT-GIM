@@ -39,10 +39,10 @@ replay_lab/studio/tank.py: clear_cache:43,oscillating:123,+11
 replay_lab/studio_art.py: dds:30,swatch:39,+2
 running_instances.py: running_process_names:85,is_process_running:104,+4
 setup_assistant.py: directml_version:55,webview2_version:77,+5
-types.py: ShadowsConfig:6,Config:33,+2
+types.py: ShadowsConfig:6,Config:34,+2
 unified_core.py: main:110
 uninstall_restore.py: read_applied_clients:11,drop_undo_files:22,+1
-verify_unified.py: get_git_info:94,get_unified_status:644,+2
+verify_unified.py: get_git_info:94,get_unified_status:648,+2
 worker.py: build_parser:1104,main:1181
 
 ## textures/scripts/
@@ -80,11 +80,11 @@ patch_water_effects.py: count_water_delta_selectors:105,patch_trackslip_bytes:14
 patch_xml_optimizations.py: has_4k_texture_mods:154,inspect_engine_config:233,+8
 profile_apply.py: shader_resources:79,shader_variant:85,+11
 profile_transaction.py: profile_lock:18,read_file:34,+1
-proxy_config.py: ProxySettings:50,load_ini:85,+1
+proxy_config.py: ProxySettings:50,load_ini:86,+1
 resource_probe.py: compile_resource_probe:43
 shadow_kernel.py: FilterRegisters:41,StockLayout:62,+3
 trace_analyze.py: fnv1a64:7,dxbc_blobs:14
-track_mud_tiles.py: make_tiles:87,file_header:94,+1
+track_mud_tiles.py: make_tiles:89,file_header:96,+1
 validate_shader.py: check_bindings:32,shader_validator:38
 wet_shading.py: has_place:345,is_chassis:355,+4
 wet_tanks.py: soak_preset:31,make_wet_tank_presets:61
@@ -110,7 +110,7 @@ js/dashboard.js: -
 js/developer.js: taskArea:41,parseTaskTitle:55,+15
 js/draft.js: -
 js/events.js: -
-js/graphics_schema.js: getGraphicsSchema:418,programOptionKeys:422,+2
+js/graphics_schema.js: getGraphicsSchema:435,programOptionKeys:439,+2
 js/inspector.js: -
 js/modules.js: registerModule:8,onOff:13,+1
 js/replay_list.js: replayDate:13,pad2:23,+18
@@ -122,7 +122,7 @@ js/shell.js: historyPayload:24,replaceHistoryState:34,+37
 js/state.js: escapeHtml:77,formatBytes:85,+2
 js/tanks.js: romanTier:18,nationLabel:23,+11
 js/vehicles.js: -
-js/workspaces.js: showFeature:29,bindFeatures:69,+2
+js/workspaces.js: showFeature:32,bindFeatures:72,+3
 
 ## rust/crates/
 wotgim-core/src/accounts.rs: unix_now:36,accounts_state_path:43,+30

@@ -1250,7 +1250,7 @@ fn inspect_native_shadow(
     let want_track_blur_strength = shadow_int(shadows, "track_blur_strength");
     let want_fast_taa = shadows.get("fast_taa").and_then(|v| v.as_bool()).unwrap_or(false);
     let want_taa_sharpness = shadow_int(shadows, "taa_sharpness");
-    let want_reflections = ["screen_space_reflections", "ssr_surface_reflections", "ssr_water_reflections", "ssr_water_shader"]
+    let want_reflections = ["screen_space_reflections", "ssr_surface_reflections", "ssr_water_reflections", "ssr_water_shader", "water_wakes"]
         .map(|key| shadows.get(key).and_then(Value::as_bool).unwrap_or(false));
     let want_logs = shadows.get("diagnostic_logs").and_then(|v| v.as_bool()).unwrap_or(true);
     let want_scale = shadow_int(shadows, "atlas_scale");
@@ -1300,13 +1300,15 @@ fn inspect_native_shadow(
     let ini_track_blur_strength = i64::from(ini_int("TrackBlurStrength", 5).clamp(1, 10));
     let ini_fast_taa = ini_on("FastTAA", 0);
     let ini_taa_sharpness = i64::from(ini_int("TAASharpness", 0).min(10));
-    // The proxy ignores the parts unless SSRv34 is on.
+    // The proxy ignores the parts unless SSRv34 is on, and the wakes without its water.
     let ini_ssr_v34 = ini_on("SSRv34", 0);
+    let ini_water_shader = ini_ssr_v34 && ini_on("WaterSurfaceShader", 0);
     let ini_reflections = [
         ini_ssr_v34,
         ini_ssr_v34 && ini_on("SSRSurfaces", 1),
         ini_ssr_v34 && ini_on("SSRWaterRec", 1),
-        ini_ssr_v34 && ini_on("WaterSurfaceShader", 0),
+        ini_water_shader,
+        ini_water_shader && ini_on("WaterWakes", 0),
     ];
     let ini_logs = ini_int("LogLevel", 1) as i32 > 0;
 
@@ -1365,7 +1367,7 @@ fn inspect_native_shadow(
     let track_mud_active = atlas_active && ini_track_mud;
     let track_blur_active = atlas_active && ini_track_blur;
     let fast_taa_active = atlas_active && ini_fast_taa;
-    let [ssr_active, surfaces_active, water_active, water_shader_active] = ini_reflections.map(|on| atlas_active && on);
+    let [ssr_active, surfaces_active, water_active, water_shader_active, wakes_active] = ini_reflections.map(|on| atlas_active && on);
 
     let native_shadow = json!({
         "supported": true,
@@ -1408,6 +1410,7 @@ fn inspect_native_shadow(
             "ssr_surface_reflections" => surfaces_active,
             "ssr_water_reflections" => water_active,
             "ssr_water_shader" => water_shader_active,
+            "water_wakes" => wakes_active,
             "cpu_opt" => cpu_active,
             _ => false,
         };
@@ -1421,7 +1424,7 @@ fn inspect_native_shadow(
             "track_mud" => proxy_matches && track_mud_active == want,
             "track_blur" => proxy_matches && track_blur_active == want,
             "fast_taa" => proxy_matches && fast_taa_active == want,
-            "screen_space_reflections" | "ssr_surface_reflections" | "ssr_water_reflections" | "ssr_water_shader" => {
+            "screen_space_reflections" | "ssr_surface_reflections" | "ssr_water_reflections" | "ssr_water_shader" | "water_wakes" => {
                 proxy_matches && active == want
             }
             "cpu_opt" => cpu_opt_matches && cpu_active == want,
@@ -2816,6 +2819,7 @@ mod tests {
         assert_eq!(features["screen_space_reflections"]["state"], "applied");
         assert_eq!(features["ssr_water_reflections"]["state"], "applied");
         assert_eq!(features["ssr_water_shader"]["state"], "off");
+        assert_eq!(features["water_wakes"]["state"], "off");
         assert_eq!(features["cpu_opt"]["state"], "applied");
         assert_eq!(features["track_mud"]["state"], "off");
 

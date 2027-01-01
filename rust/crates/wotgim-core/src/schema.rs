@@ -259,7 +259,7 @@ mod tests {
         assert!(native_feature_keys().contains(&"screen_space_reflections"));
         assert!(!native_feature_keys().contains(&"ssr_v2"));
         assert!(!native_feature_keys().contains(&"ssr_v3"));
-        assert_eq!(native_feature_keys().len(), 14);
+        assert_eq!(native_feature_keys().len(), 15);
         assert!(vfs_feature_keys().contains(&"terrain_visuals"));
         assert!(!client_specific_vfs_keys().contains(&"terrain_visuals"));
         assert!(client_specific_vfs_keys().contains(&"dynamic_shadows"));

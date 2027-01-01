@@ -191,6 +191,13 @@ const GALLERIES = {
     scenes: [{ file: "Lake", name: "Tank just out of the water", note: "Captured frame" }],
     note: "Game color grading, no anti-aliasing",
   },
+  wakes: {
+    button: "compareWakes",
+    labels: ["Water option only", "New wake and foam"],
+    files: ["Off", "On"],
+    scenes: [{ file: "River", name: "Tank driving through a river", note: "Captured frame" }],
+    note: "Game color grading, no anti-aliasing",
+  },
   mud: {
     button: "compareMud",
     labels: ["Stock", "3D mud and snow"],

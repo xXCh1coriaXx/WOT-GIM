@@ -10,6 +10,7 @@ class ShadowsConfig(TypedDict, total=False):
     ssr_surface_reflections: bool
     ssr_water_reflections: bool
     ssr_water_shader: bool
+    water_wakes: bool
     water_effects: bool
     terrain_visuals: bool
     exe_shadow_patch: bool

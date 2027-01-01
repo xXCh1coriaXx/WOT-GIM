@@ -107,6 +107,23 @@ export const DEFAULT_GRAPHICS_SCHEMA = {
       "label": "Enhanced water surface, waves & foam"
     },
     {
+      "key": "water_wakes",
+      "type": "bool",
+      "default": false,
+      "tier": "program",
+      "group": "native_shadow",
+      "client_specific": true,
+      "affects_core_sig": false,
+      "requires": [
+        "ssr_water_shader"
+      ],
+      "shader_members": [],
+      "dom_id": "shWaterWakes",
+      "hint_id": "shWaterWakesHint",
+      "dependency_hint": "Turn on Enhanced water surface, waves & foam first.",
+      "label": "New wake and foam"
+    },
+    {
       "key": "water_effects",
       "type": "bool",
       "default": true,

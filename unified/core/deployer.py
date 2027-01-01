@@ -194,6 +194,7 @@ def apply_native_profile(game_dir: str, config: dict[str, Any], out_dir: str = D
         ssr_surfaces=bool(shadows.get("ssr_surface_reflections", False)),
         ssr_water_rec=bool(shadows.get("ssr_water_reflections", False)),
         water_surface=bool(shadows.get("ssr_water_shader", False)),
+        water_wakes=bool(shadows.get("water_wakes", False)),
         cpu_opt=bool(shadows.get("cpu_opt", False)),
         log_level=1 if shadows.get("diagnostic_logs", True) else 0,
     )

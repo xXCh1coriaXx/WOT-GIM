@@ -11,6 +11,7 @@ Generated from `schema/graphics_settings.json` by `python scripts/dev/graphics_s
 | Ice & glossy surface reflections | `ssr_surface_reflections` | Game program | Off | On or off | Better reflections |
 | Water reflections & shoreline recovery | `ssr_water_reflections` | Game program | Off | On or off | Better reflections |
 | Enhanced water surface, waves & foam | `ssr_water_shader` | Game program | Off | On or off | Better reflections |
+| New wake and foam | `water_wakes` | Game program | Off | On or off | Enhanced water surface, waves & foam |
 | Water trails for every tank | `water_effects` | Mod package | On | On or off | - |
 | Smoother ground blending | `terrain_visuals` | Mod package | On | On or off | - |
 | Particle optimization V3 | `particle_optimization` | Mod package | Off | On or off | - |
