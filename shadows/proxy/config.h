@@ -58,6 +58,8 @@ struct ProxyConfig {
     // Motion blur on tracks and road wheels only (track_blur.cpp).
     bool trackBlur;
     unsigned int trackBlurStrength;  // tenths of 1/80 s that the shutter is open
+    // Experimental: same picture with fewer waits in the graphics driver (bone_uploads.h).
+    bool spreadBoneUploads;
 };
 
 constexpr unsigned int FWD_EXPORT_COUNT = 49;

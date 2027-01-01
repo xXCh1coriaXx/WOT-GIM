@@ -5977,6 +5977,314 @@ static int CheckSceneryDetail(const char* exeArg) {
     return 0;
 }
 
+// Random calls on large dynamic constant buffers, against a model of what Direct3D promises: what the game reads back,
+// what is really bound in all six stages, and the picture. bench = CPU time for the writes of a big battle instead.
+static int CheckBoneUploads(PFN_D3D11CreateDevice createDevice, PFN_D3DCompile compile, bool on, bool bench) {
+    constexpr UINT kSize = 12288, kSlots = 14;
+    ID3D11Device* device = nullptr;
+    ID3D11DeviceContext* ctx = nullptr;
+    CHECK_HR(createDevice(TestAdapter(), kDriver, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &device, nullptr, &ctx),
+             "Bone upload test device failed");
+    auto shader = [&](const char* source, const char* profile) {
+        ID3DBlob *blob = nullptr, *err = nullptr;
+        if (FAILED(compile(source, std::strlen(source), "bones", nullptr, nullptr, "main", profile, 0, 0, &blob, &err)) && err) {
+            std::fprintf(stderr, "%s\n", static_cast<const char*>(err->GetBufferPointer()));
+        }
+        SafeRelease(err);
+        return blob;
+    };
+    ID3DBlob* vsCode = shader(
+        "cbuffer A : register(b1) { float4 a[768]; } cbuffer B : register(b3) { float4 b[768]; }"
+        "struct O { float4 p : SV_Position; nointerpolation float4 v : V; };"
+        "O main(uint i : SV_VertexID) { O o; o.p = float4(i == 1 ? 3 : -1, i == 2 ? -3 : 1, 0, 1);"
+        "  o.v = float4(a[0].x, a[767].w, b[0].x, b[767].w); return o; }", "vs_5_0");
+    ID3DBlob* psCode = shader(
+        "cbuffer A : register(b2) { float4 a[768]; } struct I { float4 p : SV_Position; nointerpolation float4 v : V; };"
+        "struct O { float4 v : SV_Target0; float4 a : SV_Target1; };"
+        "O main(I i) { O o; o.v = i.v; o.a = float4(a[0].x, a[767].w, 0, 1); return o; }", "ps_5_0");
+    CHECK(vsCode && psCode, "Could not compile the bone upload shaders");
+    ID3D11VertexShader* vs = nullptr;
+    ID3D11PixelShader* ps = nullptr;
+    CHECK_HR(device->CreateVertexShader(vsCode->GetBufferPointer(), vsCode->GetBufferSize(), nullptr, &vs), "CreateVertexShader failed");
+    CHECK_HR(device->CreatePixelShader(psCode->GetBufferPointer(), psCode->GetBufferSize(), nullptr, &ps), "CreatePixelShader failed");
+
+    const D3D11_TEXTURE2D_DESC td{1, 1, 1, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
+    D3D11_TEXTURE2D_DESC rd = td;
+    rd.Usage = D3D11_USAGE_STAGING;
+    rd.BindFlags = 0;
+    rd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    ID3D11Texture2D *targets[2] = {}, *picture = nullptr;
+    ID3D11RenderTargetView* rtvs[2] = {};
+    for (int i = 0; i < 2; ++i) {
+        CHECK_HR(device->CreateTexture2D(&td, nullptr, &targets[i]), "CreateTexture2D failed");
+        CHECK_HR(device->CreateRenderTargetView(targets[i], nullptr, &rtvs[i]), "CreateRenderTargetView failed");
+    }
+    CHECK_HR(device->CreateTexture2D(&rd, nullptr, &picture), "CreateTexture2D(staging) failed");
+
+    // 0 to 2 are large enough to be spread, 3 is not.
+    constexpr int kBuffers = 4;
+    const UINT sizes[kBuffers] = {kSize, kSize, 16384, 4096};
+    ID3D11Buffer *buffers[kBuffers] = {}, *staging = nullptr, *source = nullptr;
+    float content[kBuffers][2] = {};  // the first float and the last one that the shaders read
+    auto last = [&](int b) { return (sizes[b] < kSize ? sizes[b] : kSize) / 4 - 1; };
+    for (int b = 0; b < kBuffers; ++b) {
+        const std::vector<float> zero(sizes[b] / 4);
+        const D3D11_SUBRESOURCE_DATA init{zero.data(), 0, 0};
+        const D3D11_BUFFER_DESC desc{sizes[b], D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, D3D11_CPU_ACCESS_WRITE, 0, 0};
+        CHECK_HR(device->CreateBuffer(&desc, &init, &buffers[b]), "CreateBuffer failed");
+    }
+    const D3D11_BUFFER_DESC stagingDesc{16384, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0, 0};
+    const D3D11_BUFFER_DESC sourceDesc{kSize, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
+    CHECK_HR(device->CreateBuffer(&stagingDesc, nullptr, &staging), "CreateBuffer(staging) failed");
+    CHECK_HR(device->CreateBuffer(&sourceDesc, nullptr, &source), "CreateBuffer(default) failed");
+
+    const D3D11_VIEWPORT viewport{0, 0, 1, 1, 0, 1};
+    auto setUp = [&](ID3D11DeviceContext* c) {
+        c->VSSetShader(vs, nullptr, 0);
+        c->PSSetShader(ps, nullptr, 0);
+        c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        c->RSSetViewports(1, &viewport);
+        c->OMSetRenderTargets(2, rtvs, nullptr);
+    };
+    setUp(ctx);
+
+    if (bench) {  // the buffer sizes of a recorded battle frame: 57 % bones
+        constexpr int kWrites = 4200, kFrames = 240;
+        ID3D11Query* done[3] = {};
+        const D3D11_QUERY_DESC qd{D3D11_QUERY_EVENT, 0};
+        for (ID3D11Query*& q : done) CHECK_HR(device->CreateQuery(&qd, &q), "CreateQuery failed");
+        const std::vector<char> bones(kSize, 1);
+        LARGE_INTEGER frequency, begin, end;
+        QueryPerformanceFrequency(&frequency);
+        double times[kFrames];
+        for (int f = 0; f < kFrames; ++f) {
+            BOOL ready = FALSE;
+            if (f >= 3) while (ctx->GetData(done[f % 3], &ready, sizeof(ready), 0) != S_OK) YieldProcessor();
+            QueryPerformanceCounter(&begin);
+            for (int i = 0; i < kWrites; ++i) {
+                const int b = i % 7 < 4 ? 0 : 3;
+                D3D11_MAPPED_SUBRESOURCE m{};
+                CHECK_HR(ctx->Map(buffers[b], 0, D3D11_MAP_WRITE_DISCARD, 0, &m), "Map failed");
+                std::memcpy(m.pData, bones.data(), b ? 900 : kSize);
+                ctx->Unmap(buffers[b], 0);
+                ctx->VSSetConstantBuffers(b ? 3 : 1, 1, &buffers[b]);
+                ctx->Draw(3, 0);
+            }
+            QueryPerformanceCounter(&end);
+            times[f] = 1000.0 * static_cast<double>(end.QuadPart - begin.QuadPart) / static_cast<double>(frequency.QuadPart);
+            ctx->End(done[f % 3]);
+            ctx->Flush();
+        }
+        std::sort(times + 40, times + kFrames);
+        std::printf("SpreadBoneUploads=%d: %.3f ms of CPU time per frame for %d writes and draws (middle of %d frames)\n",
+                    on, times[(40 + kFrames) / 2], kWrites, kFrames - 40);
+        return 0;
+    }
+
+    // The way behind the proxy, to see what is really bound.
+    ID3D11Device* realDevice = nullptr;
+    ID3D11DeviceContext* real = nullptr;
+    buffers[0]->GetDevice(&realDevice);
+    realDevice->GetImmediateContext(&real);
+    CHECK(real && real != ctx, "Could not reach the real context");
+
+    using Set = void (STDMETHODCALLTYPE ID3D11DeviceContext::*)(UINT, UINT, ID3D11Buffer* const*);
+    using Get = void (STDMETHODCALLTYPE ID3D11DeviceContext::*)(UINT, UINT, ID3D11Buffer**);
+    const Set sets[6] = {&ID3D11DeviceContext::VSSetConstantBuffers, &ID3D11DeviceContext::PSSetConstantBuffers,
+                         &ID3D11DeviceContext::GSSetConstantBuffers, &ID3D11DeviceContext::HSSetConstantBuffers,
+                         &ID3D11DeviceContext::DSSetConstantBuffers, &ID3D11DeviceContext::CSSetConstantBuffers};
+    const Get gets[6] = {&ID3D11DeviceContext::VSGetConstantBuffers, &ID3D11DeviceContext::PSGetConstantBuffers,
+                         &ID3D11DeviceContext::GSGetConstantBuffers, &ID3D11DeviceContext::HSGetConstantBuffers,
+                         &ID3D11DeviceContext::DSGetConstantBuffers, &ID3D11DeviceContext::CSGetConstantBuffers};
+    int bound[6][kSlots];  // -1 = nothing
+    for (auto& stage : bound) for (int& b : stage) b = -1;
+
+    auto holds = [&](ID3D11DeviceContext* c, ID3D11Buffer* buffer, int b) {
+        const D3D11_BOX all{0, 0, 0, sizes[b], 1, 1};
+        c->CopySubresourceRegion(staging, 0, 0, 0, 0, buffer, 0, &all);
+        D3D11_MAPPED_SUBRESOURCE m{};
+        if (FAILED(real->Map(staging, 0, D3D11_MAP_READ, 0, &m))) return false;
+        const float* at = static_cast<const float*>(m.pData);
+        const bool same = at[0] == content[b][0] && at[last(b)] == content[b][1];
+        real->Unmap(staging, 0);
+        return same;
+    };
+    // The picture that the bound buffers must give: an unbound one reads as zero.
+    auto drawn = [&] {
+        float want[2][4] = {{0, 0, 0, 0}, {0, 0, 0, 1}};
+        const int from[3] = {bound[0][1], bound[0][3], bound[1][2]};
+        for (int i = 0; i < 3; ++i) {
+            if (from[i] < 0) continue;
+            want[i / 2][i % 2 * 2] = content[from[i]][0];
+            want[i / 2][i % 2 * 2 + 1] = sizes[from[i]] < kSize ? 0 : content[from[i]][1];
+        }
+        for (int t = 0; t < 2; ++t) {
+            real->CopyResource(picture, targets[t]);
+            D3D11_MAPPED_SUBRESOURCE m{};
+            if (FAILED(real->Map(picture, 0, D3D11_MAP_READ, 0, &m))) return false;
+            const bool same = std::memcmp(m.pData, want[t], sizeof(want[t])) == 0;
+            real->Unmap(picture, 0);
+            if (!same) return false;
+        }
+        return true;
+    };
+
+    uint32_t random = 12345;
+    auto next = [&](uint32_t n) { random = random * 1664525u + 1013904223u; return (random >> 8) % n; };
+    float value = 0;
+    auto write = [&](ID3D11DeviceContext* c, int b, bool discard) {
+        D3D11_MAPPED_SUBRESOURCE m{};
+        if (FAILED(c->Map(buffers[b], 0, discard ? D3D11_MAP_WRITE_DISCARD : D3D11_MAP_WRITE_NO_OVERWRITE, 0, &m))) return false;
+        float* at = static_cast<float*>(m.pData);
+        at[0] = content[b][0] = ++value;
+        if (discard) at[last(b)] = content[b][1] = -value;
+        c->Unmap(buffers[b], 0);
+        return true;
+    };
+    D3D11_FEATURE_DATA_D3D11_OPTIONS options{};
+    device->CheckFeatureSupport(D3D11_FEATURE_D3D11_OPTIONS, &options, sizeof(options));
+    bool moved = false;  // the buffer really bound was seen to differ from the game's
+    int draws = 0;
+    constexpr int kSteps = 6000;
+    for (int step = 0; step < kSteps; ++step) {
+        const uint32_t what = next(100);
+        const int b = static_cast<int>(next(kBuffers));
+        if (what < 40) {
+            CHECK(write(ctx, b, true), "Map(DISCARD) failed");
+        } else if (what < 60) {
+            const UINT stage = next(6), start = next(4), count = 1 + next(3);
+            ID3D11Buffer* set[3];
+            for (UINT i = 0; i < count; ++i) {
+                const int pick = static_cast<int>(next(kBuffers + 1)) - 1;
+                set[i] = pick < 0 ? nullptr : buffers[pick];
+                bound[stage][start + i] = pick;
+            }
+            (ctx->*sets[stage])(start, count, set);
+        } else if (what < 85) {
+            ctx->Draw(3, 0);
+            CHECK(drawn(), "A draw read the wrong constants");
+            ++draws;
+        } else if (what < 88) {
+            CHECK(holds(ctx, buffers[b], b), "A copy from the buffer has the wrong content");
+        } else if (what < 90 && b < 2) {
+            std::vector<float> fresh(kSize / 4);
+            fresh[0] = ++value;
+            fresh[last(b)] = -value;
+            real->UpdateSubresource(source, 0, nullptr, fresh.data(), 0, 0);
+            ctx->CopyResource(buffers[b], source);
+            content[b][0] = value;
+            content[b][1] = -value;
+        } else if (what < 92 && options.MapNoOverwriteOnDynamicConstantBuffer) {
+            CHECK(write(ctx, b, false), "Map(NO_OVERWRITE) failed");
+        } else if (what < 93) {
+            D3D11_MAPPED_SUBRESOURCE m{}, again{};
+            CHECK_HR(ctx->Map(buffers[b], 0, D3D11_MAP_WRITE_DISCARD, 0, &m), "Map failed");
+            // Direct3D allows this without its debug layer: the last pointer counts.
+            if (SUCCEEDED(ctx->Map(buffers[b], 0, D3D11_MAP_WRITE_DISCARD, 0, &again))) m = again;
+            float* at = static_cast<float*>(m.pData);
+            at[0] = content[b][0] = ++value;
+            at[last(b)] = content[b][1] = -value;
+            ctx->Unmap(buffers[b], 0);
+        } else if (what < 94) {
+            ctx->ClearState();
+            for (auto& stage : bound) for (int& slot : stage) slot = -1;
+            setUp(ctx);
+        } else if (what < 96) {
+            // A command list that reads the buffer and then writes it.
+            ID3D11DeviceContext* deferred = nullptr;
+            ID3D11CommandList* list = nullptr;
+            CHECK_HR(device->CreateDeferredContext(0, &deferred), "CreateDeferredContext failed");
+            setUp(deferred);
+            deferred->VSSetConstantBuffers(1, 1, &buffers[b]);
+            deferred->Draw(3, 0);
+            const float before[2] = {content[b][0], sizes[b] < kSize ? 0 : content[b][1]};
+            CHECK(write(deferred, b, true), "Map on a deferred context failed");
+            CHECK_HR(deferred->FinishCommandList(FALSE, &list), "FinishCommandList failed");
+            const bool restore = next(2) != 0;
+            ctx->ExecuteCommandList(list, restore);
+            real->CopyResource(picture, targets[0]);
+            D3D11_MAPPED_SUBRESOURCE m{};
+            CHECK_HR(real->Map(picture, 0, D3D11_MAP_READ, 0, &m), "Map(picture) failed");
+            const bool same = std::memcmp(m.pData, before, sizeof(before)) == 0;
+            real->Unmap(picture, 0);
+            CHECK(same, "A command list read the wrong constants");
+            if (!restore) {
+                for (auto& stage : bound) for (int& slot : stage) slot = -1;
+                setUp(ctx);
+            }
+            list->Release();
+            deferred->Release();
+        } else {
+            for (int stage = 0; stage < 6; ++stage) {
+                ID3D11Buffer *game[kSlots], *actual[kSlots];
+                (ctx->*gets[stage])(0, kSlots, game);
+                (real->*gets[stage])(0, kSlots, actual);
+                for (UINT slot = 0; slot < kSlots; ++slot) {
+                    const int want = bound[stage][slot];
+                    CHECK(game[slot] == (want < 0 ? nullptr : buffers[want]), "The game got another buffer back than it bound");
+                    CHECK((want < 0) == !actual[slot], "A slot is bound that the game cleared, or the other way round");
+                    if (want >= 0) CHECK(holds(real, actual[slot], want), "A bound buffer has the wrong content");
+                    moved |= actual[slot] != game[slot];
+                    SafeRelease(game[slot]);
+                    SafeRelease(actual[slot]);
+                }
+            }
+        }
+    }
+    CHECK(draws > 1000, "Too few draws");
+    CHECK(moved == on, on ? "No write went to a copy" : "SpreadBoneUploads is off, yet a copy was bound");
+
+    // The references the game gets must be its own: one more per Get, none left over.
+    for (int i = 0; i < 3; ++i) CHECK(write(ctx, 0, true), "Map failed");
+    ctx->VSSetConstantBuffers(1, 1, &buffers[0]);
+    buffers[0]->AddRef();
+    const ULONG refs = buffers[0]->Release();
+    ID3D11Buffer *got = nullptr, *bound0 = nullptr;
+    real->VSGetConstantBuffers(1, 1, &bound0);  // the copy, which must not keep the game's reference either
+    CHECK((bound0 != buffers[0]) == on, "The last write did not go to a copy");
+    bound0->AddRef();
+    const ULONG copyRefs = bound0->Release();
+    ctx->VSGetConstantBuffers(1, 1, &got);
+    CHECK(got == buffers[0] && got->Release() == refs + !on, "VSGetConstantBuffers leaks or loses a reference");
+    bound0->AddRef();
+    CHECK(bound0->Release() == copyRefs, "VSGetConstantBuffers leaks or loses a reference to the copy");
+    bound0->Release();
+
+    // With the real context in hand the game can go around the proxy: its own buffer must be bound and up to date.
+    ctx->VSSetConstantBuffers(3, 1, &buffers[1]);
+    for (int i = 0; i < 3; ++i) CHECK(write(ctx, 0, true) && write(ctx, 1, true), "Map failed");
+    ID3D11DeviceContext1* unseen = nullptr;
+    CHECK_HR(ctx->QueryInterface(__uuidof(ID3D11DeviceContext1), reinterpret_cast<void**>(&unseen)), "No ID3D11DeviceContext1");
+    for (int i = 0; i < 2; ++i) {
+        for (int round = 0; round < 3; ++round) {
+            real->VSGetConstantBuffers(i ? 3 : 1, 1, &got);
+            CHECK(got == buffers[i], "The game's own buffer is not bound after it got the real context");
+            got->Release();
+            CHECK(holds(real, buffers[i], i), "The game's own buffer is out of date after it got the real context");
+            CHECK(write(round ? ctx : unseen, i, true), "Map failed");
+        }
+    }
+    unseen->Release();
+    std::printf("[PASS] Bone uploads (%s): %d random calls, %d draws\n", on ? "spread" : "stock", kSteps, draws);
+    for (ID3D11Buffer* b : buffers) b->Release();
+    SafeRelease(staging);
+    SafeRelease(source);
+    SafeRelease(picture);
+    for (int i = 0; i < 2; ++i) {
+        SafeRelease(rtvs[i]);
+        SafeRelease(targets[i]);
+    }
+    SafeRelease(vs);
+    SafeRelease(ps);
+    SafeRelease(vsCode);
+    SafeRelease(psCode);
+    SafeRelease(real);
+    SafeRelease(realDevice);
+    ctx->Release();
+    device->Release();
+    return 0;
+}
+
 using PFN_GetData = HRESULT(STDMETHODCALLTYPE*)(ID3D11DeviceContext*, ID3D11Asynchronous*, void*, UINT, UINT);
 static PFN_GetData g_realGetData = nullptr;
 static UINT g_pollFlags[4];
@@ -6106,6 +6414,7 @@ int main(int argc, char** argv) {
 
     bool checkAtlasFallback = false;
     bool checkQueryPolls = false;
+    int checkBoneUploads = -1;  // bit 0 = SpreadBoneUploads is on, bit 1 = measure
     int checkOwnTankSss = -1;
     int checkTrackMud = -1;
     int checkEmptyPasses = -1;
@@ -6210,6 +6519,8 @@ int main(int argc, char** argv) {
         } else if (std::strcmp(argv[i], "--check-probe-warmup") == 0 && i + 1 < argc) {
             const int n = MultiByteToWideChar(CP_UTF8, 0, argv[++i], -1, probeWarmupPath, MAX_PATH);
             CHECK(n > 0, "Invalid --check-probe-warmup path");
+        } else if (std::strcmp(argv[i], "--check-bone-uploads") == 0 && i + 1 < argc) {
+            checkBoneUploads = std::atoi(argv[++i]);
         } else if (std::strcmp(argv[i], "--check-query-polls") == 0) {
             checkQueryPolls = true;
         } else if (std::strcmp(argv[i], "--check-atlas-fallback") == 0) {
@@ -6323,6 +6634,7 @@ int main(int argc, char** argv) {
     }
 
     if (probeWarmupPath[0]) return CheckProbeWarmup(pCreateDevice, probeWarmupPath);
+    if (checkBoneUploads >= 0) return CheckBoneUploads(pCreateDevice, pD3DCompile, checkBoneUploads & 1, checkBoneUploads & 2);
     if (checkQueryPolls) {
         return CheckQueryPolls(pCreateDevice);
     }

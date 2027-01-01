@@ -194,6 +194,7 @@ ProxyDevice::~ProxyDevice() {
     m_trackMud.Release();
     m_trackBlur.Release();
     m_repeatedUploads.Clear();
+    m_boneUploads.Release();
     m_fastTaa.Release();
     for (LONG i = 0; i < m_taaPsCount; ++i) {
         m_taaPs[i]->Release();

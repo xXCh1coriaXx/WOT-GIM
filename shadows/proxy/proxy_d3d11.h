@@ -14,6 +14,7 @@
 #include "empty_pass.h"
 #include "grading_copy.h"
 #include "repeated_uploads.h"
+#include "bone_uploads.h"
 #include "scenery_shadow.h"
 #include "track_blur.h"
 #include "track_mud.h"
@@ -188,6 +189,7 @@ public:
         m_unreadCopy.Disable();
         m_sceneryShadow.Disable();
         m_repeatedUploads.Disable();
+        m_boneUploads.Disable();
     }
     empty_pass::Skipper& EmptyPasses() { return m_emptyPasses; }
     water_skip::Pass& WaterSkip() { return m_waterSkip; }
@@ -200,6 +202,7 @@ public:
     ID3D11Device* Real() const { return m_real; }
     scenery_shadow::Pass& SceneryShadow() { return m_sceneryShadow; }
     RepeatedUploads& Uploads() { return m_repeatedUploads; }
+    BoneUploads& Bones() { return m_boneUploads; }
     // The game copies into a resource or updates it, on the immediate context.
     void ResourceWritten(ID3D11Resource* resource) {
         m_emptyPasses.Written(resource);
@@ -661,6 +664,7 @@ private:
     track_mud::Pass m_trackMud;
     track_blur::Pass m_trackBlur;
     RepeatedUploads m_repeatedUploads;
+    BoneUploads m_boneUploads;
     ssr_v34::Pass m_ssrV34;
 };
 
@@ -979,6 +983,7 @@ private:
     bool m_notLitTarget;  // the bound target was seen and is not the water's (immediate context only)
     track_mud::Pass* m_trackMud;  // null when off or on a deferred context
     track_blur::Pass* m_trackBlur;  // the same
+    BoneUploads* m_boneUploads;     // the same
     bool m_ownTankSSS;  // immediate context && GetProxyConfig().ownTankSSS
     template <class DrawFn> void DrawUnlessEmpty(DrawFn draw);
     uint8_t m_dynAtlasBound;  // bit 0 = PS t1, bit 1 = PS t2 bound to dynamic shadow atlas SRV

@@ -34,6 +34,7 @@ ProxyContext::ProxyContext(ProxyDevice* device, ID3D11DeviceContext* realContext
       m_notLitTarget(false),
       m_trackMud(isImmediate && device && GetProxyConfig().enabled && GetProxyConfig().trackMud ? &device->TrackMud() : nullptr),
       m_trackBlur(isImmediate && device && GetProxyConfig().enabled && GetProxyConfig().trackBlur ? &device->TrackBlur() : nullptr),
+      m_boneUploads(isImmediate && device && GetProxyConfig().enabled && GetProxyConfig().spreadBoneUploads ? &device->Bones() : nullptr),
       m_ownTankSSS(isImmediate && GetProxyConfig().ownTankSSS),
       m_dynAtlasBound(0),
       m_sssState(0),
@@ -238,7 +239,10 @@ HRESULT STDMETHODCALLTYPE ProxyContext::QueryInterface(REFIID riid, void** ppvOb
         return S_OK;
     }
     // Writes through the real context go unseen.
-    if (LogExtendedIfaceRequest(riid)) m_device->StopLeavingOut();
+    if (LogExtendedIfaceRequest(riid)) {
+        m_device->StopLeavingOut();
+        if (m_boneUploads) m_boneUploads->DisableNow(m_real);
+    }
     return m_real->QueryInterface(riid, ppvObject);
 }
 
@@ -283,7 +287,8 @@ HRESULT STDMETHODCALLTYPE ProxyContext::SetPrivateDataInterface(REFGUID guid, co
 void STDMETHODCALLTYPE ProxyContext::VSSetConstantBuffers(
     UINT StartSlot, UINT NumBuffers, ID3D11Buffer* const* ppConstantBuffers) {
     if (m_trackMud) m_trackMud->Flush(m_real);
-    m_real->VSSetConstantBuffers(StartSlot, NumBuffers, ppConstantBuffers);
+    m_real->VSSetConstantBuffers(StartSlot, NumBuffers,
+        BoneUploads::Binding(m_boneUploads, BoneUploads::VS, StartSlot, NumBuffers, ppConstantBuffers));
 }
 
 void STDMETHODCALLTYPE ProxyContext::PSSetShaderResources(
@@ -366,7 +371,10 @@ HRESULT STDMETHODCALLTYPE ProxyContext::Map(
     }
     if (MapType != D3D11_MAP_READ) m_upload.invalidate(pResource);
     if (m_trackMud) m_trackMud->BeforeMap(m_real, pResource);
-    HRESULT hr = m_real->Map(pResource, Subresource, MapType, MapFlags, pMappedResource);
+    HRESULT hr = S_OK;
+    if (!m_boneUploads || !m_boneUploads->Map(m_real, pResource, Subresource, MapType, MapFlags, pMappedResource, &hr)) {
+        hr = m_real->Map(pResource, Subresource, MapType, MapFlags, pMappedResource);
+    }
     if (m_isImmediate && SUCCEEDED(hr) && (MapType == D3D11_MAP_WRITE || MapType == D3D11_MAP_READ_WRITE) &&
         GetProxyConfig().losslessGpuOpt) {
         m_device->Uploads().Mapped(pResource, Subresource, pMappedResource);
@@ -399,13 +407,15 @@ void STDMETHODCALLTYPE ProxyContext::Unmap(ID3D11Resource* pResource, UINT Subre
     }
     if (m_isImmediate) m_device->Uploads().Unmapping(pResource, Subresource);
     if (m_trackMud && m_trackMud->Unmapping(m_real, pResource)) return;
+    if (m_boneUploads && m_boneUploads->Unmap(m_real, pResource, Subresource)) return;
     m_real->Unmap(pResource, Subresource);
 }
 
 void STDMETHODCALLTYPE ProxyContext::PSSetConstantBuffers(
     UINT StartSlot, UINT NumBuffers, ID3D11Buffer* const* ppConstantBuffers) {
     if (m_trackMud) m_trackMud->Flush(m_real);
-    m_real->PSSetConstantBuffers(StartSlot, NumBuffers, ppConstantBuffers);
+    m_real->PSSetConstantBuffers(StartSlot, NumBuffers,
+        BoneUploads::Binding(m_boneUploads, BoneUploads::PS, StartSlot, NumBuffers, ppConstantBuffers));
 }
 
 void STDMETHODCALLTYPE ProxyContext::IASetInputLayout(ID3D11InputLayout* pInputLayout) {
@@ -467,7 +477,8 @@ void STDMETHODCALLTYPE ProxyContext::DrawInstanced(
 void STDMETHODCALLTYPE ProxyContext::GSSetConstantBuffers(
     UINT StartSlot, UINT NumBuffers, ID3D11Buffer* const* ppConstantBuffers) {
     if (m_trackMud) m_trackMud->Flush(m_real);
-    m_real->GSSetConstantBuffers(StartSlot, NumBuffers, ppConstantBuffers);
+    m_real->GSSetConstantBuffers(StartSlot, NumBuffers,
+        BoneUploads::Binding(m_boneUploads, BoneUploads::GS, StartSlot, NumBuffers, ppConstantBuffers));
 }
 
 void STDMETHODCALLTYPE ProxyContext::GSSetShader(
@@ -737,6 +748,8 @@ void STDMETHODCALLTYPE ProxyContext::CopySubresourceRegion(
     ID3D11Resource* pDstResource, UINT DstSubresource, UINT DstX, UINT DstY, UINT DstZ,
     ID3D11Resource* pSrcResource, UINT SrcSubresource, const D3D11_BOX* pSrcBox) {
     if (m_trackMud) m_trackMud->Flush(m_real);
+    if (m_boneUploads) m_boneUploads->BeforeUse(m_real, pDstResource);
+    if (m_boneUploads) m_boneUploads->BeforeUse(m_real, pSrcResource);
     if (m_isImmediate) m_device->FlushTaa(m_real);
     if (m_isImmediate) m_device->ResourceWritten(pDstResource);
     m_upload.invalidate(pDstResource);
@@ -755,6 +768,8 @@ void STDMETHODCALLTYPE ProxyContext::CopySubresourceRegion(
 
 void STDMETHODCALLTYPE ProxyContext::CopyResource(ID3D11Resource* pDstResource, ID3D11Resource* pSrcResource) {
     if (m_trackMud) m_trackMud->Flush(m_real);
+    if (m_boneUploads) m_boneUploads->BeforeUse(m_real, pDstResource);
+    if (m_boneUploads) m_boneUploads->BeforeUse(m_real, pSrcResource);
     if (m_isImmediate) m_device->FlushTaa(m_real);
     if (m_isImmediate) m_device->ResourceWritten(pDstResource);
     m_upload.invalidate(pDstResource);
@@ -768,6 +783,7 @@ void STDMETHODCALLTYPE ProxyContext::UpdateSubresource(
     ID3D11Resource* pDstResource, UINT DstSubresource, const D3D11_BOX* pDstBox,
     const void* pSrcData, UINT SrcRowPitch, UINT SrcDepthPitch) {
     if (m_trackMud) m_trackMud->Flush(m_real);
+    if (m_boneUploads) m_boneUploads->BeforeUse(m_real, pDstResource);
     if (m_isImmediate) m_device->ResourceWritten(pDstResource);
     if (m_isImmediate) m_device->GradingCopy().BeforeUpdate(m_real, pDstResource);
     if (m_isImmediate) m_device->Uploads().Written(pDstResource);
@@ -790,6 +806,7 @@ void STDMETHODCALLTYPE ProxyContext::UpdateSubresource(
 void STDMETHODCALLTYPE ProxyContext::CopyStructureCount(
     ID3D11Buffer* pDstBuffer, UINT DstAlignedByteOffset, ID3D11UnorderedAccessView* pSrcView) {
     if (m_trackMud) m_trackMud->Flush(m_real);
+    if (m_boneUploads) m_boneUploads->BeforeUse(m_real, pDstBuffer);
     m_upload.invalidate(pDstBuffer);
     m_real->CopyStructureCount(pDstBuffer, DstAlignedByteOffset, pSrcView);
 }
@@ -855,8 +872,10 @@ void STDMETHODCALLTYPE ProxyContext::ExecuteCommandList(
     if (m_isImmediate) m_device->SceneryShadow().MarkAll();
     m_upload.invalidate();
     FlushOwnTankSSS();
+    if (m_boneUploads) m_boneUploads->BeforeAnyUse(m_real);
     m_real->ExecuteCommandList(pCommandList, RestoreContextState);
     if (!RestoreContextState) {
+        if (m_boneUploads) m_boneUploads->StateCleared();
         if (m_trackMud) m_trackMud->BindShader(m_device->Real(), m_real, nullptr);
         if (m_trackBlur) m_trackBlur->BindShader(nullptr);
         if (m_isImmediate) m_device->EmptyPasses().EndFrame(m_real);
@@ -889,7 +908,8 @@ void STDMETHODCALLTYPE ProxyContext::HSSetSamplers(
 void STDMETHODCALLTYPE ProxyContext::HSSetConstantBuffers(
     UINT StartSlot, UINT NumBuffers, ID3D11Buffer* const* ppConstantBuffers) {
     if (m_trackMud) m_trackMud->Flush(m_real);
-    m_real->HSSetConstantBuffers(StartSlot, NumBuffers, ppConstantBuffers);
+    m_real->HSSetConstantBuffers(StartSlot, NumBuffers,
+        BoneUploads::Binding(m_boneUploads, BoneUploads::HS, StartSlot, NumBuffers, ppConstantBuffers));
 }
 
 void STDMETHODCALLTYPE ProxyContext::DSSetShaderResources(
@@ -910,7 +930,8 @@ void STDMETHODCALLTYPE ProxyContext::DSSetSamplers(
 void STDMETHODCALLTYPE ProxyContext::DSSetConstantBuffers(
     UINT StartSlot, UINT NumBuffers, ID3D11Buffer* const* ppConstantBuffers) {
     if (m_trackMud) m_trackMud->Flush(m_real);
-    m_real->DSSetConstantBuffers(StartSlot, NumBuffers, ppConstantBuffers);
+    m_real->DSSetConstantBuffers(StartSlot, NumBuffers,
+        BoneUploads::Binding(m_boneUploads, BoneUploads::DS, StartSlot, NumBuffers, ppConstantBuffers));
 }
 
 void STDMETHODCALLTYPE ProxyContext::CSSetShaderResources(
@@ -939,12 +960,14 @@ void STDMETHODCALLTYPE ProxyContext::CSSetSamplers(
 void STDMETHODCALLTYPE ProxyContext::CSSetConstantBuffers(
     UINT StartSlot, UINT NumBuffers, ID3D11Buffer* const* ppConstantBuffers) {
     if (m_trackMud) m_trackMud->Flush(m_real);
-    m_real->CSSetConstantBuffers(StartSlot, NumBuffers, ppConstantBuffers);
+    m_real->CSSetConstantBuffers(StartSlot, NumBuffers,
+        BoneUploads::Binding(m_boneUploads, BoneUploads::CS, StartSlot, NumBuffers, ppConstantBuffers));
 }
 
 void STDMETHODCALLTYPE ProxyContext::VSGetConstantBuffers(
     UINT StartSlot, UINT NumBuffers, ID3D11Buffer** ppConstantBuffers) {
     m_real->VSGetConstantBuffers(StartSlot, NumBuffers, ppConstantBuffers);
+    if (m_boneUploads) m_boneUploads->Bound(NumBuffers, ppConstantBuffers);
 }
 
 void STDMETHODCALLTYPE ProxyContext::PSGetShaderResources(
@@ -970,6 +993,7 @@ void STDMETHODCALLTYPE ProxyContext::VSGetShader(
 void STDMETHODCALLTYPE ProxyContext::PSGetConstantBuffers(
     UINT StartSlot, UINT NumBuffers, ID3D11Buffer** ppConstantBuffers) {
     m_real->PSGetConstantBuffers(StartSlot, NumBuffers, ppConstantBuffers);
+    if (m_boneUploads) m_boneUploads->Bound(NumBuffers, ppConstantBuffers);
 }
 
 void STDMETHODCALLTYPE ProxyContext::IAGetInputLayout(ID3D11InputLayout** ppInputLayout) {
@@ -989,6 +1013,7 @@ void STDMETHODCALLTYPE ProxyContext::IAGetIndexBuffer(
 void STDMETHODCALLTYPE ProxyContext::GSGetConstantBuffers(
     UINT StartSlot, UINT NumBuffers, ID3D11Buffer** ppConstantBuffers) {
     m_real->GSGetConstantBuffers(StartSlot, NumBuffers, ppConstantBuffers);
+    if (m_boneUploads) m_boneUploads->Bound(NumBuffers, ppConstantBuffers);
 }
 
 void STDMETHODCALLTYPE ProxyContext::GSGetShader(
@@ -1120,6 +1145,7 @@ void STDMETHODCALLTYPE ProxyContext::HSGetSamplers(
 void STDMETHODCALLTYPE ProxyContext::HSGetConstantBuffers(
     UINT StartSlot, UINT NumBuffers, ID3D11Buffer** ppConstantBuffers) {
     m_real->HSGetConstantBuffers(StartSlot, NumBuffers, ppConstantBuffers);
+    if (m_boneUploads) m_boneUploads->Bound(NumBuffers, ppConstantBuffers);
 }
 
 void STDMETHODCALLTYPE ProxyContext::DSGetShaderResources(
@@ -1140,6 +1166,7 @@ void STDMETHODCALLTYPE ProxyContext::DSGetSamplers(
 void STDMETHODCALLTYPE ProxyContext::DSGetConstantBuffers(
     UINT StartSlot, UINT NumBuffers, ID3D11Buffer** ppConstantBuffers) {
     m_real->DSGetConstantBuffers(StartSlot, NumBuffers, ppConstantBuffers);
+    if (m_boneUploads) m_boneUploads->Bound(NumBuffers, ppConstantBuffers);
 }
 
 void STDMETHODCALLTYPE ProxyContext::CSGetShaderResources(
@@ -1165,6 +1192,7 @@ void STDMETHODCALLTYPE ProxyContext::CSGetSamplers(
 void STDMETHODCALLTYPE ProxyContext::CSGetConstantBuffers(
     UINT StartSlot, UINT NumBuffers, ID3D11Buffer** ppConstantBuffers) {
     m_real->CSGetConstantBuffers(StartSlot, NumBuffers, ppConstantBuffers);
+    if (m_boneUploads) m_boneUploads->Bound(NumBuffers, ppConstantBuffers);
 }
 
 void STDMETHODCALLTYPE ProxyContext::ClearState() {
@@ -1184,6 +1212,7 @@ void STDMETHODCALLTYPE ProxyContext::ClearState() {
     if (m_isImmediate) m_device->SceneryShadow().StateCleared();
     if (m_isImmediate) m_device->SkyLight().BindShader(nullptr);
     if (m_isImmediate) m_device->ShadingUpscale().BindShader(nullptr);
+    if (m_boneUploads) m_boneUploads->StateCleared();
     m_real->ClearState();
 }
 

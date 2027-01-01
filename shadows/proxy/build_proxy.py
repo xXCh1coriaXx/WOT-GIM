@@ -1563,6 +1563,27 @@ def run_query_poll_test(out_dll: Path, out_test: Path) -> None:
                 env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
 
 
+def run_bone_uploads_test(out_dll: Path, out_test: Path, _client: Path | None = None, *, bench: bool = False) -> None:
+    """The GPU and the game must read the same constants with and without SpreadBoneUploads."""
+    if not bench:
+        print("--- Running bone upload test (stock, spread) ---")
+    for on in (0, 1, 0, 1) if bench else (0, 1):
+        with TemporaryDirectory(prefix="eu_shadow_proxy_bones_") as tmp_dir:
+            tmp = Path(tmp_dir)
+            shutil.copy2(out_dll, tmp / "d3d11.dll")
+            shutil.copy2(out_test, tmp / "test_proxy.exe")
+            (tmp / "eu_shadow_proxy.ini").write_text(f"[ShadowProxy]\nEnabled=1\nSpreadBoneUploads={on}\nLogLevel=1\n", encoding="ascii")
+            command = [str(tmp / "test_proxy.exe"), "--check-bone-uploads", str(on + 2 * bench)]
+            env = {**os.environ, "EU_SHADOW_PROXY_TEST": "1"}
+            if bench:
+                subprocess.run(command, env=env, cwd=tmp, check=True)  # shows the time
+            else:
+                run_cmd(command, env=env, cwd=tmp)
+            log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
+            if f"SpreadBoneUploads={on}" not in log or ("SpreadBoneUploads: 8 copies" in log) != bool(on):
+                raise RuntimeError("Proxy did not log the bone upload setting or its copies")
+
+
 def run_hardware_tests(out_dll: Path, out_test: Path, client: Path, wanted: str) -> None:
     """The picture tests again on a graphics card of this PC ("1" = the default one, or part of its name), whose driver may round differently from the software renderer."""
     os.environ["EU_SHADOW_PROXY_TEST_HARDWARE"] = wanted
@@ -1574,7 +1595,7 @@ def run_hardware_tests(out_dll: Path, out_test: Path, client: Path, wanted: str)
         vendor, name = card.stdout.strip().split(" ", 1)
         print(f"--- Picture tests on {name} ---")
         errors = []
-        for test in (run_empty_pass_test, run_fast_surfaces_test, run_patches_test, run_tank_probe_test, run_water_skip_test, run_sky_light_test, run_shading_upscale_test, run_copies_test, run_scenery_shadow_test, run_tank_shadow_test, lambda *a: run_vendor_picture_tests(*a, int(vendor))):
+        for test in (run_bone_uploads_test, run_empty_pass_test, run_fast_surfaces_test, run_patches_test, run_tank_probe_test, run_water_skip_test, run_sky_light_test, run_shading_upscale_test, run_copies_test, run_scenery_shadow_test, run_tank_shadow_test, lambda *a: run_vendor_picture_tests(*a, int(vendor))):
             try:
                 test(out_dll, out_test, client)
             except RuntimeError as err:
@@ -1588,6 +1609,7 @@ def run_hardware_tests(out_dll: Path, out_test: Path, client: Path, wanted: str)
 
 def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
     run_query_poll_test(out_dll, out_test)
+    run_bone_uploads_test(out_dll, out_test)
     run_cinema_test(out_dll, out_test, client)
     run_cinema_test(out_dll, out_test, client, overrides=True)
     run_own_tank_sss_test(out_dll, out_test)
@@ -1874,6 +1896,7 @@ def main() -> None:
     parser.add_argument("--skip-tests", action="store_true", help="skip automated WARP tests")
     parser.add_argument("--hardware", nargs="?", const="1", metavar="CARD",
                         help="also compare the test pictures on this PC's graphics card, or on the one with CARD in its name")
+    parser.add_argument("--bench-bones", action="store_true", help="measure the bone uploads on this PC's graphics card with SpreadBoneUploads off and on")
     parser.add_argument("--shaders-only", type=Path, metavar="FOLDER", help="Export DXBC without building the DLL")
     args = parser.parse_args()
     if args.shaders_only and (args.install or args.uninstall or args.overwrite_ini):
@@ -1897,6 +1920,10 @@ def main() -> None:
             run_warp_tests(out_dll, out_test, client)
         if args.hardware:
             run_hardware_tests(out_dll, out_test, client, args.hardware)
+
+        if args.bench_bones:
+            os.environ["EU_SHADOW_PROXY_TEST_HARDWARE"] = args.hardware or "1"
+            run_bone_uploads_test(out_dll, out_test, bench=True)
 
         if args.install:
             install_proxy(client, out_dll, out_ini, overwrite_ini=args.overwrite_ini)

@@ -188,6 +188,7 @@ HRESULT STDMETHODCALLTYPE ProxyDevice::CreateBuffer(
     const D3D11_SUBRESOURCE_DATA* pInitialData,
     ID3D11Buffer** ppBuffer) {
     HRESULT hr = m_real->CreateBuffer(pDesc, pInitialData, ppBuffer);
+    if (GetProxyConfig().spreadBoneUploads && SUCCEEDED(hr) && pDesc && ppBuffer && *ppBuffer) m_boneUploads.Created(*pDesc, *ppBuffer);
     if (!g_binaryPatchAActive && SUCCEEDED(hr) && pDesc &&
         (pDesc->BindFlags & D3D11_BIND_CONSTANT_BUFFER) &&
         pDesc->ByteWidth == kPerViewCbSize &&
