@@ -72,6 +72,7 @@ _OBB_STRUCT = struct.Struct('<16f')
 _TIMESTAMP_STRUCT = struct.Struct('<Q')
 _ZERO_OBB = (0.0,) * SHM_FLOATS_PER_OBB
 _HEARTBEAT_MS = 250
+_INF = float('inf')
 _basis_axes = None
 
 
@@ -116,52 +117,43 @@ def merge_bounds(bounds_a, bounds_b):
     )
 
 
-def _normalize3(x, y, z):
+def _normalize3(v):
+    x, y, z = v
     length = math.sqrt(x * x + y * y + z * z)
-    if length <= 1e-6 or not _is_finite(length):
+    if not 1e-6 < length < _INF:  # also false for NaN
         return None
     inv = 1.0 / length
     return (x * inv, y * inv, z * inv, length)
 
 
-def build_obb_floats(origin, basis_x, basis_y, basis_z, bmin, bmax, pad_neg, pad_pos):
+def padded_box(bmin, bmax, pad_neg, pad_pos):
+    """(centre, half size) of padded bounds in the part's local space. Changes only with the model."""
+    lo = [bmin[i] - pad_neg[i] for i in range(3)]
+    hi = [bmax[i] + pad_pos[i] for i in range(3)]
+    return (tuple(0.5 * (lo[i] + hi[i]) for i in range(3)),
+            tuple(max(0.05, 0.5 * (hi[i] - lo[i])) for i in range(3)))
+
+
+def place_box(origin, basis_x, basis_y, basis_z, box):
     """Build 16-float OBB payload: center.xyz/0, axisX.xyz/(1/hx), axisY.xyz/(1/hy), axisZ.xyz/(1/hz)."""
-    min_x = bmin[0] - pad_neg[0]
-    min_y = bmin[1] - pad_neg[1]
-    min_z = bmin[2] - pad_neg[2]
-    max_x = bmax[0] + pad_pos[0]
-    max_y = bmax[1] + pad_pos[1]
-    max_z = bmax[2] + pad_pos[2]
-
-    lcx = 0.5 * (min_x + max_x)
-    lcy = 0.5 * (min_y + max_y)
-    lcz = 0.5 * (min_z + max_z)
-
-    hx = max(0.05, 0.5 * (max_x - min_x))
-    hy = max(0.05, 0.5 * (max_y - min_y))
-    hz = max(0.05, 0.5 * (max_z - min_z))
-
-    nx = _normalize3(basis_x[0], basis_x[1], basis_x[2])
-    ny = _normalize3(basis_y[0], basis_y[1], basis_y[2])
-    nz = _normalize3(basis_z[0], basis_z[1], basis_z[2])
+    nx = _normalize3(basis_x)
+    ny = _normalize3(basis_y)
+    nz = _normalize3(basis_z)
     if nx is None or ny is None or nz is None:
         return None
 
+    (lcx, lcy, lcz), (hx, hy, hz) = box
     cx = origin[0] + lcx * basis_x[0] + lcy * basis_y[0] + lcz * basis_z[0]
     cy = origin[1] + lcx * basis_x[1] + lcy * basis_y[1] + lcz * basis_z[1]
     cz = origin[2] + lcx * basis_x[2] + lcy * basis_y[2] + lcz * basis_z[2]
-    if not (_is_finite(cx) and _is_finite(cy) and _is_finite(cz)):
+    if not (-_INF < cx < _INF and -_INF < cy < _INF and -_INF < cz < _INF):
         return None
-
-    inv_hx = 1.0 / (hx * nx[3])
-    inv_hy = 1.0 / (hy * ny[3])
-    inv_hz = 1.0 / (hz * nz[3])
 
     return (
         cx, cy, cz, 0.0,
-        nx[0], nx[1], nx[2], inv_hx,
-        ny[0], ny[1], ny[2], inv_hy,
-        nz[0], nz[1], nz[2], inv_hz,
+        nx[0], nx[1], nx[2], 1.0 / (hx * nx[3]),
+        ny[0], ny[1], ny[2], 1.0 / (hy * ny[3]),
+        nz[0], nz[1], nz[2], 1.0 / (hz * nz[3]),
     )
 
 
@@ -280,19 +272,19 @@ def _read_part_bounds(cm, app, part_idx):
 
 # Part bounds and node handles in each part's local space only change with the model: cache them
 # so the per-frame tick costs 3 node matrix reads instead of bound queries, node lookups and 8 point transforms.
-_bounds_cache = {'cm': None, 'bounds': None, 'nodes': None}
+_bounds_cache = {'cm': None, 'boxes': None, 'nodes': None}
 
 
 def _clear_bounds_cache():
     _bounds_cache['cm'] = None
-    _bounds_cache['bounds'] = None
+    _bounds_cache['boxes'] = None
     _bounds_cache['nodes'] = None
 
 
-def _local_part_bounds(cm, app):
-    """(hull+chassis bounds in hull space, turret bounds, gun bounds) for this compound model."""
-    if _bounds_cache['cm'] is cm and _bounds_cache['bounds'] is not None:
-        return _bounds_cache['bounds']
+def _local_part_boxes(cm, app):
+    """Padded (hull+chassis in hull space, turret, gun) boxes for this compound model."""
+    if _bounds_cache['cm'] is cm and _bounds_cache['boxes'] is not None:
+        return _bounds_cache['boxes']
     hull_bounds = _read_part_bounds(cm, app, 1)
     chassis_bounds = _read_part_bounds(cm, app, 0)
     if chassis_bounds is not None:
@@ -309,15 +301,16 @@ def _local_part_bounds(cm, app):
                 hull_bounds = merge_bounds(hull_bounds, chassis_bounds)
         else:
             hull_bounds = merge_bounds(hull_bounds, chassis_bounds)
-    bounds = (
-        hull_bounds or _FALLBACK_BOUNDS['Hull'],
-        _read_part_bounds(cm, app, 2) or _FALLBACK_BOUNDS['Turret'],
-        _read_part_bounds(cm, app, 3) or _FALLBACK_BOUNDS['Gun'],
-    )
+    bounds = {'Hull': hull_bounds, 'Turret': _read_part_bounds(cm, app, 2), 'Gun': _read_part_bounds(cm, app, 3)}
+    boxes = []
+    for part in ('Hull', 'Turret', 'Gun'):
+        bmin, bmax = bounds[part] or _FALLBACK_BOUNDS[part]
+        pad_neg, pad_pos = PART_PADDING[part]
+        boxes.append(padded_box(bmin, bmax, pad_neg, pad_pos))
     _bounds_cache['cm'] = cm
-    _bounds_cache['bounds'] = bounds
+    _bounds_cache['boxes'] = boxes
     _bounds_cache['nodes'] = None
-    return bounds
+    return boxes
 
 
 def extract_vehicle_obbs(veh):
@@ -330,7 +323,7 @@ def extract_vehicle_obbs(veh):
         return []
 
     try:
-        part_bounds = _local_part_bounds(cm, app)
+        boxes = _local_part_boxes(cm, app)
     except Exception:
         return []
 
@@ -345,19 +338,13 @@ def extract_vehicle_obbs(veh):
             _bounds_cache['nodes'] = (hull_node, turret_node, gun_node)
     if hull_node is None:
         hull_node = getattr(cm, 'matrix', None) or getattr(veh, 'matrix', None)
-    parts = (
-        ('Hull', hull_node, part_bounds[0]),
-        ('Turret', turret_node, part_bounds[1]),
-        ('Gun', gun_node, part_bounds[2]),
-    )
     obbs = []
-    for part_name, node, bounds in parts:
+    for node, box in zip((hull_node, turret_node, gun_node), boxes):
         if node is None:
             continue
         try:
             origin, bx, by, bz = _matrix_basis(Math.Matrix(node))
-            pad_neg, pad_pos = PART_PADDING[part_name]
-            obb = build_obb_floats(origin, bx, by, bz, bounds[0], bounds[1], pad_neg, pad_pos)
+            obb = place_box(origin, bx, by, bz, box)
             if obb is not None:
                 obbs.append(obb)
         except Exception:

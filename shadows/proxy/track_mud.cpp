@@ -939,6 +939,7 @@ void Pass::Report(ID3D11Device* device, uint32_t now) {
     if (!m_state) {
         m_state = new State(device);
         m_state->uploadHere = (device->GetCreationFlags() & D3D11_CREATE_DEVICE_SINGLETHREADED) != 0;
+        m_state->EnsurePipeline();  // ahead of the first tank in battle; a failure is acted on there
     }
     if (static_cast<int32_t>(now - m_nextReportMs) < 0) return;
     m_nextReportMs = now + kReportMs;

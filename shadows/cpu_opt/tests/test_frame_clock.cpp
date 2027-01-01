@@ -2,6 +2,8 @@
 #include "../src/frame_tracker.cpp"
 #include <cassert>
 
+unsigned long long GetDeferredHudUpdates() { return 0; }
+
 int main() {
     g_renderTid = GetCurrentThreadId();
     g_invFreqMs = 0.001;

@@ -1211,6 +1211,31 @@ def run_tank_probe_test(out_dll: Path, out_test: Path, client: Path) -> None:
     print("[PASS] tank probe: the compute versions give the drawn version's grid")
 
 
+def run_probe_warmup_test(out_dll: Path, out_test: Path, client: Path) -> None:
+    """The tank probe's shaders and textures must be made before the first zoom, not in the middle of a battle."""
+    from shadows.effect import extract_stages  # noqa: PLC0415
+
+    with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg, \
+         ZipFile(BytesIO(pkg.read("shaders/auxiliary/hierarchical_z.10.dx11.fxo"))) as fxo:
+        pyramid = extract_stages(fxo.read("effect"))[8]
+    for focus in (1, 0):
+        with TemporaryDirectory(prefix="eu_shadow_proxy_warmup_") as tmp_dir:
+            tmp = Path(tmp_dir)
+            shutil.copy2(out_dll, tmp / "d3d11.dll")
+            shutil.copy2(out_test, tmp / "test_proxy.exe")
+            (tmp / "pyramid.dxbc").write_bytes(pyramid)
+            (tmp / "eu_shadow_proxy.ini").write_text(
+                f"[ShadowProxy]\nEnabled=1\nSniperShadowFocus={focus}\nLogLevel=2\n", encoding="ascii")
+            run_cmd([str(tmp / "test_proxy.exe"), "--check-probe-warmup", str(tmp / "pyramid.dxbc")],
+                    env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+            log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
+            if ("Depth pyramid PS registered" in log) != bool(focus):
+                raise RuntimeError("Proxy did not recognise the depth pyramid shader, or looked for it while off")
+            if ("Sniper focus: tank probe ready" in log) != bool(focus):
+                raise RuntimeError("The tank probe was not ready before the first zoom, or was made while off")
+    print("[PASS] tank probe: ready before the first zoom")
+
+
 def is_vertex_shader(code: bytes) -> bool:
     """From the version word that opens a DXBC file's program."""
     start = max(code.find(b"SHDR"), code.find(b"SHEX"))
@@ -1404,6 +1429,12 @@ def run_scenery_shadow_test(out_dll: Path, out_test: Path, client: Path) -> None
         # At least once per atlas: it starts, the sun comes out, and the shadows return.
         if any(log.count(f"Scenery shadow shortcut: {word}") < 2 for word in ("on", "left out", "used")):
             raise RuntimeError("The scenery shadow shortcut did not run, or did not follow the light")
+        # "used" ends a time without the shortcut, when the game's draws into the atlas must not be repeated.
+        repeats = {word: [int(n) for n in re.findall(rf"shortcut: {word}, \d+% dark, (\d+) draws repeated", log)]
+                   for word in ("left out", "used")}
+        print(f"Atlas draws repeated with the shortcut {repeats['left out']}, without it {repeats['used']}")
+        if any(repeats["used"]) or not any(repeats["left out"]):
+            raise RuntimeError("Draws into the scenery atlas were repeated for a shortcut that is left out, or never")
         # Also test the AMD filter-only replacement on both atlas details (no highest-depth pass).
         (tmp / "eu_shadow_proxy.log").unlink(missing_ok=True)
         run_cmd([str(tmp / "test_proxy.exe"), "--check-scenery-shadow", str(tmp), *vendor_option("amd")],
@@ -1464,9 +1495,13 @@ def run_track_mud_test(out_dll: Path, out_test: Path) -> None:
                 if log_path.exists() != bool(on) or (on and "[L1]" in log_path.read_text(encoding="ascii")):
                     raise RuntimeError("Without diagnostic logs only track mud's status may be logged, and only while it is on")
                 return
+            log = log_path.read_text(encoding="ascii")
+            # Made with the pass (login screen), not at the first tank drawn in battle.
+            first_report = log.replace("Track mud status: started", "", 1).partition("Track mud status:")[0]
+            if on and "Track mud: pipeline ready" not in first_report:
+                raise RuntimeError("Track mud's shaders were not made ahead of the first tank")
             if expected == 3:
                 return
-            log = log_path.read_text(encoding="ascii")
             if f"TrackMud={on}" not in log:
                 raise RuntimeError("Proxy did not log the TrackMud setting")
             if any((f"Track mud: {kind} vertex shader found" in log) != bool(on) for kind in ("track", "wheel")):
@@ -1554,6 +1589,7 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
     run_fast_surfaces_test(out_dll, out_test, client)
     run_patches_test(out_dll, out_test, client)
     run_tank_probe_test(out_dll, out_test, client)
+    run_probe_warmup_test(out_dll, out_test, client)
     run_water_skip_test(out_dll, out_test, client)
     run_sky_light_test(out_dll, out_test, client)
     run_shading_upscale_test(out_dll, out_test, client)

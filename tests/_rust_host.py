@@ -93,6 +93,9 @@ class RustHostServer:
         env = dict(os.environ)
         env["PYTHONIOENCODING"] = "utf-8"
         env["WOT_GIM_DATA_DIR"] = self.data_dir
+        # The host's caches and garage snapshot are under LOCALAPPDATA: a rescan or restart
+        # in a test would delete the ones of the installed app.
+        env["LOCALAPPDATA"] = self.data_dir
         env["WOT_GIM_PYTHON"] = sys.executable
         if self.game_dir:
             env["WOT_GAME_DIR"] = self.game_dir
