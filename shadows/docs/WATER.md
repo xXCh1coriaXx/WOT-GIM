@@ -34,10 +34,10 @@ Shipped to new, water pixels only. Flicker: frame-to-frame change after TAA over
 ## Froth and wakes around tanks
 
 - The game keeps a height (x, metres) and foam (y) field of the wakes, in three cascades. y was 0 in both captures: no foam of its own around the tank. `churn` comes from the height instead, up or down, so froth, stirred-up mud and ripples fade with the wake.
-- Froth is procedural: noise drawn out along the wake, closed where there is much of it, threads where there is little. It follows steep wakes and, less, their height. Depth probes for whatever stands out of the water gave it a hard, ragged edge beside the tracks. Cells as holes or bubbles always looked like leopard spots.
-- Judge its brightness only behind the game's own exposure and tone mapping. The first version was tuned on the HDR target scaled and clipped to sRGB, where an albedo above .17 clipped; in game .05 to .17 is grey-beige, like wet sand. A moving tank's wake is also far higher and steeper than in the two still captures, so froth and mud covered all of it.
+- Froth is procedural: noise drawn out along the wake, closed where there is much of it, threads where there is little. It follows steep wakes. Depth probes for things in the water gave it a hard, ragged edge beside the tracks; cells looked like leopard spots.
+- Judge brightness only behind the game's exposure and tone mapping, on a moving tank: tuned on the clipped HDR target and a still one, froth was grey mud in game.
 - Rings follow the logarithm of the wake's height, so they stay evenly spaced, and run outward.
-- Away from a wake every pixel is the same as before. Cost with a wake in view: +0.034 ms over 0.28 (DASX, tank close) and +0.017 over 0.19 (FDASX), 1440p, RX 9070 XT.
+- Away from a wake every pixel is the same as before. Cost with a moving tank's wake in view: +0.08 ms over 0.36 and 0.43 (two frames, 1440p, RX 9070 XT).
 - With only the water moving (1/20 s, no TAA), jumping pixels: 7512 before, 7431 now (DASX); 93 and 272 (FDASX) of 691,200.
 - Only two variants were drawn (DASX and FDASX): one tank in the shallows, the other leaving the river. The wake itself stands still in a capture.
 
@@ -56,7 +56,7 @@ Shipped to new, water pixels only. Flicker: frame-to-frame change after TAA over
 - Wet line: paint is wet below `level * (1.5 + .25 * dirt texture)` of the tank's height. Above level .22 it rises faster, so deep water reaches turret and gun; decks dry last. After 2.4 m of water: .76, 7 s later .60, 14 s .50, 22 s .40.
 - One level per tank and no history: `pour` (above .6) and `dryness` come from depth (z) below the lingering level (w). Standing in water has neither.
 - Runs follow ridges of a tiling height of water and start below occluded paint uphill. While it pours, waves travel down the same paths. Drying leaves islands: low places, seams and the strongest runs last.
-- The glint of the sun: where a stream's edge, or wet track, should mirror it, the normal turns to halfway between sun and camera, and the game lights it. It has to swell and fade along the run: with a cutoff and a plateau it was dozens of flat grey slivers in game, like chipped paint. As added albedo it also shone in shadows. Code in branches not taken still costs time here: registers and roots.
+- The glint of the sun: where a stream's edge, or wet track, should mirror it, the normal turns to halfway between sun and camera, and the game lights it. It must swell and fade along the run: with a cutoff it looked like chipped paint. As added albedo it shone in shadows. Code in branches not taken still costs time here: registers and roots.
 - Wheels and tracks (`is_chassis`) only get dark and glossy, with sun on their edges. Turrets in a skinned effect without `_colourised` get that too.
 - `wet_textures.py` writes the height of water to the empty blue channel of `Dirt2NM.dds` and `Dirt3NM.dds`, RGBA8 instead of BC3: +4.2 MB each in the package and +4.2 MB of video memory per map.
 - Creeping drops: one row per 11 cm, three fixed speeds by steepness, as a smooth speed shifts them all at once. Still drops: a grid of 1.4 to 5.6 cm that grows with distance, flat, or they look like rivets.
@@ -64,4 +64,4 @@ Shipped to new, water pixels only. Flicker: frame-to-frame change after TAA over
 - Shaders with a shorter wet block only get the wet line. `PBS_tank_gdr` and `*preview*` stay stock. Shader Model 4.0 programs become 5.0.
 - Cost, all tank draws, one tank, 1440p, RX 9070 XT: ford +0.014 ms over 0.22, drying +0.029, deep +0.031, 15 s after leaving +0.034, the first seconds +0.038.
 - Track mud (GFX-017) scales x and y of `g_dirtWetParams`; this reads z and w.
-- The offline pictures of two captures misled: no exposure, tone mapping or sharpening of the game, one light and a nearly still tank. Judge in game, or on a capture replayed through the whole frame.
+- Judge in game or on a whole replayed frame: offline pictures had one light and a nearly still tank.
