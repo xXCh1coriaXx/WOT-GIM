@@ -57,7 +57,7 @@ WIN64_FILES = ("WorldOfTanks.exe", "version.dll", "wot_cpu_opt.ini", "d3d11.dll"
                "eu_shadow_track_mud.bin") + RUN_FILES
 SWITCHES = ("TimerRes05ms", "DisableEcoQoS", "ProcessPriority", "ThreadPriority", "Mmcss", "PinMainRender",
             "PinTbbWorkers", "TbbOptimize", "PythonGcOpt", "PythonEnterOpt", "MarkerIdleOpt", "MarkerHealthOpt",
-            "PythonRefOpt", "UiPaceOpt", "UiHiddenOpt")
+            "PythonRefOpt", "PythonCacheOpt", "UiPaceOpt", "UiHiddenOpt")
 BATTLE_START = re.compile(r"^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+)\].*log battle loading finished", re.M)
 METRICS = ("low1_fps", "low01_fps", "over7", "over12", "cpu_ms", "cpu_p99_ms", "main_ms", "main_p99_ms",
            "render_ms", "core_ms", "gpu_ms", "frame_ms", "cpu_speed", "gpu_mhz")

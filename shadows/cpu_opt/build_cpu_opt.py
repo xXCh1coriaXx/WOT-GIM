@@ -199,7 +199,7 @@ def run_py_patch_test(zig: Path, tmp: Path, py27: Path) -> None:
     binary = tmp / "test_py_patch.exe"
     run_cmd([str(zig), "c++", "-target", "x86_64-windows-gnu", "-O2", str(TESTS_DIR / "test_py_patch.cpp"),
              str(SRC_DIR / "py_patch.cpp"), "-o", str(binary)], cwd=PROJECT_DIR)
-    for mode in ("-", "r"):
+    for mode in ("-", "r", "c", "rc"):
         run_cmd([str(binary), str(py27), mode], cwd=tmp)
     print("[PASS] test_py_patch")
 

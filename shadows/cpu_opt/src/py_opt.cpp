@@ -904,15 +904,15 @@ const char* GetPythonOptimizerScript() {
 
 void InitPythonPatches() {
     const CpuOptConfig& cfg = GetCpuOptConfig();
-    if (!cfg.pythonRefOpt || !IsExpectedWotExe(nullptr)) return;
+    if ((!cfg.pythonRefOpt && !cfg.pythonCacheOpt) || !IsExpectedWotExe(nullptr)) return;
     HMODULE hPy = GetModuleHandleW(L"python27.dll");
     const auto isInitialized = hPy ? reinterpret_cast<int (*)()>(GetProcAddress(hPy, "Py_IsInitialized")) : nullptr;
     if (!isInitialized || isInitialized()) {
         OptLog(1, "Python patches skipped: python27.dll not loaded or already running");
         return;
     }
-    const PyPatchResult r = PatchPython(reinterpret_cast<uint8_t*>(hPy));
-    OptLog(1, "Python patches: known=%d ref_calls_removed=%d", r.known, r.refCalls);
+    const PyPatchResult r = PatchPython(reinterpret_cast<uint8_t*>(hPy), cfg.pythonRefOpt, cfg.pythonCacheOpt);
+    OptLog(1, "Python patches: known=%d ref_calls_removed=%d large_method_cache=%d", r.known, r.refCalls, r.cache);
 }
 
 void InitPythonOptimizer() {

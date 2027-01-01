@@ -1,4 +1,4 @@
-// Runs the client's own python27.dll before and after the patch. Usage: test_py_patch <python27.dll> <mode>
+// Runs the client's own python27.dll before and after the patches. Usage: test_py_patch <python27.dll> <mode>
 #include "../src/py_patch.h"
 #include <windows.h>
 #include <stdio.h>
@@ -52,7 +52,7 @@ del e; assert died == [1]
 
 int main(int argc, char** argv) {
     if (argc != 3) return 2;
-    const bool ref = strchr(argv[2], 'r');
+    const bool ref = strchr(argv[2], 'r'), cache = strchr(argv[2], 'c');
     HMODULE mod = LoadLibraryA(argv[1]);
     CHECK(mod);
     auto* py = reinterpret_cast<uint8_t*>(mod);
@@ -73,25 +73,23 @@ int main(int argc, char** argv) {
     for (uint32_t at : {0u, 0x9c2e3u, size - 32}) {
         const uint8_t was = py[text + at];
         poke(py + text + at, was ^ 1);
-        const auto r = PatchPython(py);
+        const auto r = PatchPython(py, true, true);
         poke(py + text + at, was);
-        CHECK(!r.known && !r.refCalls && same());
+        CHECK(!r.known && !r.refCalls && !r.cache && same());
     }
     auto setHooks = reinterpret_cast<void (*)(void* const*)>(proc("BW_Py_setHooks"));
     void* hooks[15] = {};
     for (int i = 0; i < 15; ++i) {
         hooks[i] = py;
         setHooks(hooks);
-        CHECK(!PatchPython(py).known && same());
+        CHECK(!PatchPython(py, true, true).known && same());
         hooks[i] = nullptr;
     }
     setHooks(hooks);
 
-    if (ref) {
-        const auto r = PatchPython(py);
-        CHECK(r.known && r.refCalls == 7256);
-    }
-    // Exactly the calls of the two hooks are gone, and nothing else changed.
+    const auto r = PatchPython(py, ref, cache);
+    CHECK(r.known && r.refCalls == (ref ? 7256 : 0) && r.cache == cache);
+    // Exactly the calls of the two hooks are gone, and nothing but the cache references changed besides.
     const uint8_t nop[5] = {0x0f, 0x1f, 0x44, 0, 0};
     int others = 0;
     for (uint32_t i = 0; i < size;) {
@@ -106,7 +104,8 @@ int main(int argc, char** argv) {
             ++i;
         }
     }
-    CHECK(others == 0);
+    CHECK(!memcmp(py + 0x9d2e4, py + 0x9d3f1, 4));  // lookups search where results are stored
+    CHECK(cache ? others > 0 && others <= 28 : others == 0);
     MEMORY_BASIC_INFORMATION info;
     VirtualQuery(py + text, &info, sizeof(info));
     CHECK(info.Protect == PAGE_EXECUTE_READ);
@@ -115,6 +114,10 @@ int main(int argc, char** argv) {
         *reinterpret_cast<int*>(proc(flag)) = 1;
     reinterpret_cast<void (*)(int)>(proc("Py_InitializeEx"))(0);
     CHECK(!reinterpret_cast<int (*)(const char*)>(proc("PyRun_SimpleString"))(kWork));
+    // The stock table is in use exactly when it was not replaced.
+    bool used = false;
+    for (uint32_t i = 0; i < 4096 * 24; ++i) used |= py[0x5283d0 + i] != 0;
+    CHECK(used != cache);
     reinterpret_cast<void (*)()>(proc("Py_Finalize"))();
     return 0;
 }
