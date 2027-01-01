@@ -1471,9 +1471,13 @@ def run_track_mud_test(out_dll: Path, out_test: Path) -> None:
                 if log_path.exists() != bool(on) or (on and "[L1]" in log_path.read_text(encoding="ascii")):
                     raise RuntimeError("Without diagnostic logs only track mud's status may be logged, and only while it is on")
                 return
+            log = log_path.read_text(encoding="ascii")
+            # Made with the pass (login screen), not at the first tank drawn in battle.
+            first_report = log.replace("Track mud status: started", "", 1).partition("Track mud status:")[0]
+            if on and "Track mud: pipeline ready" not in first_report:
+                raise RuntimeError("Track mud's shaders were not made ahead of the first tank")
             if expected == 3:
                 return
-            log = log_path.read_text(encoding="ascii")
             if f"TrackMud={on}" not in log:
                 raise RuntimeError("Proxy did not log the TrackMud setting")
             if any((f"Track mud: {kind} vertex shader found" in log) != bool(on) for kind in ("track", "wheel")):
