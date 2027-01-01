@@ -43,9 +43,12 @@ public:
     void StateCleared();                     // nothing stays bound
     // Before every draw. True: the caller draws once more, then calls EndMark.
     bool BeginMark(ID3D11DeviceContext* ctx) {
-        return (m_drawsAtlas && !__atomic_load_n(&m_off, __ATOMIC_RELAXED) && !m_allStale && m_drawnUav)
-                   ? BeginMarkSlow(ctx)
-                   : false;
+        if (!m_drawsAtlas || __atomic_load_n(&m_off, __ATOMIC_RELAXED) || m_allStale || !m_drawnUav) return false;
+        if (!m_worthIt) {  // nothing reads the marks; everything is renewed once the shortcut is used again
+            m_allStale = true;
+            return false;
+        }
+        return BeginMarkSlow(ctx);
     }
     void EndMark(ID3D11DeviceContext* ctx);
     // Around every draw.
@@ -114,6 +117,7 @@ private:
     UINT m_counted = 0;   // pixels looked at by the count on its way; 0: none
     UINT m_draws = 0;
     bool m_worthIt = true;
+    UINT m_marks = 0;     // draws repeated since m_worthIt last changed
 
     bool m_ourPass = false;
     bool m_swapped = false;
