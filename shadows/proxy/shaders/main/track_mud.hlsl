@@ -83,7 +83,7 @@ float clearance(VsIn i, float amount) {
 // A chunk grows out of its anchor under the surface, and gets thinner toward its edge. The growth curve matches kGrowSpan and
 // kBucketStart in track_mud_mesh.h.
 float growth(VsIn i, float amount) {
-    return pow(saturate((amount - i.anchorBirth.w) / 0.25), 0.6) * lerp(.15, 1, smoothstep(0, .7, clearance(i, amount)));
+    return pow(saturate((amount - i.anchorBirth.w) / 0.16), 0.6) * lerp(.4, 1, smoothstep(0, .5, clearance(i, amount)));
 }
 
 float3 grown(VsIn i, float3 normal, float amount) {

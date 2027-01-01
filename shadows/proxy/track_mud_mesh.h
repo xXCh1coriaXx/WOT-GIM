@@ -14,7 +14,7 @@ constexpr int kLods = 3;
 constexpr int kBuckets = 5;   // triangles are sorted by the amount at which they appear
 // Amounts from which each bucket can show. Hard ground settles at .10, medium at .55, soft at 1.
 constexpr float kBucketStart[kBuckets] = {0.0f, 0.1f, 0.3f, 0.56f, 0.66f};
-constexpr float kGrowSpan = 0.25f;  // a chunk is fully grown this much after it appears
+constexpr float kGrowSpan = 0.16f;  // a chunk is fully grown this much after it appears
 
 constexpr int kClear = 3;           // amounts at which a vertex knows its distance to bare metal
 constexpr float kClearAt[kClear] = {.1f, .55f, 1.f};  // evenly spaced, matches track_mud.hlsl

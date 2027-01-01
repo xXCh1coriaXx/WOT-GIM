@@ -223,7 +223,8 @@ float TileHeight(const Tile& tile, float repeat, V3 p, V3 shift) {
     return (plane(q[0], q[1]) + plane(q[1], q[2]) + plane(q[0], q[2])) * .57735f;
 }
 
-// Neighbouring chunks appear at very different amounts. Evened out, the edge between them is a slope and not a cut.
+// Neighbouring chunks appear at very different amounts. The later one comes forward beside the earlier one, so the edge between them is
+// a slope and not a cut, and no mud appears later than its chunk.
 void SpreadBirth(Surface& s) {
     std::vector<float> sum(s.points.size());
     std::vector<int> count(s.points.size());
@@ -236,7 +237,7 @@ void SpreadBirth(Surface& s) {
             ++count[a];
             ++count[b];
         }
-        for (size_t i = 0; i < sum.size(); ++i) s.points[i].birth = sum[i] / static_cast<float>(count[i]);
+        for (size_t i = 0; i < sum.size(); ++i) s.points[i].birth = std::min(s.points[i].birth, sum[i] / static_cast<float>(count[i]));
     }
 }
 
