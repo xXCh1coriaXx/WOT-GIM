@@ -32,7 +32,7 @@ Beta 4 was not published; its changes are part of this version.
 
 - Moving track links, wheels and the mud on them blur along their motion, like on film. The top of the track blurs most, the part on the ground stays nearly sharp, and everything else stays sharp. A slider sets the strength.
 - Slow replays blur as much as normal speed. Works with any anti-aliasing setting. It cost 0.15 to 0.3 ms of GPU time in a replay (RX 9070 XT, 1440p). Needs **High-resolution shadows**.
-- **Known issue:** track motion blur can smear water spray over the wheels when a tank leaves water.
+- Water spray, smoke and dust in front of the tracks stay sharp.
 
 **Performance and fixes** (not tried in the game yet)
 
