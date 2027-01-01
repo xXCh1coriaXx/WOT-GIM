@@ -14,7 +14,7 @@ CPU_OPT_INI_KEYS = frozenset({
     "enabled", "loglevel", "recordframes", "profile", "spikethresholdms",
     "timerres05ms", "disableecoqos", "pinthreads", "tbboptimize", "tbbthreads",
     "customallocator", "pythongcopt", "pythonenteropt", "rendersyncopt",
-    "uipaceopt", "uihiddenopt", "autoexitbattlesec",
+    "uipaceopt", "uihiddenopt", "pipelinehashopt", "autoexitbattlesec",
     "markerhealthopt", "markeridleopt", "profilefromframe", "profilestartms", "profileeveryms",
     "processpriority", "threadpriority", "mmcss", "pinmainrender", "pintbbworkers", "tbbspin", "tbbworkerpriority",
 })

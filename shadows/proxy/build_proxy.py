@@ -1576,7 +1576,8 @@ def run_bone_uploads_test(out_dll: Path, out_test: Path, _client: Path | None = 
             command = [str(tmp / "test_proxy.exe"), "--check-bone-uploads", str(on + 2 * bench)]
             env = {**os.environ, "EU_SHADOW_PROXY_TEST": "1"}
             if bench:
-                subprocess.run(command, env=env, cwd=tmp, check=True)  # shows the time
+                subprocess.run(command, env=env, cwd=tmp, check=True,  # shows the time
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             else:
                 run_cmd(command, env=env, cwd=tmp)
             log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
