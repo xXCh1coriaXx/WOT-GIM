@@ -1197,6 +1197,31 @@ def run_tank_probe_test(out_dll: Path, out_test: Path, client: Path) -> None:
     print("[PASS] tank probe: the compute versions give the drawn version's grid")
 
 
+def run_probe_warmup_test(out_dll: Path, out_test: Path, client: Path) -> None:
+    """The tank probe's shaders and textures must be made before the first zoom, not in the middle of a battle."""
+    from shadows.effect import extract_stages  # noqa: PLC0415
+
+    with ZipFile(client / "res" / "packages" / "shaders.pkg") as pkg, \
+         ZipFile(BytesIO(pkg.read("shaders/auxiliary/hierarchical_z.10.dx11.fxo"))) as fxo:
+        pyramid = extract_stages(fxo.read("effect"))[8]
+    for focus in (1, 0):
+        with TemporaryDirectory(prefix="eu_shadow_proxy_warmup_") as tmp_dir:
+            tmp = Path(tmp_dir)
+            shutil.copy2(out_dll, tmp / "d3d11.dll")
+            shutil.copy2(out_test, tmp / "test_proxy.exe")
+            (tmp / "pyramid.dxbc").write_bytes(pyramid)
+            (tmp / "eu_shadow_proxy.ini").write_text(
+                f"[ShadowProxy]\nEnabled=1\nSniperShadowFocus={focus}\nLogLevel=2\n", encoding="ascii")
+            run_cmd([str(tmp / "test_proxy.exe"), "--check-probe-warmup", str(tmp / "pyramid.dxbc")],
+                    env={**os.environ, "EU_SHADOW_PROXY_TEST": "1"}, cwd=tmp)
+            log = (tmp / "eu_shadow_proxy.log").read_text(encoding="ascii")
+            if ("Depth pyramid PS registered" in log) != bool(focus):
+                raise RuntimeError("Proxy did not recognise the depth pyramid shader, or looked for it while off")
+            if ("Sniper focus: tank probe ready" in log) != bool(focus):
+                raise RuntimeError("The tank probe was not ready before the first zoom, or was made while off")
+    print("[PASS] tank probe: ready before the first zoom")
+
+
 def is_vertex_shader(code: bytes) -> bool:
     """From the version word that opens a DXBC file's program."""
     start = max(code.find(b"SHDR"), code.find(b"SHEX"))
@@ -1509,6 +1534,7 @@ def run_warp_tests(out_dll: Path, out_test: Path, client: Path) -> None:
     run_fast_surfaces_test(out_dll, out_test, client)
     run_patches_test(out_dll, out_test, client)
     run_tank_probe_test(out_dll, out_test, client)
+    run_probe_warmup_test(out_dll, out_test, client)
     run_water_skip_test(out_dll, out_test, client)
     run_sky_light_test(out_dll, out_test, client)
     run_shading_upscale_test(out_dll, out_test, client)
